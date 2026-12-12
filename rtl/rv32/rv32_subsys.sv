@@ -1,0 +1,855 @@
+// =============================================================================
+// rv32_subsys.sv — RV32IMC (Hazard3) VLDP Seek + Tremor Audio Subsystem
+// =============================================================================
+// CPU, Firmware ROM, TCM, D-Cache, and DDR3 ram2 run on clk_rv (40 MHz, exact
+// phase-aligned /2 of clk_core = 80 MHz from the same PLL VCO), enabling full
+// RV32IMC + single-cycle MUL + single-cycle MULH + branch predictor with huge
+// timing margin (~60 MHz Fmax vs 40 MHz target) while keeping CLK_CORE >= 85 MHz.
+//
+// hps_io SD arbiter, m2v_es_streamer handoff, fb_seek_edge capture, and 44.1 kHz
+// audio PCM FIFO run on clk_core (80 MHz) with clean synchronous toggle-pulse
+// bridges to/from clk_rv.
+// =============================================================================
+
+module rv32_subsys #(
+    parameter         FW_HEX      = "rtl/rv32/fw_rom.hex",
+    parameter integer CORE_CLK_HZ = 80_000_000
+)(
+    input  wire        clk_core,       // 80 MHz arcade/hps_io/streamer domain
+    input  wire        clk_rv,         // 40 MHz phase-aligned /2 of clk_core
+    input  wire        reset,          // core reset (resets CPU + peripherals)
+    input  wire        clk_dec,        // 81 MHz mpeg2video domain
+    input  wire        mpeg_rst_n,     // active-low reset in clk_dec domain
+
+    // ---- Dedicated DDR3 ram2 (clk_rv = 40 MHz, 320 MB/s peak) ----
+    output wire        DDRAM2_CLK,
+    output wire [28:0] DDRAM2_ADDR,
+    output wire  [7:0] DDRAM2_BURSTCNT,
+    output wire        DDRAM2_RD,
+    output wire        DDRAM2_WE,
+    output wire [63:0] DDRAM2_DIN,
+    output wire  [7:0] DDRAM2_BE,
+    input  wire [63:0] DDRAM2_DOUT,
+    input  wire        DDRAM2_DOUT_READY,
+    input  wire        DDRAM2_BUSY,
+
+    // ---- hps_io SD block interface (CLK_CORE, VDNUM = 3) ----
+    input  wire  [2:0] img_mounted,
+    input  wire [63:0] img_size,
+    output wire [31:0] sd_lba_0,
+    output wire [31:0] sd_lba_1,
+    output wire [31:0] sd_lba_2,
+    output wire  [5:0] sd_blk_cnt_0,
+    output wire  [5:0] sd_blk_cnt_1,
+    output wire  [5:0] sd_blk_cnt_2,
+    output wire  [2:0] sd_rd,
+    input  wire  [2:0] sd_ack,
+    input  wire  [8:0] sd_buff_addr,
+    input  wire  [7:0] sd_buff_dout,
+    input  wire        sd_buff_wr,
+
+    // ---- m2v_es_streamer DMA interface (CLK_CORE) ----
+    output wire        dma_sd_ack,
+    output wire        dma_sd_buff_wr,
+    input  wire [31:0] dma_sd_lba,
+    input  wire  [5:0] dma_sd_blk_cnt,
+    input  wire        dma_sd_rd,
+
+    output reg         hdr_wr,
+    output reg   [7:0] hdr_addr,
+    output reg   [7:0] hdr_wdata,
+    output reg   [8:0] hdr_len,
+    output reg         dma_start,
+    output reg         dma_stop,
+    output reg  [31:0] dma_lba,
+    output reg   [8:0] dma_byte_off,
+    output reg  [31:0] dma_max_bytes,
+    output reg         dma_inject_hdr,
+    output reg         dma_append_seq_end,
+    output reg         cdc_flush,
+    output reg         fw_auto_linear,
+    input  wire        dma_busy,
+    input  wire        dma_eof,
+
+    // ---- mpeg2video control & status (clk_dec domain) ----
+    output wire        mpeg_soft_flush_dec,
+    output wire        mpeg_vbuf_flush_dec,
+    output wire        mpeg_preroll_load_dec,
+    output wire  [5:0] mpeg_preroll_cnt_dec,
+    output wire        mpeg_fw_pause_dec,
+    input  wire        mpeg_preroll_done_dec,
+    input  wire        mpeg_preroll_active_dec,
+    input  wire        mpeg_busy_dec,
+    input  wire        mpeg_video_live_dec,
+    input  wire  [5:0] mpeg_dbg_preroll_cnt_dec,
+
+    // ---- Arcade board / LaserDisc transport interface (CLK_CORE) ----
+    input  wire [16:0] ld_curr_frame,
+    input  wire        fb_seek_edge,
+    input  wire        ld_playing,
+    input  wire        pause_cpu,
+    input  wire        fb_seek_hold,
+    input  wire  [7:0] game_mod,
+    input  wire  [1:0] ch_en,
+
+    output reg         video_ready,
+    output reg         disc_2997,
+    output reg  [15:0] disc_leader,
+    output wire        aud_primed,
+    output wire signed [15:0] pcm_l,
+    output wire signed [15:0] pcm_r,
+
+    // Debug scratch register (for simulation & bring-up)
+    output reg  [31:0] dbg_scratch
+);
+
+    assign DDRAM2_CLK = clk_rv;
+
+    // Synchronous reset in clk_rv domain
+    reg rst_rv_q = 1'b1;
+    always @(posedge clk_rv) rst_rv_q <= reset;
+    wire rst_rv = reset | rst_rv_q;
+
+    // =========================================================================
+    // 1. Hazard3 RV32IMC Soft-Core (clk_rv = 40 MHz, full MUL/MULH/C/BTB)
+    // =========================================================================
+    wire [31:0] i_haddr;
+    wire        i_hwrite;
+    wire  [1:0] i_htrans;
+    wire  [2:0] i_hsize;
+    wire  [2:0] i_hburst;
+    wire  [3:0] i_hprot;
+    wire        i_hmastlock;
+    wire  [7:0] i_hmaster;
+    wire        i_hready = 1'b1;
+    wire        i_hresp  = 1'b0;
+    wire [31:0] i_hwdata;
+    reg  [31:0] i_hrdata;
+
+    wire [31:0] d_haddr;
+    wire        d_hwrite;
+    wire  [1:0] d_htrans;
+    wire  [2:0] d_hsize;
+    wire  [2:0] d_hburst;
+    wire  [3:0] d_hprot;
+    wire        d_hmastlock;
+    wire  [7:0] d_hmaster;
+    wire        d_hexcl;
+    wire        d_hready;
+    wire        d_hresp  = 1'b0;
+    wire        d_hexokay = 1'b0;
+    wire [31:0] d_hwdata;
+    wire [31:0] d_hrdata;
+
+    hazard3_cpu_2port #(
+        .RESET_VECTOR       (32'h0000_0000),
+        .MTVEC_INIT         (32'h0000_0000),
+        .EXTENSION_A        (0),
+        .EXTENSION_C        (1),
+        .EXTENSION_M        (1),
+        .EXTENSION_ZBA      (0),
+        .EXTENSION_ZBB      (0),
+        .EXTENSION_ZBC      (0),
+        .EXTENSION_ZBS      (0),
+        .EXTENSION_ZBKB     (0),
+        .EXTENSION_ZIFENCEI (0),
+        .EXTENSION_XH3BEXTM (0),
+        .EXTENSION_XH3IRQ   (0),
+        .EXTENSION_XH3PMPM  (0),
+        .EXTENSION_XH3POWER (0),
+        .CSR_M_MANDATORY    (0),
+        .CSR_M_TRAP         (0),
+        .CSR_COUNTER        (0),
+        .U_MODE             (0),
+        .PMP_REGIONS        (0),
+        .DEBUG_SUPPORT      (0),
+        .NUM_IRQS           (1),
+        .MUL_FAST           (1),
+        .MULH_FAST          (1),
+        .MULDIV_UNROLL      (1),
+        .BRANCH_PREDICTOR   (1),
+        .REDUCED_BYPASS     (0)
+    ) u_cpu (
+        .clk                        (clk_rv),
+        .clk_always_on              (clk_rv),
+        .rst_n                      (~rst_rv),
+
+        .pwrup_req                  (),
+        .pwrup_ack                  (1'b1),
+        .clk_en                     (),
+        .unblock_out                (),
+        .unblock_in                 (1'b0),
+
+        .i_haddr                    (i_haddr),
+        .i_hwrite                   (i_hwrite),
+        .i_htrans                   (i_htrans),
+        .i_hsize                    (i_hsize),
+        .i_hburst                   (i_hburst),
+        .i_hprot                    (i_hprot),
+        .i_hmastlock                (i_hmastlock),
+        .i_hmaster                  (i_hmaster),
+        .i_hready                   (i_hready),
+        .i_hresp                    (i_hresp),
+        .i_hwdata                   (i_hwdata),
+        .i_hrdata                   (i_hrdata),
+
+        .d_haddr                    (d_haddr),
+        .d_hwrite                   (d_hwrite),
+        .d_htrans                   (d_htrans),
+        .d_hsize                    (d_hsize),
+        .d_hburst                   (d_hburst),
+        .d_hprot                    (d_hprot),
+        .d_hmastlock                (d_hmastlock),
+        .d_hmaster                  (d_hmaster),
+        .d_hexcl                    (d_hexcl),
+        .d_hready                   (d_hready),
+        .d_hresp                    (d_hresp),
+        .d_hexokay                  (d_hexokay),
+        .d_hwdata                   (d_hwdata),
+        .d_hrdata                   (d_hrdata),
+
+        .fence_i_vld                (),
+        .fence_d_vld                (),
+        .fence_rdy                  (1'b1),
+
+        .dbg_req_halt               (1'b0),
+        .dbg_req_halt_on_reset      (1'b0),
+        .dbg_req_resume             (1'b0),
+        .dbg_halted                 (),
+        .dbg_running                (),
+        .dbg_data0_rdata            (32'd0),
+        .dbg_data0_wdata            (),
+        .dbg_data0_wen              (),
+        .dbg_instr_data             (32'd0),
+        .dbg_instr_data_vld         (1'b0),
+        .dbg_instr_data_rdy         (),
+        .dbg_instr_caught_exception (),
+        .dbg_instr_caught_ebreak    (),
+        .dbg_sbus_addr              (32'd0),
+        .dbg_sbus_write             (1'b0),
+        .dbg_sbus_size              (2'd0),
+        .dbg_sbus_vld               (1'b0),
+        .dbg_sbus_rdy               (),
+        .dbg_sbus_err               (),
+        .dbg_sbus_wdata             (32'd0),
+        .dbg_sbus_rdata             (),
+
+        .mhartid_val                (32'd0),
+        .eco_version                (4'd0),
+        .irq                        (1'b0),
+        .soft_irq                   (1'b0),
+        .timer_irq                  (1'b0)
+    );
+
+    // =========================================================================
+    // 2. 64 KB Dual-Port Firmware ROM (0x0000_0000..0x0000_FFFF, 64 M10Ks)
+    // =========================================================================
+    reg [31:0] fw_rom [0:16383];
+    initial begin
+        $readmemh(FW_HEX, fw_rom);
+    end
+
+    wire [13:0] d_rom_addr = d_hready ? d_haddr[15:2] : dph_addr[15:2];
+    reg  [31:0] d_rom_q;
+    always @(posedge clk_rv) begin
+        i_hrdata <= fw_rom[i_haddr[15:2]];
+        d_rom_q  <= fw_rom[d_rom_addr];
+    end
+
+    // =========================================================================
+    // 3. AHB5 Data-Port Decode & Byte-Enable Generator (clk_rv)
+    // =========================================================================
+    wire d_aph_vld  = d_htrans[1];
+    wire d_sel_rom  = (d_haddr[31:28] == 4'h0);
+    wire d_sel_tcm  = (d_haddr[31:28] == 4'h1);
+    wire d_sel_ddr  = (d_haddr[31:28] == 4'h2);
+    wire d_sel_mmio = (d_haddr[31:28] == 4'h4);
+
+    reg [3:0] d_aph_be;
+    always @* begin
+        case (d_hsize[1:0])
+            2'b00:   d_aph_be = 4'b0001 << d_haddr[1:0];
+            2'b01:   d_aph_be = d_haddr[1] ? 4'b1100 : 4'b0011;
+            default: d_aph_be = 4'b1111;
+        endcase
+    end
+
+    reg        dph_vld;
+    reg        dph_write;
+    reg [31:0] dph_addr;
+    reg  [3:0] dph_be;
+    reg  [3:0] dph_sel; // [0]=ROM, [1]=TCM, [2]=DDR, [3]=MMIO
+
+    always @(posedge clk_rv) begin
+        if (rst_rv) begin
+            dph_vld   <= 1'b0;
+            dph_write <= 1'b0;
+            dph_addr  <= 32'd0;
+            dph_be    <= 4'd0;
+            dph_sel   <= 4'd0;
+        end else if (d_hready) begin
+            dph_vld   <= d_aph_vld;
+            dph_write <= d_hwrite;
+            dph_addr  <= d_haddr;
+            dph_be    <= d_aph_be;
+            dph_sel   <= {d_sel_mmio, d_sel_ddr, d_sel_tcm, d_sel_rom};
+        end
+    end
+
+    // =========================================================================
+    // 4. 8 KB Byte-Enabled TCM RAM (0x1000_0000..0x1000_1FFF, 8 M10Ks, clk_rv)
+    // =========================================================================
+    reg [7:0] tcm_b0 [0:2047];
+    reg [7:0] tcm_b1 [0:2047];
+    reg [7:0] tcm_b2 [0:2047];
+    reg [7:0] tcm_b3 [0:2047];
+
+    wire tcm_we = dph_vld && dph_write && dph_sel[1];
+    reg [31:0] tcm_rd_q;
+    reg        tcm_byp_vld;
+    reg  [3:0] tcm_byp_be;
+    reg [31:0] tcm_byp_data;
+
+    always @(posedge clk_rv) begin
+        if (tcm_we) begin
+            if (dph_be[0]) tcm_b0[dph_addr[12:2]] <= d_hwdata[ 7: 0];
+            if (dph_be[1]) tcm_b1[dph_addr[12:2]] <= d_hwdata[15: 8];
+            if (dph_be[2]) tcm_b2[dph_addr[12:2]] <= d_hwdata[23:16];
+            if (dph_be[3]) tcm_b3[dph_addr[12:2]] <= d_hwdata[31:24];
+        end
+        if (d_hready) begin
+            tcm_rd_q <= {tcm_b3[d_haddr[12:2]], tcm_b2[d_haddr[12:2]],
+                         tcm_b1[d_haddr[12:2]], tcm_b0[d_haddr[12:2]]};
+            tcm_byp_vld  <= tcm_we && d_aph_vld && d_sel_tcm && (dph_addr[12:2] == d_haddr[12:2]);
+            tcm_byp_be   <= dph_be;
+            tcm_byp_data <= d_hwdata;
+        end
+    end
+
+    wire [31:0] d_tcm_q = {
+        (tcm_byp_vld && tcm_byp_be[3]) ? tcm_byp_data[31:24] : tcm_rd_q[31:24],
+        (tcm_byp_vld && tcm_byp_be[2]) ? tcm_byp_data[23:16] : tcm_rd_q[23:16],
+        (tcm_byp_vld && tcm_byp_be[1]) ? tcm_byp_data[15: 8] : tcm_rd_q[15: 8],
+        (tcm_byp_vld && tcm_byp_be[0]) ? tcm_byp_data[ 7: 0] : tcm_rd_q[ 7: 0]
+    };
+
+    // =========================================================================
+    // 5. 8 KB Direct-Mapped D-Cache -> Dedicated DDR3 ram2 (clk_rv = 40 MHz)
+    // =========================================================================
+    reg         dcache_inv_all;
+    wire        ddr_dph_ready;
+    wire [31:0] ddr_dph_rdata;
+
+    rv32_ddr2_dcache u_dcache (
+        .clk             (clk_rv),
+        .reset           (rst_rv),
+        .inv_all         (dcache_inv_all),
+
+        .aph_valid       (d_aph_vld && d_sel_ddr),
+        .aph_write       (d_hwrite),
+        .aph_addr        (d_haddr[23:0]),
+        .aph_be          (d_aph_be),
+
+        .dph_active      (dph_vld && dph_sel[2]),
+        .dph_wdata       (d_hwdata),
+        .dph_ready       (ddr_dph_ready),
+        .dph_rdata       (ddr_dph_rdata),
+
+        .ddr2_addr       (DDRAM2_ADDR),
+        .ddr2_burstcnt   (DDRAM2_BURSTCNT),
+        .ddr2_rd         (DDRAM2_RD),
+        .ddr2_we         (DDRAM2_WE),
+        .ddr2_din        (DDRAM2_DIN),
+        .ddr2_be         (DDRAM2_BE),
+        .ddr2_dout       (DDRAM2_DOUT),
+        .ddr2_dout_ready (DDRAM2_DOUT_READY),
+        .ddr2_busy       (DDRAM2_BUSY)
+    );
+
+    assign d_hready = (dph_vld && dph_sel[2]) ? ddr_dph_ready : 1'b1;
+
+    // =========================================================================
+    // 6. Dual-Clock 4 KB SD_BUF BRAM (write clk_core, read clk_rv) + SD Arbiter
+    // =========================================================================
+    reg [7:0] sd_buf_b0 [0:1023];
+    reg [7:0] sd_buf_b1 [0:1023];
+    reg [7:0] sd_buf_b2 [0:1023];
+    reg [7:0] sd_buf_b3 [0:1023];
+
+    // Registers driven in clk_rv, sampled synchronously in clk_core
+    reg  [1:0] cpu_sd_slot;
+    reg  [2:0] cpu_sd_blk_cnt;
+    reg [31:0] cpu_sd_lba;
+    reg        rv_sd_req_tgl;
+    reg  [2:0] rv_sd_clr_mask;
+    reg        rv_sd_clr_tgl;
+
+    // Registers driven in clk_core, sampled synchronously in clk_rv
+    reg  [2:0] sd_mounted;
+    reg  [2:0] sd_mount_evt;
+    reg [63:0] sd_slot_size [0:2];
+    reg        cpu_sd_busy;
+    reg  [3:0] cpu_sd_sec_idx;
+
+    localparam [1:0]
+        ARB_IDLE     = 2'd0,
+        ARB_CPU_REQ  = 2'd1,
+        ARB_CPU_XFER = 2'd2,
+        ARB_DMA      = 2'd3;
+
+    reg [1:0] sd_arb;
+
+    wire cpu_sd_ack = (cpu_sd_slot == 2'd0) ? sd_ack[0] :
+                      (cpu_sd_slot == 2'd1) ? sd_ack[1] : sd_ack[2];
+
+    wire cpu_buf_we = (sd_arb == ARB_CPU_XFER) && sd_buff_wr;
+    wire [9:0] cpu_buf_waddr = {cpu_sd_sec_idx[2:0], sd_buff_addr[8:2]};
+
+    always @(posedge clk_core) begin
+        if (cpu_buf_we) begin
+            case (sd_buff_addr[1:0])
+                2'd0: sd_buf_b0[cpu_buf_waddr] <= sd_buff_dout;
+                2'd1: sd_buf_b1[cpu_buf_waddr] <= sd_buff_dout;
+                2'd2: sd_buf_b2[cpu_buf_waddr] <= sd_buff_dout;
+                2'd3: sd_buf_b3[cpu_buf_waddr] <= sd_buff_dout;
+            endcase
+        end
+    end
+
+    reg [31:0] sd_buf_rd_q;
+    always @(posedge clk_rv) begin
+        if (d_hready) begin
+            sd_buf_rd_q <= {sd_buf_b3[d_haddr[11:2]], sd_buf_b2[d_haddr[11:2]],
+                            sd_buf_b1[d_haddr[11:2]], sd_buf_b0[d_haddr[11:2]]};
+        end
+    end
+
+    assign sd_lba_0     = (sd_arb == ARB_DMA) ? dma_sd_lba     : cpu_sd_lba;
+    assign sd_lba_1     = cpu_sd_lba;
+    assign sd_lba_2     = cpu_sd_lba;
+    assign sd_blk_cnt_0 = (sd_arb == ARB_DMA) ? dma_sd_blk_cnt : {3'd0, cpu_sd_blk_cnt};
+    assign sd_blk_cnt_1 = {3'd0, cpu_sd_blk_cnt};
+    assign sd_blk_cnt_2 = {3'd0, cpu_sd_blk_cnt};
+
+    assign sd_rd[0] = (sd_arb == ARB_DMA)     ? dma_sd_rd :
+                      (sd_arb == ARB_CPU_REQ) ? (cpu_sd_slot == 2'd0) : 1'b0;
+    assign sd_rd[1] = (sd_arb == ARB_CPU_REQ) ? (cpu_sd_slot == 2'd1) : 1'b0;
+    assign sd_rd[2] = (sd_arb == ARB_CPU_REQ) ? (cpu_sd_slot == 2'd2) : 1'b0;
+
+    assign dma_sd_ack     = (sd_arb == ARB_DMA) ? sd_ack[0]  : 1'b0;
+    assign dma_sd_buff_wr = (sd_arb == ARB_DMA) ? sd_buff_wr : 1'b0;
+
+    // =========================================================================
+    // 7. Audio 44.1 kHz Stereo PCM FIFO (clk_core = 80 MHz, 4096 x 32b)
+    // =========================================================================
+    reg        rv_aud_wr_tgl;
+    reg [31:0] rv_aud_wr_data;
+    reg        rv_aud_flush_tgl;
+    reg        rv_aud_clr_ur_tgl;
+
+    reg        c_aud_wr_q, c_aud_flush_q, c_aud_clr_ur_q;
+    wire       aud_wr_pulse     = (rv_aud_wr_tgl     ^ c_aud_wr_q);
+    wire       aud_flush_pulse  = (rv_aud_flush_tgl  ^ c_aud_flush_q);
+    wire       aud_clr_ur_pulse = (rv_aud_clr_ur_tgl ^ c_aud_clr_ur_q);
+
+    wire [12:0] aud_level;
+    wire        aud_full;
+    wire        aud_underrun;
+
+    rv32_audio_fifo #(
+        .CORE_CLK_HZ (CORE_CLK_HZ),
+        .SAMPLE_HZ   (44_100),
+        .PRIME_LVL   (3072)
+    ) u_audio_fifo (
+        .clk          (clk_core),
+        .reset        (reset),
+        .wr_en        (aud_wr_pulse),
+        .wr_data      (rv_aud_wr_data),
+        .flush        (aud_flush_pulse),
+        .clr_underrun (aud_clr_ur_pulse),
+        .level        (aud_level),
+        .full         (aud_full),
+        .primed       (aud_primed),
+        .underrun     (aud_underrun),
+        .play_en      (ld_playing && !fb_seek_hold && !pause_cpu),
+        .ch_en        (ch_en),
+        .pcm_l        (pcm_l),
+        .pcm_r        (pcm_r)
+    );
+
+    // =========================================================================
+    // 8. CDC: clk_rv (40 MHz) <-> clk_dec (81 MHz) for MPEG_CTRL
+    // =========================================================================
+    reg       t_soft_flush_c, t_vbuf_flush_c, t_preroll_load_c;
+    reg [5:0] preroll_cnt_c;
+    reg       fw_pause_c;
+
+    reg [2:0] s_soft_flush_d, s_vbuf_flush_d;
+    reg [3:0] s_preroll_load_d;
+    reg [5:0] preroll_cnt_d1, preroll_cnt_d2;
+    reg       fw_pause_d1, fw_pause_d2;
+
+    always @(posedge clk_dec or negedge mpeg_rst_n) begin
+        if (!mpeg_rst_n) begin
+            s_soft_flush_d   <= 3'b000;
+            s_vbuf_flush_d   <= 3'b000;
+            s_preroll_load_d <= 4'b0000;
+            preroll_cnt_d1   <= 6'd0;
+            preroll_cnt_d2   <= 6'd0;
+            fw_pause_d1      <= 1'b0;
+            fw_pause_d2      <= 1'b0;
+        end else begin
+            s_soft_flush_d   <= {s_soft_flush_d[1:0],   t_soft_flush_c};
+            s_vbuf_flush_d   <= {s_vbuf_flush_d[1:0],   t_vbuf_flush_c};
+            s_preroll_load_d <= {s_preroll_load_d[2:0], t_preroll_load_c};
+            preroll_cnt_d1   <= preroll_cnt_c;
+            preroll_cnt_d2   <= preroll_cnt_d1;
+            fw_pause_d1      <= fw_pause_c;
+            fw_pause_d2      <= fw_pause_d1;
+        end
+    end
+
+    assign mpeg_soft_flush_dec   = s_soft_flush_d[2]   ^ s_soft_flush_d[1];
+    assign mpeg_vbuf_flush_dec   = s_vbuf_flush_d[2]   ^ s_vbuf_flush_d[1];
+    assign mpeg_preroll_load_dec = s_preroll_load_d[3] ^ s_preroll_load_d[2];
+    assign mpeg_preroll_cnt_dec  = preroll_cnt_d2;
+    assign mpeg_fw_pause_dec     = fw_pause_d2;
+
+    reg       pdone_r1, pdone_r2;
+    reg       pact_r1,  pact_r2;
+    reg       mbusy_r1, mbusy_r2;
+    reg       vlive_r1, vlive_r2;
+    reg [5:0] pcnt_r1,  pcnt_r2;
+
+    always @(posedge clk_rv) begin
+        if (rst_rv) begin
+            pdone_r1 <= 1'b0; pdone_r2 <= 1'b0;
+            pact_r1  <= 1'b0; pact_r2  <= 1'b0;
+            mbusy_r1 <= 1'b0; mbusy_r2 <= 1'b0;
+            vlive_r1 <= 1'b0; vlive_r2 <= 1'b0;
+            pcnt_r1  <= 6'd0; pcnt_r2  <= 6'd0;
+        end else begin
+            pdone_r1 <= mpeg_preroll_done_dec;   pdone_r2 <= pdone_r1;
+            pact_r1  <= mpeg_preroll_active_dec; pact_r2  <= pact_r1;
+            mbusy_r1 <= mpeg_busy_dec;           mbusy_r2 <= mbusy_r1;
+            vlive_r1 <= mpeg_video_live_dec;     vlive_r2 <= vlive_r1;
+            pcnt_r1  <= mpeg_dbg_preroll_cnt_dec; pcnt_r2 <= pcnt_r1;
+        end
+    end
+
+    // =========================================================================
+    // 9. clk_core (80 MHz) Domain: SD Arbiter, Seek Latch, Pulse Bridges
+    // =========================================================================
+    reg        rv_hdr_wr_tgl, rv_dma_start_tgl, rv_dma_stop_tgl, rv_cdc_flush_tgl;
+    reg        rv_clr_seek_tgl, rv_set_vrdy_tgl, rv_clr_vrdy_tgl;
+
+    reg        c_hdr_wr_q, c_dma_start_q, c_dma_stop_q, c_cdc_flush_q;
+    reg        c_sd_req_q, c_sd_clr_q, c_clr_seek_q, c_set_vrdy_q, c_clr_vrdy_q;
+    reg        seek_pending;
+    reg [16:0] seek_frame_lat;
+
+    always @(posedge clk_core) begin
+        hdr_wr    <= 1'b0;
+        dma_start <= 1'b0;
+        dma_stop  <= 1'b0;
+        cdc_flush <= 1'b0;
+
+        if (reset) begin
+            sd_mount_evt   <= sd_mounted;
+            cpu_sd_busy    <= 1'b0;
+            cpu_sd_sec_idx <= 4'd0;
+            sd_arb         <= ARB_IDLE;
+            seek_pending   <= 1'b0;
+            seek_frame_lat <= 17'd0;
+            video_ready    <= 1'b1;
+
+            c_hdr_wr_q     <= 1'b0;
+            c_dma_start_q  <= 1'b0;
+            c_dma_stop_q   <= 1'b0;
+            c_cdc_flush_q  <= 1'b0;
+            c_sd_req_q     <= 1'b0;
+            c_sd_clr_q     <= 1'b0;
+            c_clr_seek_q   <= 1'b0;
+            c_set_vrdy_q   <= 1'b0;
+            c_clr_vrdy_q   <= 1'b0;
+            c_aud_wr_q     <= 1'b0;
+            c_aud_flush_q  <= 1'b0;
+            c_aud_clr_ur_q <= 1'b0;
+        end else begin
+            // Synchronous 40->80 MHz toggle-to-1-cycle-pulse bridges
+            c_hdr_wr_q     <= rv_hdr_wr_tgl;
+            c_dma_start_q  <= rv_dma_start_tgl;
+            c_dma_stop_q   <= rv_dma_stop_tgl;
+            c_cdc_flush_q  <= rv_cdc_flush_tgl;
+            c_sd_req_q     <= rv_sd_req_tgl;
+            c_sd_clr_q     <= rv_sd_clr_tgl;
+            c_clr_seek_q   <= rv_clr_seek_tgl;
+            c_set_vrdy_q   <= rv_set_vrdy_tgl;
+            c_clr_vrdy_q   <= rv_clr_vrdy_tgl;
+            c_aud_wr_q     <= rv_aud_wr_tgl;
+            c_aud_flush_q  <= rv_aud_flush_tgl;
+            c_aud_clr_ur_q <= rv_aud_clr_ur_tgl;
+
+            if (rv_hdr_wr_tgl    ^ c_hdr_wr_q)    hdr_wr    <= 1'b1;
+            if (rv_dma_start_tgl ^ c_dma_start_q) dma_start <= 1'b1;
+            if (rv_dma_stop_tgl  ^ c_dma_stop_q)  dma_stop  <= 1'b1;
+            if (rv_cdc_flush_tgl ^ c_cdc_flush_q) cdc_flush <= 1'b1;
+
+            if (rv_sd_clr_tgl ^ c_sd_clr_q)
+                sd_mount_evt <= sd_mount_evt & ~rv_sd_clr_mask;
+            if (rv_sd_req_tgl ^ c_sd_req_q)
+                cpu_sd_busy <= 1'b1;
+
+            if (rv_clr_seek_tgl ^ c_clr_seek_q) seek_pending <= 1'b0;
+            if (rv_set_vrdy_tgl ^ c_set_vrdy_q) video_ready  <= 1'b1;
+            if (rv_clr_vrdy_tgl ^ c_clr_vrdy_q) video_ready  <= 1'b0;
+
+            // Capture hps_io mount events on slots 0..2
+            if (img_mounted[0]) begin
+                sd_mounted[0]   <= (img_size != 64'd0);
+                sd_mount_evt[0] <= 1'b1;
+                sd_slot_size[0] <= img_size;
+            end
+            if (img_mounted[1]) begin
+                sd_mounted[1]   <= (img_size != 64'd0);
+                sd_mount_evt[1] <= 1'b1;
+                sd_slot_size[1] <= img_size;
+            end
+            if (img_mounted[2]) begin
+                sd_mounted[2]   <= (img_size != 64'd0);
+                sd_mount_evt[2] <= 1'b1;
+                sd_slot_size[2] <= img_size;
+            end
+
+            // Capture LaserDisc seek edge atomically (overrides set_vrdy if same cycle)
+            if (fb_seek_edge) begin
+                seek_pending   <= 1'b1;
+                seek_frame_lat <= ld_curr_frame;
+                video_ready    <= 1'b0;
+            end
+
+            // SD arbiter FSM
+            case (sd_arb)
+                ARB_IDLE: begin
+                    if (cpu_sd_busy) begin
+                        cpu_sd_sec_idx <= 4'd0;
+                        sd_arb         <= ARB_CPU_REQ;
+                    end else if (dma_sd_rd) begin
+                        sd_arb         <= ARB_DMA;
+                    end
+                end
+
+                ARB_CPU_REQ: begin
+                    if (cpu_sd_ack) begin
+                        sd_arb <= ARB_CPU_XFER;
+                    end
+                end
+
+                ARB_CPU_XFER: begin
+                    if (sd_buff_wr && (sd_buff_addr == 9'h1FF)) begin
+                        cpu_sd_sec_idx <= cpu_sd_sec_idx + 4'd1;
+                    end
+                    if (!cpu_sd_ack && (cpu_sd_sec_idx > {1'b0, cpu_sd_blk_cnt})) begin
+                        cpu_sd_busy <= 1'b0;
+                        sd_arb      <= ARB_IDLE;
+                    end
+                end
+
+                ARB_DMA: begin
+                    if (!dma_sd_rd && !sd_ack[0]) begin
+                        sd_arb <= ARB_IDLE;
+                    end
+                end
+            endcase
+        end
+    end
+
+    initial begin
+        sd_mounted      = 3'b000;
+        sd_mount_evt    = 3'b000;
+        sd_slot_size[0] = 64'd0;
+        sd_slot_size[1] = 64'd0;
+        sd_slot_size[2] = 64'd0;
+    end
+
+    // =========================================================================
+    // 10. clk_rv (40 MHz) Domain: MMIO Writes & Reads
+    // =========================================================================
+    reg [63:0] mtime;
+    wire       mmio_we  = dph_vld && dph_write && dph_sel[3];
+    wire [15:0] mmio_off = dph_addr[15:0];
+
+    // Track pending SD request locally in clk_rv so SD_STATUS reads busy immediately
+    // on the very next instruction after writing SD_CMD!
+    reg rv_sd_req_pend;
+    always @(posedge clk_rv) begin
+        if (rst_rv) begin
+            rv_sd_req_pend <= 1'b0;
+        end else if (mmio_we && mmio_off == 16'h0104 && d_hwdata[8]) begin
+            rv_sd_req_pend <= 1'b1;
+        end else if (cpu_sd_busy) begin
+            rv_sd_req_pend <= 1'b0;
+        end
+    end
+
+    always @(posedge clk_rv) begin
+        dcache_inv_all <= 1'b0;
+
+        if (rst_rv) begin
+            mtime              <= 64'd0;
+            dbg_scratch        <= 32'd0;
+            cpu_sd_slot        <= 2'd0;
+            cpu_sd_blk_cnt     <= 3'd0;
+            cpu_sd_lba         <= 32'd0;
+            rv_sd_req_tgl      <= 1'b0;
+            rv_sd_clr_mask     <= 3'd0;
+            rv_sd_clr_tgl      <= 1'b0;
+
+            hdr_addr           <= 8'd0;
+            hdr_wdata          <= 8'd0;
+            hdr_len            <= 9'd0;
+            rv_hdr_wr_tgl      <= 1'b0;
+            dma_lba            <= 32'd0;
+            dma_byte_off       <= 9'd0;
+            dma_max_bytes      <= 32'd0;
+            dma_inject_hdr     <= 1'b0;
+            dma_append_seq_end <= 1'b0;
+            fw_auto_linear     <= 1'b0;
+            rv_dma_start_tgl   <= 1'b0;
+            rv_dma_stop_tgl    <= 1'b0;
+            rv_cdc_flush_tgl   <= 1'b0;
+
+            t_soft_flush_c     <= 1'b0;
+            t_vbuf_flush_c     <= 1'b0;
+            t_preroll_load_c   <= 1'b0;
+            preroll_cnt_c      <= 6'd0;
+            fw_pause_c         <= 1'b0;
+
+            rv_clr_seek_tgl    <= 1'b0;
+            rv_set_vrdy_tgl    <= 1'b0;
+            rv_clr_vrdy_tgl    <= 1'b0;
+            disc_2997          <= 1'b0;
+            disc_leader        <= 16'd0;
+
+            rv_aud_wr_tgl      <= 1'b0;
+            rv_aud_wr_data     <= 32'd0;
+            rv_aud_flush_tgl   <= 1'b0;
+            rv_aud_clr_ur_tgl  <= 1'b0;
+        end else begin
+            mtime <= mtime + 64'd1;
+
+            if (mmio_we) begin
+                if (mmio_off[15:8] == 8'h03) begin
+                    hdr_addr      <= mmio_off[7:0];
+                    rv_hdr_wr_tgl <= ~rv_hdr_wr_tgl;
+                    case (mmio_off[1:0])
+                        2'd0: hdr_wdata <= d_hwdata[ 7: 0];
+                        2'd1: hdr_wdata <= d_hwdata[15: 8];
+                        2'd2: hdr_wdata <= d_hwdata[23:16];
+                        2'd3: hdr_wdata <= d_hwdata[31:24];
+                    endcase
+                end else begin
+                    case (mmio_off)
+                        // SYS
+                        16'h0008: dbg_scratch    <= d_hwdata;
+                        16'h000C: dcache_inv_all <= d_hwdata[0];
+
+                        // SD_CTRL
+                        16'h0100: begin
+                            rv_sd_clr_mask <= d_hwdata[5:3];
+                            rv_sd_clr_tgl  <= ~rv_sd_clr_tgl;
+                        end
+                        16'h0104: begin
+                            cpu_sd_slot    <= d_hwdata[1:0];
+                            cpu_sd_blk_cnt <= d_hwdata[4:2];
+                            if (d_hwdata[8]) rv_sd_req_tgl <= ~rv_sd_req_tgl;
+                        end
+                        16'h0108: cpu_sd_lba <= d_hwdata;
+
+                        // MPEG_CTRL
+                        16'h0204: begin
+                            if (d_hwdata[0]) t_soft_flush_c   <= ~t_soft_flush_c;
+                            if (d_hwdata[1]) t_vbuf_flush_c   <= ~t_vbuf_flush_c;
+                            if (d_hwdata[2]) rv_cdc_flush_tgl <= ~rv_cdc_flush_tgl;
+                            if (d_hwdata[3]) begin
+                                preroll_cnt_c    <= d_hwdata[13:8];
+                                t_preroll_load_c <= ~t_preroll_load_c;
+                            end
+                            if (d_hwdata[4]) begin
+                                dma_inject_hdr     <= d_hwdata[14];
+                                dma_append_seq_end <= d_hwdata[15];
+                                rv_dma_start_tgl   <= ~rv_dma_start_tgl;
+                            end
+                            if (d_hwdata[5]) rv_dma_stop_tgl <= ~rv_dma_stop_tgl;
+                        end
+                        16'h0208: dma_lba        <= d_hwdata;
+                        16'h020C: dma_byte_off   <= d_hwdata[8:0];
+                        16'h0210: dma_max_bytes  <= d_hwdata;
+                        16'h0214: hdr_len        <= d_hwdata[8:0];
+                        16'h0218: begin
+                            fw_pause_c     <= d_hwdata[0];
+                            fw_auto_linear <= d_hwdata[1];
+                        end
+
+                        // LD_BOARD_IF
+                        16'h0404: begin
+                            if (d_hwdata[0]) rv_clr_seek_tgl <= ~rv_clr_seek_tgl;
+                            if (d_hwdata[1]) rv_set_vrdy_tgl <= ~rv_set_vrdy_tgl;
+                            if (d_hwdata[2]) rv_clr_vrdy_tgl <= ~rv_clr_vrdy_tgl;
+                            if (d_hwdata[3]) disc_2997       <= d_hwdata[4];
+                            if (d_hwdata[5]) disc_leader     <= d_hwdata[23:8];
+                        end
+
+                        // AUDIO_PCM_FIFO
+                        16'h0504: begin
+                            if (d_hwdata[0]) rv_aud_flush_tgl  <= ~rv_aud_flush_tgl;
+                            if (d_hwdata[1]) rv_aud_clr_ur_tgl <= ~rv_aud_clr_ur_tgl;
+                        end
+                        16'h0508: begin
+                            rv_aud_wr_data <= d_hwdata;
+                            rv_aud_wr_tgl  <= ~rv_aud_wr_tgl;
+                        end
+                        default: ;
+                    endcase
+                end
+            end
+        end
+    end
+
+    // MMIO read mux (clk_rv)
+    reg [31:0] mmio_rdata;
+    always @* begin
+        if (mmio_off[15:12] == 4'h1) begin
+            mmio_rdata = sd_buf_rd_q;
+        end else begin
+            case (mmio_off)
+                16'h0000: mmio_rdata = mtime[31:0];
+                16'h0004: mmio_rdata = mtime[63:32];
+                16'h0008: mmio_rdata = dbg_scratch;
+
+                16'h0100: mmio_rdata = {22'd0, (sd_arb == ARB_DMA), (cpu_sd_busy | rv_sd_req_pend), 2'd0, sd_mount_evt, sd_mounted};
+                16'h0110: mmio_rdata = sd_slot_size[0][31:0];
+                16'h0114: mmio_rdata = sd_slot_size[0][63:32];
+                16'h0118: mmio_rdata = sd_slot_size[1][31:0];
+                16'h011C: mmio_rdata = sd_slot_size[1][63:32];
+                16'h0120: mmio_rdata = sd_slot_size[2][31:0];
+                16'h0124: mmio_rdata = sd_slot_size[2][63:32];
+
+                16'h0200: mmio_rdata = {18'd0, pcnt_r2, 2'd0, dma_eof, vlive_r2, dma_busy, mbusy_r2, pact_r2, pdone_r2};
+
+                16'h0400: mmio_rdata = {game_mod, 3'd0, fb_seek_hold, pause_cpu, ld_playing, seek_pending, ld_curr_frame};
+                16'h0408: mmio_rdata = {15'd0, seek_frame_lat};
+
+                16'h0500: mmio_rdata = {16'd0, aud_underrun, aud_primed, aud_full, aud_level};
+
+                default:  mmio_rdata = 32'd0;
+            endcase
+        end
+    end
+
+    assign d_hrdata = dph_sel[0] ? d_rom_q       :
+                      dph_sel[1] ? d_tcm_q       :
+                      dph_sel[2] ? ddr_dph_rdata :
+                      dph_sel[3] ? mmio_rdata    : 32'd0;
+
+endmodule

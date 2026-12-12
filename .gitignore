@@ -5,3 +5,14 @@ incremental_db/
 output_files/
 verilator/
 .token-savior-cache.json
+fw/fw.elf
+fw/fw.bin
+sim/*.vvp
+sim/*.hex
+sim/m1_test.m2v
+sim/m2_test.m2v
+sim/m4_test.ogg
+sim/m5_test.tar
+releases/*.zip
+cr_ie_info.json
+c5_pin_model_dump.txt

@@ -96,8 +96,8 @@ module sc02_filter #(
         end
     endfunction
 
-    wire signed [47:0]   res  = acc - mul_p;
-    wire signed [SW-1:0] ynew = sat(res >>> CQ);
+    reg  signed [47:0]   res_r;
+    wire signed [SW-1:0] ynew = sat(res_r >>> CQ);
 
     integer i;
     always @(posedge clk or negedge rst_n) begin
@@ -107,7 +107,7 @@ module sc02_filter #(
             end
             sec <= 0; st <= 0; busy <= 1'b0;
             y_out <= 16'sd0; y_valid <= 1'b0;
-            xcur <= 0; acc <= 0;
+            xcur <= 0; acc <= 0; res_r <= 0;
             cosv <= 0; b2v <= 0; cv <= 0; bv <= 0;
             mul_a <= 0; mul_b <= 0;
         end else begin
@@ -152,7 +152,11 @@ module sc02_filter #(
                         mul_b <= {{(24-SW){y2[sec][SW-1]}}, y2[sec]};
                         st    <= 3'd6;
                     end
-                    3'd6: begin                        // acc -= C*y2, write back
+                    3'd6: begin                        // latch acc - C*y2 (breaks DSP->sub->sat->sat16 cone)
+                        res_r <= acc - mul_p;
+                        st    <= 3'd7;
+                    end
+                    3'd7: begin                        // saturate & write back
                         y2[sec] <= y1[sec];
                         y1[sec] <= ynew;
                         xcur    <= ynew;

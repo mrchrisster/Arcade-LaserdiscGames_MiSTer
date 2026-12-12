@@ -95,8 +95,7 @@ input         SD_MISO,
 output        SD_CS,
 input         SD_CD,
 
-//High latency DDR3 RAM interface
-//Use for non-critical time purposes
+//High latency DDR3 RAM interface (ram1: dedicated exclusively to MPEG-2 decoder)
 output        DDRAM_CLK,
 input         DDRAM_BUSY,
 output  [7:0] DDRAM_BURSTCNT,
@@ -107,6 +106,18 @@ output        DDRAM_RD,
 output [63:0] DDRAM_DIN,
 output  [7:0] DDRAM_BE,
 output        DDRAM_WE,
+
+//Second 64-bit DDR3 RAM interface (ram2: dedicated to RV32IMC soft-core)
+output        DDRAM2_CLK,
+input         DDRAM2_BUSY,
+output  [7:0] DDRAM2_BURSTCNT,
+output [28:0] DDRAM2_ADDR,
+input  [63:0] DDRAM2_DOUT,
+input         DDRAM2_DOUT_READY,
+output        DDRAM2_RD,
+output [63:0] DDRAM2_DIN,
+output  [7:0] DDRAM2_BE,
+output        DDRAM2_WE,
 
 //SDRAM interface with lower latency
 output        SDRAM_CLK,

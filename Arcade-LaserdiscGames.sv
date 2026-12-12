@@ -31,10 +31,11 @@ assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 // DIAG-REVERT-2026-10-15: original below -- SDRAM now carries DL2's RAM (dl2_sdram)
 // assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
 
-assign VGA_F1 = 0;
 assign VGA_SCALER = 0;
 assign VGA_DISABLE = 0;
+`ifdef MISTER_FB
 assign FB_FORCE_BLANK = 0;
+`endif
 assign HDMI_FREEZE = 0;
 assign HDMI_BLACKOUT = 0;
 assign HDMI_BOB_DEINT = 0;
@@ -118,12 +119,21 @@ wire cliff_board = is_cliff | is_gtg;
 // running alongside the new one.
 localparam BRD_DL = 0, BRD_CLIFF = 1, BRD_SDQ = 2, BRD_DL2 = 3, BRD_MACH3 = 4, BRD_GPW = 5, BRD_AST = 6;
 wire [6:0] brd;
+`ifdef ENABLE_ALL_BOARDS
 assign brd[BRD_CLIFF] = cliff_board;
 assign brd[BRD_SDQ]   = is_sdq;
 assign brd[BRD_DL2]   = is_dl2;
 assign brd[BRD_MACH3] = mach3_board;
 assign brd[BRD_GPW]   = is_gpw;
 assign brd[BRD_AST]   = is_astron;
+`else
+assign brd[BRD_CLIFF] = 1'b0;
+assign brd[BRD_SDQ]   = 1'b0;
+assign brd[BRD_DL2]   = 1'b0;
+assign brd[BRD_MACH3] = 1'b0;
+assign brd[BRD_GPW]   = 1'b0;
+assign brd[BRD_AST]   = 1'b0;
+`endif
 assign brd[BRD_DL]    = ~|brd[6:1];
 
 // ---- shared program ROM ----
@@ -158,30 +168,39 @@ wire        prog_we    = ioctl_wr & (ioctl_index == 8'd0) & (ioctl_addr < prog_l
 // tile+sprite overlay genlocked onto the disc picture, so the band would only
 // duplicate it and steal rows from the game's own display.
 wire band_off = status[20] | cliff_board | is_dl2 | is_sdq | mach3_board | is_gpw | is_astron;
-wire crt_mode = (status[22:21] == 2'd0);   // default; 15 kHz 240p60 raster instead of the 480p24 film raster
-wire flip     = status[11];   // 180 deg rotation for an inverted monitor, not a mirror
+// Video Timing (status[22:21]):
+//   2'd0 = HDMI 480p (59.94 Hz progressive, 27 MHz)
+//   2'd1 = CRT 480i  (15.734 kHz interlaced fields w/ N64 half-line, pixrep)
+//   2'd2 = CRT 240p  (15.734 kHz progressive 240p60 scanlines, pixrep)
+//   2'd3 = Film 24Hz (23.976024 Hz exact 875x1287 progressive film raster)
+wire [1:0] vid_timing_sel = status[22:21];
+wire       crt_480i_mode  = (vid_timing_sel == 2'd1);
+wire       crt_240p_mode  = (vid_timing_sel == 2'd2);
+wire       film_24p_mode  = (vid_timing_sel == 2'd3);
+wire       crt_15k_mode   = crt_480i_mode | crt_240p_mode;
+wire       crt_mode       = crt_240p_mode;
+wire       flip           = status[11];   // 180 deg rotation for an inverted monitor, not a mirror
 
 wire horz = 1'b1;   // DL/SA are horizontal-only
 
-// "Original" AR is the DISPLAY ratio, not the pixel count: 512x480 is anamorphic, and the LED
-// band adds BAND_H rows above the 480 video rows.  ARX:ARY = 4 : 3*(480+BAND_H)/480, so with the
-// band off it collapses to a plain 4:3.
-assign VIDEO_ARX = horz ? ((!ar) ? 12'd640 : (ar - 1'd1)) : ((!ar) ? 12'd3 : (ar - 1'd1));
-assign VIDEO_ARY = horz ? ((!ar) ? (band_off ? 12'd480 : 12'd500) : 12'd0) : ((!ar) ? 12'd4 : 12'd0);
+// Standard 4:3 display aspect ratio (led_band overlays cleanly onto the top of the active video window).
+assign VIDEO_ARX = (!ar) ? 13'd4 : (13'(ar) - 13'd1);
+assign VIDEO_ARY = (!ar) ? 13'd3 : 13'd0;
 
 `include "build_id.v"
 localparam CONF_STR = {
-	// Entry 0 is the OSD title AND the .dlv folder name: both MRAs carry <setname same_dir="1">,
 	"LaserdiscGames;;",
-	"SC0,DLV,Load Disc;",
+	"SC0,M2VTAR,Load Video (.m2v/.tar);",
+	"SC1,OGG,Load Audio (.ogg);",
+	"SC2,DAT,Load Index (.dat);",
 	"H1O9,Disc Side,Side 1,Side 2;",
 	"-;",
 	"P1,Video;",
-	"P1OLM,Video Timing,CRT 240p60,Film 24Hz;",
+	"P1OLM,Video Timing,HDMI 480p,CRT 480i,CRT 240p,Film 24Hz;",
 	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OK,LED Bar,On,Off;",
 	"P1OB,Flip Screen,Off,On;",
-	"P1OFH,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+	"P1OFH,Scanlines,None,25%,50%,75%;",
 	"P2,Pause Options;",
 	"P2OP,Pause when OSD is open,On,Off;",
 	"P2OQ,Dim video after 10s,On,Off;",
@@ -232,23 +251,23 @@ wire [21:0] gamma_bus;
 wire        direct_video;
 wire        video_rotated = 1'b0;   // screen_rotate removed (ROT0) — video is never rotated
 
-// .dlv block-mount interface (hps_io SD slot 0, VDNUM=1) -> dlv_streamer.
-// The .dlv is a mounted block device (CHD-style, read on demand), NOT an ioctl_download blob.
-wire        dlv_img_mounted;        // [VD:0]=1 bit, pulses on a new mount
-wire [63:0] dlv_img_size;
-wire [31:0] dlv_sd_lba[1];          // unpacked array (VDNUM=1)
-wire  [5:0] dlv_sd_blk_cnt[1];
-wire        dlv_sd_rd;
-wire        dlv_sd_wr;
-wire        dlv_sd_ack;
-wire  [8:0] dlv_sd_buff_addr;
-wire  [7:0] dlv_sd_buff_dout;
-wire  [7:0] dlv_sd_buff_din[1];
-wire        dlv_sd_buff_wr;
-assign dlv_sd_wr          = 1'b0;   // read-only image
-assign dlv_sd_buff_din[0] = 8'd0;   // never write back
+// Multi-slot hps_io SD block-mount interface (VDNUM=3: SC0=.m2v/.tar, SC1=.ogg, SC2=.dat)
+wire  [2:0] sd_img_mounted;
+wire [63:0] sd_img_size;
+wire [31:0] sd_lba_arr[3];
+wire  [5:0] sd_blk_cnt_arr[3];
+wire  [2:0] sd_rd_bus;
+wire  [2:0] sd_wr_bus = 3'b000;
+wire  [2:0] sd_ack_bus;
+wire  [8:0] sd_buff_addr;
+wire  [7:0] sd_buff_dout;
+wire  [7:0] sd_buff_din_arr[3];
+wire        sd_buff_wr;
+assign sd_buff_din_arr[0] = 8'd0;
+assign sd_buff_din_arr[1] = 8'd0;
+assign sd_buff_din_arr[2] = 8'd0;
 
-hps_io #(.CONF_STR(CONF_STR)) hps_io
+hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 (
 	.clk_sys(CLK_CORE),   // was CLK_10M (Kangaroo leftover); core is single-clock now
 	.HPS_BUS(HPS_BUS),
@@ -280,19 +299,19 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.joystick_1(joystick_1),
 	.ps2_key(ps2_key),
 
-	// .dlv block-mount (slot 0) -> dlv_streamer (all CLK_CORE, no CDC)
-	.img_mounted(dlv_img_mounted),
+	// SD block-mount slots 0..2 -> rv32_subsys (all CLK_CORE, no CDC)
+	.img_mounted(sd_img_mounted),
 	.img_readonly(),
-	.img_size(dlv_img_size),
-	.sd_lba(dlv_sd_lba),
-	.sd_blk_cnt(dlv_sd_blk_cnt),
-	.sd_rd(dlv_sd_rd),
-	.sd_wr(dlv_sd_wr),
-	.sd_ack(dlv_sd_ack),
-	.sd_buff_addr(dlv_sd_buff_addr),
-	.sd_buff_dout(dlv_sd_buff_dout),
-	.sd_buff_din(dlv_sd_buff_din),
-	.sd_buff_wr(dlv_sd_buff_wr)
+	.img_size(sd_img_size),
+	.sd_lba(sd_lba_arr),
+	.sd_blk_cnt(sd_blk_cnt_arr),
+	.sd_rd(sd_rd_bus),
+	.sd_wr(sd_wr_bus),
+	.sd_ack(sd_ack_bus),
+	.sd_buff_addr(sd_buff_addr),
+	.sd_buff_dout(sd_buff_dout),
+	.sd_buff_din(sd_buff_din_arr),
+	.sd_buff_wr(sd_buff_wr)
 );
 
 ////////////////////   CLOCKS   ///////////////////
@@ -321,6 +340,7 @@ wire locked;
 // );
 // DIAG: outclk_1 is now CLK_SDRAM (80 MHz, copy of C0) and the PLL's reconfig port drives its phase.
 wire        CLK_SDRAM;
+wire        CLK_RV;
 wire [63:0] reconfig_to_pll;
 wire [63:0] reconfig_from_pll;
 wire        cfg_waitrequest;
@@ -334,6 +354,7 @@ pll pll
     .rst(0),
     .outclk_0(CLK_CORE),
     .outclk_1(CLK_SDRAM),
+    .outclk_2(CLK_RV),
     .reconfig_to_pll(reconfig_to_pll),
     .reconfig_from_pll(reconfig_from_pll),
     .locked(locked)
@@ -404,7 +425,24 @@ sdramclk_ddr
     .sset(1'b0)
 );
 
-assign CLK_VIDEO = CLK_CORE;   // scaler reference clock (paired with ce_pix from CE_DIV_LOG2)
+// MPEG-2 Video / Memory / Compute PLL (50 MHz -> 27 MHz dot_clk, 90 MHz clk_mem, 81 MHz clk_dec)
+wire clk_vid_27;
+wire clk_mem_90;
+wire clk_dec_81;
+wire mpeg_pll_locked;
+
+sys_pll sys_pll
+(
+    .refclk   (CLK_50M),
+    .rst      (1'b0),
+    .outclk_0 (clk_vid_27),
+    .outclk_1 (clk_mem_90),
+    .outclk_2 (),
+    .outclk_3 (clk_dec_81),
+    .locked   (mpeg_pll_locked)
+);
+
+assign CLK_VIDEO = clk_vid_27;   // 27 MHz video dot clock
 
 // LD-V1000 model (status[27]: 0 = real firmware, 1 = HLE).  ldp_top samples it in reset, so a change on
 // the OSD resets the game (~0.8 ms) and the new model is the one running -- no manual reset needed.
@@ -563,133 +601,78 @@ wire m_pause    = btn_pause     | joystick_0[11];
 // Without it service mode is unreachable and the EEPROM cannot be initialised.
 wire m_service  = btn_service   | joystick_0[7];
 
-// PAUSE SYSTEM
+// PAUSE SYSTEM (operates in CLK_CORE for CPU pause; video compositing runs on clk_vid_27 below)
 wire pause_cpu;
 wire [23:0] rgb_out;
-// NOTE: rgb_out is not consumed by arcade_video (RGB_in comes from comp_r/g/b directly), so
-// the dim-after-10s-paused feature is inert.  Known gap, left as-is deliberately.
 pause #(8,8,8,CORE_CLK_HZ/32'd1_000_000) pause
 (
 	.*,
-	.clk_sys(CLK_CORE),   // was CLK_10M
+	.clk_sys(CLK_CORE),
 	.user_button(m_pause),
-	.pause_request(1'b0),   // hiscore removed
+	.pause_request(1'b0),
 	.options(~status[26:25]),
-	.r(comp_r), .g(comp_g), .b(comp_b)
+	.r(8'd0), .g(8'd0), .b(8'd0)
 );
 
 ///////////////                 Video                  ////////////////
 
-// ---- Raster video path (DDR framebuffer -> arcade_video) ----
+// ---- MPEG-2 + Overlay Compositing Declarations ----
 wire [63:0] led_digits_flat;
 wire [63:0] led_digits_dl;
-wire        rr_ce_pix, rr_hs, rr_vs, rr_hblank, rr_vblank;
+wire        rr_ce_pix, rr_vblank;
 wire [15:0] rr_hpos, rr_vpos;
-wire [15:0] rr_band_act;      // band height in force this frame, from the reader
-wire  [7:0] rr_r, rr_g, rr_b;
 wire        led_lit;
 
 // Cliff Hanger's TMS9928A overlay: score, lives, and the "ACTION" gameplay cue.
 wire  [3:0] cliff_ovl_color;
 wire        cliff_ovl_opaque;
-// Declared HERE, not down in the DL2 block: the compositor below references it,
-// and a forward reference makes Verilog conjure an implicit 1-bit wire at the
-// point of use. That leaves comp_r/g/b driven by an undriven net -- no picture
-// at all, on every game. Verilator does not flag it.
 wire        d2_txt_lit;
-
-// Super Don Quix-ote's tilemap overlay: it presents RGB directly, because its
-// colours come from a board PROM rather than a fixed chip palette.
 wire [23:0] sdq_ovl_rgb;
 wire        sdq_ovl_opaque;
-
-// GP World's tile overlay: 12-bit colour RAM, presented as RGB.
 wire [23:0] gpw_ovl_rgb;
 wire        gpw_ovl_opaque;
 wire [23:0] ast_ovl_rgb;
 wire        ast_ovl_opaque;
+wire [23:0] m3_ovl_rgb;
+wire        m3_ovl_opaque;
 
-// TMS9918/9928 fixed 16-colour palette. Index 0 is transparent and never
-// reaches here (ovl_opaque is low for it), so it is mapped to black.
 function [23:0] tms_rgb(input [3:0] c);
     case (c)
-        4'd0:  tms_rgb = 24'h000000;   // transparent (unused)
-        4'd1:  tms_rgb = 24'h000000;   // black
-        4'd2:  tms_rgb = 24'h21C842;   // medium green
-        4'd3:  tms_rgb = 24'h5EDC78;   // light green
-        4'd4:  tms_rgb = 24'h5455ED;   // dark blue
-        4'd5:  tms_rgb = 24'h7D76FC;   // light blue
-        4'd6:  tms_rgb = 24'hD4524D;   // dark red
-        4'd7:  tms_rgb = 24'h42EBF5;   // cyan
-        4'd8:  tms_rgb = 24'hFC5554;   // medium red
-        4'd9:  tms_rgb = 24'hFF7978;   // light red
-        4'd10: tms_rgb = 24'hD4C154;   // dark yellow
-        4'd11: tms_rgb = 24'hE6CE80;   // light yellow
-        4'd12: tms_rgb = 24'h21B03B;   // dark green
-        4'd13: tms_rgb = 24'hC95BBA;   // magenta
-        4'd14: tms_rgb = 24'hCCCCCC;   // grey
-        default: tms_rgb = 24'hFFFFFF; // white
+        4'd0:  tms_rgb = 24'h000000;
+        4'd1:  tms_rgb = 24'h000000;
+        4'd2:  tms_rgb = 24'h21C842;
+        4'd3:  tms_rgb = 24'h5EDC78;
+        4'd4:  tms_rgb = 24'h5455ED;
+        4'd5:  tms_rgb = 24'h7D76FC;
+        4'd6:  tms_rgb = 24'hD4524D;
+        4'd7:  tms_rgb = 24'h42EBF5;
+        4'd8:  tms_rgb = 24'hFC5554;
+        4'd9:  tms_rgb = 24'hFF7978;
+        4'd10: tms_rgb = 24'hD4C154;
+        4'd11: tms_rgb = 24'hE6CE80;
+        4'd12: tms_rgb = 24'h21B03B;
+        4'd13: tms_rgb = 24'hC95BBA;
+        4'd14: tms_rgb = 24'hCCCCCC;
+        default: tms_rgb = 24'hFFFFFF;
     endcase
 endfunction
 wire [23:0] ovl_rgb = tms_rgb(cliff_ovl_color);
-// Seek state. Declared up here because the compositor below reads it; both are DRIVEN in the
-// framebuffer block further down.
-reg         fb_seek_hold;      // high while a seek holds the picture and audio
-reg   [1:0] fb_tail_adopt;     // vblanks in which PRE-seek frames may still be adopted
-reg         seek_was_play;     // real playback has ended since the last seek
-reg         seek_is_seg;       // captured at the seek: this hold follows a SEGMENT, not a hold frame
-reg         seek_black;        // blank-the-picture flag, updated ONLY at vblank (see below)
-// Hold Frame Seek (status[8]): does a hold-frame seek get the seek pause at all?  Off = segment
-// ends only.  When it does pause, Seek Behaviour decides what that pause looks like.
-wire        seek_pause = seek_is_seg | status[8];
-// The LED band and the video are SEPARATE, never overlaid: rows 0..BAND_H-1 are the band, rows
-// BAND_H.. are the full pixel-exact video.
-localparam [15:0] BAND_H = 16'd20;             // reserved top strip height in rows (glyphs at rows 2..8)
-// The band's rows stay reserved in the reader's V_TOTAL either way, so switching it off gives them
-// to the video without changing the frame time.
-wire [15:0] band_h_w = band_off ? 16'd0 : (crt_mode ? (BAND_H >> 1) : BAND_H);
-wire        band_lit = led_lit & ~band_off;
-// Seek Behaviour (status[4]): 0 = hold the last frame, 1 = go black like a real player with no
-// sync.  Only during a SEARCH hold, never a still/pause, and only once fb_tail_adopt has burned
-// down -- those frames are real content of the segment that just ended.
-// fb_seek_hold changes at arbitrary points in the frame, so this is LATCHED at vblank in the
-// framebuffer block below: switching the mask mid-raster tears the picture across the screen.
-wire        seek_black_w = status[4] & fb_seek_hold & seek_pause & (fb_tail_adopt == 2'd0);
-//------------------------------------------------------------------------------
-// SHARED OVERLAY COORDINATE SPACE.
-// Every Daphne game in this core declares a 320x240 overlay surface (DL2, Cliff/
-// TMS9128NL, Dragon's Lair, Thayer's), so that is the space every overlay source
-// positions in. This is the ONE place our 512x480 raster is converted -- both
-// overlays had independently got this wrong before it lived here.
-//   x: 512 -> 320  is *5/8      y: 480 -> 240 is /2  (1:1 in 240p CRT mode)
-// vpos counts from the top of the whole active display INCLUDING the LED band
-// (that is why led_band tests vc >= BAND_Y0), and video row = vpos - v_band, so
-// the band height is subtracted here to make the space VIDEO-relative. Without
-// it, turning the band off slides every overlay down by BAND_H rows.
-wire [18:0] ovl_sx_mul = rr_hpos * 16'd5;
-wire [15:0] ovl_sx     = ovl_sx_mul[18:3];
-// rr_band_act, not band_h_w: the reader adopts an OSD toggle only at a frame
-// boundary, so using the raw value would slide the overlay mid-raster.
-wire [15:0] ovl_vrel   = (rr_vpos >= rr_band_act) ? (rr_vpos - rr_band_act) : 16'd0;
-wire [15:0] ovl_sy     = crt_mode ? ovl_vrel : {1'b0, ovl_vrel[15:1]};
-// ovl_sy of the next raster line, for SuperDon's hblank prefetch (vpos runs backwards when flipped).
-wire [15:0] rr_vpos_nx  = flip ? (rr_vpos - 16'd1) : (rr_vpos + 16'd1);
-wire [15:0] ovl_vrel_nx = (rr_vpos_nx >= rr_band_act) ? (rr_vpos_nx - rr_band_act) : 16'd0;
-wire [15:0] ovl_sy_nx   = crt_mode ? ovl_vrel_nx : {1'b0, ovl_vrel_nx[15:1]};
 
-// Priority: LED band (DL/SA only) > DL2 text overlay > Cliff's TMS overlay >
-// seek black > disc video.  Each term is inert outside its own game.
-// cliff_ovl_opaque is low for every other game and whenever the VDP is blanked
-// or not in text mode, so this line is inert outside Cliff Hanger.
-// ONE OVERLAY BUS. Each source presents rgb + opaque already in this space;
-// only one game runs at a time so the terms are mutually exclusive. Adding an
-// overlay means adding a source here, not another leg of a priority chain.
-//   DL2  : LDP-1450 text, white (the real player draws white only)
-//   Cliff: TMS9928A, through the VDP palette
-//   SDQ  : 32-entry colour PROM, already RGB
-// Each contribution is ANDed with its owning board's select bit: this is an OR, not
-// a priority mux, so an idle board that fails to quiesce in reset would otherwise
-// paint over the running one.
+// Seek-hold state (driven in seek-hold block below, declared here for boards & compositor)
+reg         fb_seek_hold;
+reg         seek_was_play;
+reg         seek_is_seg;
+reg         seek_black;
+wire        seek_pause   = seek_is_seg | status[8];
+wire        seek_black_w = status[4] & fb_seek_hold & seek_pause;
+
+// CLK_CORE virtual scanline coordinates driven by ovl_line_cdc
+wire [15:0] ovl_sx;
+wire [15:0] ovl_sy;
+wire [15:0] ovl_sy_nx;
+wire [15:0] ovl_vrel;
+wire        ovl_crt_240p;
+
 wire        d2_lit_g     = d2_txt_lit       & brd[BRD_DL2];
 wire        cliff_op_g   = cliff_ovl_opaque & brd[BRD_CLIFF];
 wire        sdq_op_g     = sdq_ovl_opaque   & brd[BRD_SDQ];
@@ -699,42 +682,6 @@ wire        ast_op_g     = ast_ovl_opaque   & brd[BRD_AST];
 wire [23:0] ovl_bus_rgb    = d2_lit_g ? 24'hFFFFFF : sdq_op_g ? sdq_ovl_rgb : gpw_op_g ? gpw_ovl_rgb :
                              ast_op_g ? ast_ovl_rgb : m3_op_g  ? m3_ovl_rgb : ovl_rgb;
 wire        ovl_bus_opaque = d2_lit_g | cliff_op_g | sdq_op_g | m3_op_g | gpw_op_g | ast_op_g;
-
-wire  [7:0] comp_r = band_lit ? 8'hFF : ovl_bus_opaque ? ovl_bus_rgb[23:16] : (seek_black ? 8'h00 : rr_r);
-wire  [7:0] comp_g = band_lit ? 8'h00 : ovl_bus_opaque ? ovl_bus_rgb[15:8]  : (seek_black ? 8'h00 : rr_g);
-wire  [7:0] comp_b = band_lit ? 8'h00 : ovl_bus_opaque ? ovl_bus_rgb[7:0]   : (seek_black ? 8'h00 : rr_b);
-wire [26:0] rr_rdaddr2;
-wire [15:0] rr_dout2;
-wire [63:0] rr_dout2_64;    // whole cached word from ddram read port 2
-wire        rr_rd_req2, rr_rd_ack2;
-// fb_raster_reader tells fb_writer when its line fetch has landed, so the writer never contends
-// with an in-flight read2.  Declared here because fb_writer is instantiated ABOVE the reader.
-wire        rr_fill_idle;
-
-
-// Driven by fb_raster_reader with the LED band composited over it.  The first parameter is
-// arcade_video's WIDTH and MUST be >= H_ACT or video_mixer's line buffers wrap mid-line.
-arcade_video #(512,24) arcade_video
-(
-	.*,
-
-    // Left unconnected on purpose: arcade_video declares `output CLK_VIDEO`, and the `.*` above
-    // would make it a second driver of emu's CLK_VIDEO net (Quartus Error 12014).  The conflicting
-    // connection is made by `.*`, so it is invisible to grep.
-	.CLK_VIDEO(),
-
-	.clk_video(CLK_CORE),
-	.ce_pix(rr_ce_pix),
-
-	.RGB_in({comp_r, comp_g, comp_b}),
-	.HBlank(rr_hblank),
-	.VBlank(rr_vblank),
-	.HSync(rr_hs),
-	.VSync(rr_vs),
-
-	.forced_scandoubler(forced_scandoubler & ~crt_mode),
-	.fx(crt_mode ? 3'd0 : status[17:15])
-);
 
 // DIP switches arrive from the OSD via ioctl index 254.  dsw[7:0] = DSW1 (AY port A),
 // dsw[15:8] = DSW2 (AY port B).
@@ -824,6 +771,7 @@ assign z80w_0_o.a = z80w_0_a;           assign z80w_0_o.dout = z80w_0_do;
 assign z80w_0_o.m1_n = z80w_0_m1_n;     assign z80w_0_o.mreq_n = z80w_0_mreq_n; assign z80w_0_o.iorq_n = z80w_0_iorq_n;
 assign z80w_0_o.rd_n = z80w_0_rd_n;     assign z80w_0_o.wr_n = z80w_0_wr_n;     assign z80w_0_o.rfsh_n = z80w_0_rfsh_n;
 
+`ifdef ENABLE_ALL_BOARDS
 // mcl86eu_0: Dragon's Lair II, M.A.C.H. 3 / Cobra Command / Us vs Them (each board keeps its own biu_max)
 chip_pool_pkg::mcl86eu_i_t d2_mcl86eu_0_i, m3_mcl86eu_0_i, mcl86eu_0_i;
 chip_pool_pkg::mcl86eu_o_t mcl86eu_0_o;
@@ -849,6 +797,7 @@ mcl86_eu_core mcl86eu_0
 assign mcl86eu_0_o.eu_biu_command = mcl86eu_0_cmd;   assign mcl86eu_0_o.eu_biu_dataout = mcl86eu_0_dout;
 assign mcl86eu_0_o.eu_register_r3 = mcl86eu_0_r3;    assign mcl86eu_0_o.eu_prefix_lock = mcl86eu_0_lock;
 assign mcl86eu_0_o.eu_flag_i = mcl86eu_0_flag_i;     assign mcl86eu_0_o.biu_nmi_debounce = mcl86eu_0_nmi_deb;
+`endif
 
 // ay_0: Dragon's Lair / Space Ace / Thayer's (jt49_bus, COMP 3'b010)
 chip_pool_pkg::ay_i_t dl_ay_0_i, ay_0_i;
@@ -868,6 +817,7 @@ jt49_bus #(.COMP(3'b010)) ay_0
 assign ay_0_o.dout = ay_0_dout;  assign ay_0_o.a = ay_0_a;  assign ay_0_o.b = ay_0_b;  assign ay_0_o.c = ay_0_c;
 assign ay_0_o.iob_out = ay_0_iob;  assign ay_0_o.sound = ay_0_snd;
 
+`ifdef ENABLE_ALL_BOARDS
 // jt49_0: Dragon's Lair II move beep (jt49 register core, COMP 3'b010)
 chip_pool_pkg::jt49_i_t d2_jt49_0_i, jt49_0_i;
 chip_pool_pkg::jt49_o_t jt49_0_o;
@@ -884,6 +834,7 @@ jt49 #(.COMP(3'b010)) jt49_0
 );
 
 assign jt49_0_o.a = jt49_0_a;  assign jt49_0_o.b = jt49_0_b;  assign jt49_0_o.c = jt49_0_c;
+`endif
 
 // t400_0: Thayer's Quest COP421 (T400 t400_core + its power-on reset; on the Dragon's Lair CPU board)
 chip_pool_pkg::t400_i_t dl_t400_0_i, t400_0_i;
@@ -917,6 +868,7 @@ assign t400_0_o.io_d = t400_0_d;        assign t400_0_o.io_d_en = t400_0_d_en;  
 assign t400_0_o.io_g_en = t400_0_g_en;  assign t400_0_o.so = t400_0_so;         assign t400_0_o.so_en = t400_0_so_en;
 assign t400_0_o.sk = t400_0_sk;         assign t400_0_o.sk_en = t400_0_sk_en;
 
+`ifdef ENABLE_ALL_BOARDS
 // sn76489_0: Super Don (jt89)
 chip_pool_pkg::sn76489_i_t sd_sn76489_0_i, sn76489_0_i;
 chip_pool_pkg::sn76489_o_t sn76489_0_o;
@@ -933,6 +885,7 @@ jt89 sn76489_0
 );
 
 assign sn76489_0_o.sound = sn76489_0_snd;  assign sn76489_0_o.ready = sn76489_0_rdy;
+`endif
 
 // ldp_0 (laserdisc player HLE): every board. LD-V1000 for DL/SA/Thayer's, Super Don, GP World, Astron;
 // PR-7820 for DL/SA by DIP; PR-8210 for Cliff / Goal To Go and (555-timed) M.A.C.H. 3; LDP-1450 for DL2.
@@ -1035,6 +988,7 @@ dpram_dc #(.widthad_a(14)) ram0 (
     .clock_a(CLK_CORE), .address_a(ram0_i.a_addr), .q_a(ram0_qa), .wren_a(ram0_i.a_we), .data_a(ram0_i.a_din),
     .clock_b(CLK_CORE), .address_b(ram0_i.b_addr), .q_b(ram0_qb), .wren_b(1'b0), .data_b(8'd0)
 );
+`ifdef ENABLE_ALL_BOARDS
 dpram_dc #(.widthad_a(14)) ram1 (
     .clock_a(CLK_CORE), .address_a(ram1_i.a_addr), .q_a(ram1_qa), .wren_a(ram1_i.a_we), .data_a(ram1_i.a_din),
     .clock_b(CLK_CORE), .address_b(ram1_i.b_addr), .q_b(ram1_qb), .wren_b(1'b0), .data_b(8'd0)
@@ -1051,6 +1005,9 @@ dpram_dc #(.widthad_a(10)) ram4 (
     .clock_a(CLK_CORE), .address_a(ram4_i.a_addr[9:0]), .q_a(ram4_qa), .wren_a(ram4_i.a_we), .data_a(ram4_i.a_din),
     .clock_b(CLK_CORE), .address_b(ram4_i.b_addr[9:0]), .q_b(ram4_qb), .wren_b(1'b0), .data_b(8'd0)
 );
+`else
+assign {ram1_qa, ram1_qb, ram2_qa, ram2_qb, ram3_qa, ram3_qb, ram4_qa, ram4_qb} = '0;
+`endif
 
 assign ram0_o.a_q = ram0_qa;  assign ram0_o.b_q = ram0_qb;
 assign ram1_o.a_q = ram1_qa;  assign ram1_o.b_q = ram1_qb;
@@ -1108,6 +1065,7 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 	.t400_0_i(dl_t400_0_i), .t400_0_o(t400_0_o)
 );
 
+`ifdef ENABLE_ALL_BOARDS
 //------------------------------------------------------------------------------
 // Cliff Hanger (Stern) — separate board: Z80 + TMS9928A overlay + Pioneer PR-8210.
 // Only one of the two game modules is out of reset at a time; every shared output
@@ -1149,9 +1107,9 @@ CliffHanger #(.CLK_HZ(CORE_CLK_HZ)) cliff_inst
 	.ld_playing_o(ld_playing_cl),
 	.dbg_led(dbg_led_cl),
 
-	// TMS9928A overlay -> composited into comp_r/g/b above
+	// TMS9928A overlay -> composited via ovl_line_cdc
 	.ovl_hpos(ovl_sx), .ovl_vpos(ovl_sy), .ovl_ce_pix(rr_ce_pix),
-	.ovl_hraw(rr_hpos), .ovl_vrel(ovl_vrel), .ovl_crt(crt_mode),   // DIAG-REVERT-2026-10-16: added
+	.ovl_hraw(rr_hpos), .ovl_vrel(ovl_vrel), .ovl_crt(ovl_crt_240p),
 	.ovl_color(cliff_ovl_color), .ovl_opaque(cliff_ovl_opaque),
 
 	// shared chip pool
@@ -1474,8 +1432,6 @@ wire signed [15:0] audio_l_m3 = 16'sd0, audio_r_m3 = 16'sd0;
 wire        [16:0] ld_frame_m3;
 wire               seek_pulse_m3, play_end_m3, ld_playing_m3;
 wire               m3_blip, m3_overlay_en, m3_bg_pri, m3_sprbank, m3_video_en;
-wire        [23:0] m3_ovl_rgb;
-wire               m3_ovl_opaque;
 wire        [11:0] m3_vram_a, m3_chram_a;
 wire         [7:0] m3_vram_d, m3_spram_a, m3_spram_d;
 wire               m3_pal_we;
@@ -1551,28 +1507,6 @@ assign m3_ldp_0_i.cmd_oe = 1'b1;   // LD-V1000 firmware only
 assign seek_pulse_m3 = ldp_0_o.search_cmd;  assign play_end_m3 = ldp_0_o.play_end;
 assign ld_frame_m3 = ldp_0_o.curr_frame;  assign ld_playing_m3 = ldp_0_o.playing;
 
-// One 64K program ROM for every board.  Only one board leaves reset, so its
-// address wins the mux above and the other boards' addresses are don't-care.
-dpram_dc #(.widthad_a(16)) u_prog_rom (
-    .clock_a(CLK_CORE), .address_a(prog_rd_a), .q_a(prog_q),
-    .wren_a(1'b0), .data_a(8'd0),
-    .clock_b(CLK_CORE), .address_b(ioctl_addr[15:0]), .data_b(ioctl_dout),
-    .wren_b(prog_we), .q_b()
-);
-
-//------------------------------------------------------------------------------
-// Shared graphics ROM.  Same argument as the program ROM: boards are mutually
-// exclusive, so a private copy per game costs its full size for nothing.
-//
-// TWO pools, not one, and this is the rule: pooling works ACROSS boards, never
-// across concurrent readers.  A running Mach 3 reads a background tile and a
-// sprite plane in the same cycle, so those need two ports and therefore two
-// memories.  Each pool is sized to the LARGEST user, not the sum of all users,
-// so a new game only costs whatever it exceeds the current maximum by.
-//
-//   chr pool  8K : Mach 3 background tiles | Super Don character generator
-//   spr pool 64K : Mach 3 sprites (four 16K planes)
-//------------------------------------------------------------------------------
 wire [12:0] m3_chr_a, sd_chr_a;
 wire [15:0] m3_spr_a;
 wire  [7:0] gfx_chr_q, gfx_spr_q;
@@ -1580,15 +1514,12 @@ wire  [7:0] gfx_chr_q, gfx_spr_q;
 wire [12:0] gfx_chr_rd_a = brd[BRD_MACH3] ? m3_chr_a : brd[BRD_GPW] ? gp_chr_a :
                            brd[BRD_AST]   ? as_chr_a : sd_chr_a;
 
-// Both writers land 8K-aligned, so the low 13 bits ARE the pool offset:
-// Mach 3 tiles at ioctl 0x0C000, Super Don's char generator at 0x4000.
 wire gfx_chr_we = ioctl_wr & (ioctl_index == 8'd0) &
                   ((mach3_board & (ioctl_addr >= 25'h0C000) & (ioctl_addr < 25'h0E000)) |
                    (is_sdq      & (ioctl_addr >= 25'h04000) & (ioctl_addr < 25'h06000)) |
                    (is_gpw      & (ioctl_addr >= 25'h0C000) & (ioctl_addr < 25'h0D000)) |
                    (is_astron   & (ioctl_addr >= 25'h10000) & (ioctl_addr < 25'h11000)));
 
-// Sprites are NOT 64K-aligned in the MRA, so this one needs the subtraction.
 wire [16:0] gfx_spr_off = ioctl_addr[16:0] - 17'h0E000;
 wire gfx_spr_we = ioctl_wr & (ioctl_index == 8'd0) & mach3_board &
                   (ioctl_addr >= 25'h0E000) & (ioctl_addr < 25'h1E000);
@@ -1605,6 +1536,118 @@ dpram_dc #(.widthad_a(16)) u_gfx_spr (
     .wren_a(1'b0), .data_a(8'd0),
     .clock_b(CLK_CORE), .address_b(gfx_spr_off[15:0]), .data_b(ioctl_dout),
     .wren_b(gfx_spr_we), .q_b()
+);
+
+localparam [15:0] TXT_XM = 16'd422, TXT_XSUB = 16'd19;
+localparam [15:0] TXT_YM = 16'd486, TXT_YSUB = 16'd20;
+wire [23:0] d2_org_xm = {16'd0, d2_txt_x} * TXT_XM;
+wire [23:0] d2_org_ym = {16'd0, d2_txt_y} * TXT_YM;
+wire [15:0] d2_org_xs = d2_org_xm[23:7];
+wire [15:0] d2_org_ys = d2_org_ym[23:7];
+reg   [8:0] d2_org_x, d2_org_y;
+always @(posedge CLK_CORE) begin
+    d2_org_x <= (d2_org_xs > TXT_XSUB) ? d2_org_xs[8:0] - TXT_XSUB[8:0] : 9'd0;
+    d2_org_y <= (d2_org_ys > TXT_YSUB) ? d2_org_ys[8:0] - TXT_YSUB[8:0] : 9'd0;
+end
+text_overlay #(.FONT_HEX("rtl/video/ldp1450_font.hex")) dl2_text (
+    .clk(CLK_CORE),
+    .sx(ovl_sx), .sy(ovl_sy),
+    .wr(d2_txt_we), .wr_line(d2_txt_line), .wr_col(d2_txt_col), .wr_glyph(d2_txt_glyph),
+    .org_x(d2_org_x), .org_y(d2_org_y),
+    .enable(is_dl2 & d2_txt_on),
+    .lit(d2_txt_lit)
+);
+
+// M5: GP World sprite ROM arbitrates onto DDR3 ram2 (DDRAM2_*) via ram2_arbiter
+// at physical 0x30C8_0000..0x30CF_FFFF so ram1 (mpeg2video) stays 100% isolated.
+wire [27:1] gp_mem_addr;
+wire [15:0] gp_mem_din;
+wire  [1:0] gp_mem_be;
+wire        gp_mem_we;
+wire        gp_mem_req;
+wire        gp_mem_ack;
+wire [15:0] gp_mem_dout;
+
+gpw_spr_mem #(.BASE(28'h0C80000)) gpw_spr_ddr
+(
+    .clk(CLK_CORE), .en(is_gpw),
+    .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_index(ioctl_index),
+    .ioctl_wait(gpw_ioctl_wait),
+    .rd_req(gp_spr_req), .rd_addr(gp_spr_addr), .rd_valid(gp_spr_valid), .rd_data(gp_spr_data),
+    .mem_addr(gp_mem_addr), .mem_din(gp_mem_din), .mem_be(gp_mem_be), .mem_we(gp_mem_we),
+    .mem_req(gp_mem_req), .mem_ack(gp_mem_ack), .mem_dout(gp_mem_dout)
+);
+
+`else
+// M1-M4 DL/SA/TQ prototype tie-offs for gated-off boards & external SDRAM
+wire signed [15:0] audio_l_cl = 16'sd0, audio_r_cl = 16'sd0;
+wire signed [15:0] audio_l_sd = 16'sd0, audio_r_sd = 16'sd0;
+wire signed [15:0] audio_l_gp = 16'sd0, audio_r_gp = 16'sd0;
+wire signed [15:0] audio_l_as = 16'sd0, audio_r_as = 16'sd0;
+wire signed [15:0] audio_l_m3 = 16'sd0, audio_r_m3 = 16'sd0;
+wire signed [15:0] d2_audio   = 16'sd0;
+wire        [16:0] ld_frame_cl = 17'd0, ld_frame_sd = 17'd0, ld_frame_gp = 17'd0;
+wire        [16:0] ld_frame_as = 17'd0, ld_frame_d2 = 17'd0, ld_frame_m3 = 17'd0;
+wire               seek_pulse_cl = 1'b0, seek_pulse_sd = 1'b0, seek_pulse_gp = 1'b0;
+wire               seek_pulse_as = 1'b0, seek_pulse_d2 = 1'b0, seek_pulse_m3 = 1'b0;
+wire               play_end_cl = 1'b0, play_end_sd = 1'b0, play_end_gp = 1'b0;
+wire               play_end_as = 1'b0, play_end_d2 = 1'b0, play_end_m3 = 1'b0;
+wire               ld_playing_cl = 1'b0, ld_playing_sd = 1'b0, ld_playing_gp = 1'b0;
+wire               ld_playing_as = 1'b0, ld_playing_d2 = 1'b0, ld_playing_m3 = 1'b0;
+wire               dbg_led_cl = 1'b0, dbg_led_sd = 1'b0, dbg_led_gp = 1'b0, dbg_led_as = 1'b0;
+
+assign {cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a} = '0;
+assign cl_z80w_0_i = '0; assign sd_z80w_0_i = '0; assign gp_z80w_0_i = '0; assign as_z80w_0_i = '0;
+assign cl_ldp_0_i  = '0; assign sd_ldp_0_i  = '0; assign gp_ldp_0_i  = '0;
+assign as_ldp_0_i  = '0; assign d2_ldp_0_i  = '0; assign m3_ldp_0_i  = '0;
+assign cl_ram0_i   = '0; assign sd_ram0_i   = '0; assign gp_ram0_i   = '0; assign m3_ram0_i = '0; assign as_ram0_i = '0;
+assign cl_ram1_i   = '0; assign sd_ram1_i   = '0; assign gp_ram1_i   = '0; assign m3_ram1_i = '0; assign as_ram1_i = '0;
+assign gp_ram2_i   = '0; assign m3_ram2_i   = '0; assign as_ram2_i   = '0;
+assign gp_ram3_i   = '0; assign m3_ram3_i   = '0; assign as_ram3_i   = '0;
+assign gp_ram4_i   = '0; assign as_ram4_i   = '0;
+
+assign cliff_ovl_color  = 4'd0;  assign cliff_ovl_opaque = 1'b0;
+assign sdq_ovl_rgb      = 24'd0; assign sdq_ovl_opaque   = 1'b0;
+assign gpw_ovl_rgb      = 24'd0; assign gpw_ovl_opaque   = 1'b0;
+assign ast_ovl_rgb      = 24'd0; assign ast_ovl_opaque   = 1'b0;
+assign m3_ovl_rgb       = 24'd0; assign m3_ovl_opaque    = 1'b0;
+assign d2_txt_lit       = 1'b0;
+
+wire [27:1] gp_mem_addr = 27'd0;
+wire [15:0] gp_mem_din  = 16'd0;
+wire  [1:0] gp_mem_be   = 2'd0;
+wire        gp_mem_we   = 1'b0;
+wire        gp_mem_req  = 1'b0;
+wire        gp_mem_ack;
+wire [15:0] gp_mem_dout;
+
+assign gpw_ioctl_wait   = 1'b0;
+assign d2_sd_ioctl_wait = 1'b0;
+assign d2_cal_hold      = 1'b0;
+assign cal_ph           = 7'd0;
+assign cal_tgl          = 1'b0;
+assign led_disk_w       = 2'b00;
+assign led_user_w       = dbg_led;
+
+assign SDRAM_DQ         = 16'hZZZZ;
+assign SDRAM_A          = 13'd0;
+assign SDRAM_BA         = 2'd0;
+assign SDRAM_DQML       = 1'b1;
+assign SDRAM_DQMH       = 1'b1;
+assign SDRAM_nCS        = 1'b1;
+assign SDRAM_nWE        = 1'b1;
+assign SDRAM_nRAS       = 1'b1;
+assign SDRAM_nCAS       = 1'b1;
+assign SDRAM_CKE        = 1'b0;
+`endif
+
+// One 64K program ROM for every board.  Only one board leaves reset, so its
+// address wins the mux above and the other boards' addresses are don't-care.
+dpram_dc #(.widthad_a(16)) u_prog_rom (
+    .clock_a(CLK_CORE), .address_a(prog_rd_a), .q_a(prog_q),
+    .wren_a(1'b0), .data_a(8'd0),
+    .clock_b(CLK_CORE), .address_b(ioctl_addr[15:0]), .data_b(ioctl_dout),
+    .wren_b(prog_we), .q_b()
 );
 
 // ---- shared outputs: whichever board is running ----
@@ -1633,121 +1676,506 @@ assign skill_level       = brd[BRD_DL] ? skill_dl      : 2'd0;
 assign ioctl_din        = 8'd0;
 assign ioctl_upload_req = 1'b0;
 
-// The MISTER_FB path is NOT used (FB_EN=0): it bypasses the arcade_video path where the LED band
-// and the MiSTer screenshot live.
+`ifdef MISTER_FB
 assign FB_EN     = 1'b0;
-assign FB_FORMAT = 5'b00100;      // (ignored while FB_EN=0) [2:0]=100 16bpp, [3]=0 565, [4]=0 RGB
+assign FB_FORMAT = 5'b00100;
 assign FB_WIDTH  = 12'd320;
 assign FB_HEIGHT = 12'd240;
-assign FB_BASE   = 32'h30000000;  // must match ddram.sv region base
-assign FB_STRIDE = 14'd640;       // 320 px * 2 B (tight 16bpp)
+assign FB_BASE   = 32'h30000000;
+assign FB_STRIDE = 14'd640;
+`endif
 
-assign DDRAM_CLK = CLK_CORE;
+// ============================================================================
+// RV32IMC Soft-Core (DDR3 ram2 @ 80 MHz) + Stripped MPEG-2 (DDR3 ram1 @ 90 MHz)
+// ============================================================================
+// DDR3 ram1 (DDRAM_*) is 100% exclusively owned by mem_shim_burst for
+// mpeg2video reference & display framebuffers (zero read-arbitration contention).
+// DDR3 ram2 (DDRAM2_*) is dedicated to rv32_subsys (Hazard3 RV32IMC + D-cache).
+assign DDRAM_CLK = clk_mem_90;
 
-wire [27:1] fb_wraddr;
-wire [15:0] fb_din;
-wire        fb_we_req, fb_we_ack;
-wire [63:0] fb_din64;
-wire  [7:0] fb_be64;
-wire        tp_we, tp_ready;
-wire [15:0] tp_x, tp_y;
-wire  [7:0] tp_r, tp_g, tp_b;
+wire signed [15:0] pcm_l;
+wire signed [15:0] pcm_r;
+wire               rv_video_ready;
+wire               rv_disc_2997;
+wire        [15:0] rv_disc_leader;
+wire               rv_aud_primed;
 
-// .dlv -> block streamer -> JPEG decoder -> fb_writer.
+assign disc_2997_w   = is_thayers | is_dl2 | is_gpw | is_astron | rv_disc_2997;
+assign ld_leader_w   = (is_spaceace | is_dl2) ? 17'd0 : 17'd151;
+// M4: RV32IMC asserts rv_video_ready only after BOTH MPEG-2 preroll_done AND
+// Tremor AUDIO_PCM_FIFO priming (when SC1 .ogg is mounted), releasing A/V in sync.
+assign fb_aud_primed = 1'b1;
 
-// ---- .dlv block streamer (hps_io slot 0) — all CLK_CORE, single-clock, no CDC ----
-// Disc audio channels on {1, 2}.  DL2 and M.A.C.H.3 drive their own players, not ldp_0: both on.
-wire  [1:0] ld_aud_en_top = (brd[BRD_DL2] | brd[BRD_MACH3]) ? 2'b11 : ldp_0_aud_en;
-wire  [7:0] strm_byte;
-wire        strm_valid, strm_ready, strm_last;
-wire        dec_reset_w;                // per-frame decoder reset (decoder only)
-wire signed [15:0] pcm_l, pcm_r;        // .dlv PCM -> audio mux (see AUDIO_L/R above)
+// MPEG-2 active-low reset (survives OSD DIP writes so HDMI/CRT sync never drops)
+wire mpeg_rst_n = locked & mpeg_pll_locked & ~(RESET | status[0] | buttons[1]);
 
-// Continuous video+audio streamer: free-runs film frames from START_FRAME and keeps a 44.1 kHz
-// PCM ring topped up (audio has SD priority).
-dlv_streamer #(.START_FRAME(17'd1000), .CLK_HZ(CORE_CLK_HZ)) dlv_strm (
-    .clk(CLK_CORE), .reset(reset),
-    .img_mounted(dlv_img_mounted), .img_size(dlv_img_size),
-    .sd_lba(dlv_sd_lba[0]), .sd_blk_cnt(dlv_sd_blk_cnt[0]),
-    .sd_rd(dlv_sd_rd), .sd_ack(dlv_sd_ack),
-    .sd_buff_addr(dlv_sd_buff_addr), .sd_buff_dout(dlv_sd_buff_dout), .sd_buff_wr(dlv_sd_buff_wr),
-    .out_byte(strm_byte), .out_valid(strm_valid), .out_ready(strm_ready), .out_last(strm_last),
-    .dec_reset(dec_reset_w),
-    .pcm_l(pcm_l), .pcm_r(pcm_r),
-    .ld_curr_frame(ld_curr_frame_top), .pause(pause_cpu),
-    .aud_primed(fb_aud_primed), .hold_play(fb_seek_hold), .seek_flush(fb_seek_pulse),   // SEEK-HOLD/
-    .ld_playing(ld_playing_top),
-    .ch_en(ld_aud_en_top),
-    .disc_2997(disc_2997_w), .disc_leader(ld_leader_w),
-    .hdr_valid(), .hdr_ver(), .hdr_game_id()
+reg [1:0] mem_rst_sync;
+always @(posedge clk_mem_90 or negedge mpeg_rst_n) begin
+    if (!mpeg_rst_n) mem_rst_sync <= 2'b00;
+    else             mem_rst_sync <= {mem_rst_sync[0], 1'b1};
+end
+wire mem_rst_n = mem_rst_sync[1];
+
+// ---- RV32IMC VLDP Seek & Audio Subsystem (CLK_CORE = 80 MHz, DDRAM2_*) ----
+wire        dma_sd_ack, dma_sd_buff_wr, dma_sd_rd;
+wire [31:0] dma_sd_lba;
+wire  [5:0] dma_sd_blk_cnt;
+
+wire        rv_hdr_wr;
+wire  [7:0] rv_hdr_addr, rv_hdr_wdata;
+wire  [8:0] rv_hdr_len;
+wire        rv_dma_start, rv_dma_stop, rv_dma_inject_hdr, rv_dma_append_end;
+wire [31:0] rv_dma_lba, rv_dma_max_bytes;
+wire  [8:0] rv_dma_byte_off;
+wire        rv_cdc_flush, rv_auto_linear;
+wire        strm_busy, strm_eof;
+
+wire        rv_soft_flush_dec, rv_vbuf_flush_dec, rv_preroll_load_dec, rv_fw_pause_dec;
+wire  [5:0] rv_preroll_cnt_dec;
+wire        mpeg_preroll_done_dec, mpeg_preroll_active_dec;
+wire  [5:0] mpeg_dbg_preroll_cnt_dec;
+
+// ---- DDR3 ram2 Arbiter (RV32IMC + GP World Sprite ROM; ram1 stays 100% isolated) ----
+wire        rv_ddr2_clk;
+wire [28:0] rv_ddr2_addr;
+wire  [7:0] rv_ddr2_burstcnt;
+wire        rv_ddr2_rd, rv_ddr2_we;
+wire [63:0] rv_ddr2_din, rv_ddr2_dout;
+wire  [7:0] rv_ddr2_be;
+wire        rv_ddr2_dout_ready, rv_ddr2_busy;
+
+ram2_arbiter u_ram2_arb (
+    .clk_rv           (CLK_RV),
+    .reset            (reset),
+
+    .rv_addr          (rv_ddr2_addr),
+    .rv_burstcnt      (rv_ddr2_burstcnt),
+    .rv_rd            (rv_ddr2_rd),
+    .rv_we            (rv_ddr2_we),
+    .rv_din           (rv_ddr2_din),
+    .rv_be            (rv_ddr2_be),
+    .rv_dout          (rv_ddr2_dout),
+    .rv_dout_ready    (rv_ddr2_dout_ready),
+    .rv_busy          (rv_ddr2_busy),
+
+    .gp_mem_addr      (gp_mem_addr),
+    .gp_mem_din       (gp_mem_din),
+    .gp_mem_be        (gp_mem_be),
+    .gp_mem_we        (gp_mem_we),
+    .gp_mem_req       (gp_mem_req),
+    .gp_mem_ack       (gp_mem_ack),
+    .gp_mem_dout      (gp_mem_dout),
+
+    .DDRAM2_CLK       (DDRAM2_CLK),
+    .DDRAM2_ADDR      (DDRAM2_ADDR),
+    .DDRAM2_BURSTCNT  (DDRAM2_BURSTCNT),
+    .DDRAM2_RD        (DDRAM2_RD),
+    .DDRAM2_WE        (DDRAM2_WE),
+    .DDRAM2_DIN       (DDRAM2_DIN),
+    .DDRAM2_BE        (DDRAM2_BE),
+    .DDRAM2_DOUT      (DDRAM2_DOUT),
+    .DDRAM2_DOUT_READY(DDRAM2_DOUT_READY),
+    .DDRAM2_BUSY      (DDRAM2_BUSY)
 );
 
-// ---- JPEG frame decoder: byte stream -> px writes (block-order, addressed by x,y) ----
-wire        dec_px_we, dec_px_ready;
-wire [15:0] dec_px_x, dec_px_y, dec_w, dec_h;
-wire  [7:0] dec_px_r, dec_px_g, dec_px_b;
-wire        dec_frame_done, dec_idle;
+rv32_subsys #(
+    .FW_HEX      ("rtl/rv32/fw_rom.hex"),
+    .CORE_CLK_HZ (CORE_CLK_HZ)
+) u_rv32 (
+    .clk_core                 (CLK_CORE),
+    .clk_rv                   (CLK_RV),
+    .reset                    (reset),
+    .clk_dec                  (clk_dec_81),
+    .mpeg_rst_n               (mpeg_rst_n),
 
-jpeg_frame_decoder dec (
-    .clk(CLK_CORE), .rst(dec_reset_w),   // per-frame reset, NOT global; fb_writer stays on global reset
-    .in_byte(strm_byte), .in_valid(strm_valid), .in_ready(strm_ready), .in_last(strm_last),
-    .px_ready(dec_px_ready), .px_we(dec_px_we),
-    .px_x(dec_px_x), .px_y(dec_px_y), .px_r(dec_px_r), .px_g(dec_px_g), .px_b(dec_px_b),
-    .frame_width(dec_w), .frame_height(dec_h), .frame_done(dec_frame_done), .idle(dec_idle)
+    .DDRAM2_CLK               (rv_ddr2_clk),
+    .DDRAM2_ADDR              (rv_ddr2_addr),
+    .DDRAM2_BURSTCNT          (rv_ddr2_burstcnt),
+    .DDRAM2_RD                (rv_ddr2_rd),
+    .DDRAM2_WE                (rv_ddr2_we),
+    .DDRAM2_DIN               (rv_ddr2_din),
+    .DDRAM2_BE                (rv_ddr2_be),
+    .DDRAM2_DOUT              (rv_ddr2_dout),
+    .DDRAM2_DOUT_READY        (rv_ddr2_dout_ready),
+    .DDRAM2_BUSY              (rv_ddr2_busy),
+
+    .img_mounted              (sd_img_mounted),
+    .img_size                 (sd_img_size),
+    .sd_lba_0                 (sd_lba_arr[0]),
+    .sd_lba_1                 (sd_lba_arr[1]),
+    .sd_lba_2                 (sd_lba_arr[2]),
+    .sd_blk_cnt_0             (sd_blk_cnt_arr[0]),
+    .sd_blk_cnt_1             (sd_blk_cnt_arr[1]),
+    .sd_blk_cnt_2             (sd_blk_cnt_arr[2]),
+    .sd_rd                    (sd_rd_bus),
+    .sd_ack                   (sd_ack_bus),
+    .sd_buff_addr             (sd_buff_addr),
+    .sd_buff_dout             (sd_buff_dout),
+    .sd_buff_wr               (sd_buff_wr),
+
+    .dma_sd_ack               (dma_sd_ack),
+    .dma_sd_buff_wr           (dma_sd_buff_wr),
+    .dma_sd_lba               (dma_sd_lba),
+    .dma_sd_blk_cnt           (dma_sd_blk_cnt),
+    .dma_sd_rd                (dma_sd_rd),
+
+    .hdr_wr                   (rv_hdr_wr),
+    .hdr_addr                 (rv_hdr_addr),
+    .hdr_wdata                (rv_hdr_wdata),
+    .hdr_len                  (rv_hdr_len),
+    .dma_start                (rv_dma_start),
+    .dma_stop                 (rv_dma_stop),
+    .dma_lba                  (rv_dma_lba),
+    .dma_byte_off             (rv_dma_byte_off),
+    .dma_max_bytes            (rv_dma_max_bytes),
+    .dma_inject_hdr           (rv_dma_inject_hdr),
+    .dma_append_seq_end       (rv_dma_append_end),
+    .cdc_flush                (rv_cdc_flush),
+    .fw_auto_linear           (rv_auto_linear),
+    .dma_busy                 (strm_busy),
+    .dma_eof                  (strm_eof),
+
+    .mpeg_soft_flush_dec      (rv_soft_flush_dec),
+    .mpeg_vbuf_flush_dec      (rv_vbuf_flush_dec),
+    .mpeg_preroll_load_dec    (rv_preroll_load_dec),
+    .mpeg_preroll_cnt_dec     (rv_preroll_cnt_dec),
+    .mpeg_fw_pause_dec        (rv_fw_pause_dec),
+    .mpeg_preroll_done_dec    (mpeg_preroll_done_dec),
+    .mpeg_preroll_active_dec  (mpeg_preroll_active_dec),
+    .mpeg_busy_dec            (mpeg_busy),
+    .mpeg_video_live_dec      (mpeg_video_live),
+    .mpeg_dbg_preroll_cnt_dec (mpeg_dbg_preroll_cnt_dec),
+
+    .ld_curr_frame            (ld_curr_frame_top),
+    .fb_seek_edge             (fb_seek_edge),
+    .ld_playing               (ld_playing_top),
+    .pause_cpu                (pause_cpu),
+    .fb_seek_hold             (fb_seek_hold),
+    .game_mod                 (game_mod),
+    .ch_en                    (ldp_0_aud_en),
+
+    .video_ready              (rv_video_ready),
+    .disc_2997                (rv_disc_2997),
+    .disc_leader              (rv_disc_leader),
+    .aud_primed               (rv_aud_primed),
+    .pcm_l                    (pcm_l),
+    .pcm_r                    (pcm_r),
+    .dbg_scratch              ()
 );
 
-// Three framebuffers with a ready/display handoff.  Invariant: wr_idx != disp_idx ALWAYS, so the
-// writer can never target the displayed buffer -- two buffers cannot hold that, because the reader
-// latches its base for a whole raster frame.
+// ---- Hardware SD -> ES-FIFO DMA Streamer (CLK_CORE 80 MHz) -> vidfeed_cdc -> mpeg2video ----
+wire [7:0] es_wr_data;
+wire       es_wr_valid;
+wire       es_wr_ready;
 
-// ---- Framebuffer geometry, defined ONCE and passed everywhere ----
-// 512x480 matches the Daphne source m2v exactly, so encoding is a pure re-compress, and 512 is
-// fb_raster_reader's line-buffer ceiling.
-localparam [15:0] FB_COLS_HW   = 16'd512;
-localparam [15:0] FB_ROWS_HW   = 16'd480;
-localparam [26:0] FB_BUF_HW    = 27'd245760;  // 512*480 halfwords per buffer (was 76800)
-localparam [26:0] FB_BUF0_HW   = 27'd0;
-localparam [26:0] FB_BUF1_HW   = FB_BUF_HW;
-localparam [26:0] FB_BUF2_HW   = FB_BUF_HW * 2;
+m2v_es_streamer u_m2v_strm (
+    .clk                (CLK_CORE),
+    .reset              (reset),
+    .auto_linear        (rv_auto_linear),
 
-reg  [1:0] fb_wr_idx;      // buffer the decoder is writing
-reg  [1:0] fb_disp_idx;    // buffer the raster reader is displaying
-reg  [1:0] fb_ready_idx;   // most recently COMPLETED frame, waiting to be displayed
-reg        fb_have_new;    // a completed frame is waiting for the next vblank
+    .img_mounted        (sd_img_mounted[0]),
+    .img_size           (sd_img_size),
+    .sd_lba             (dma_sd_lba),
+    .sd_blk_cnt         (dma_sd_blk_cnt),
+    .sd_rd              (dma_sd_rd),
+    .sd_ack             (dma_sd_ack),
+    .sd_buff_addr       (sd_buff_addr),
+    .sd_buff_dout       (sd_buff_dout),
+    .sd_buff_wr         (dma_sd_buff_wr),
 
-// ---- Seek-hold state ----
-// TRIPLE_BUF=0 points the write and display bases at the same buffer.
-localparam        TRIPLE_BUF = 1'b1;          // DIAG: 1'b0 = single buffer, 1'b1 = original
-// SEEK_PRIME is 1: the hold freezes the disc, so vid_target is constant and the dedup gate
-// fetches exactly ONE frame.  A larger value can never be reached.
-localparam [2:0]  SEEK_PRIME = 3'd1;   // post-seek frames to bank before resuming
-// SEEK_TMO/fb_seek_tmr must be wide enough for the core clock, or the compare never trips and
-// the hold never releases -- blank screen, muted audio.
-localparam [27:0] SEEK_TMO   = CORE_CLK_HZ;   // ~1 s at the core clock -- SAFETY, see below
-reg  [2:0]  fb_prime_cnt;
-reg  [27:0] fb_seek_tmr;
-reg         fb_wr_stale;   // frame decoding when the seek hit -> finish it, but never publish it
-// fb_tail_adopt (declared near the compositor above) is the window in which the display may still
-// adopt PRE-seek frames, counted in vblanks so it is hard-bounded and can never extend the hold.
-// Seek Delay (status[3:1]): extra hold AFTER the buffer is ready, 0-5 x 400 ms, so a seek can be
-// made to feel as slow as a real player's head.  This gates the shared seek-hold release, which is
-// fed by ld_search_cmd_o / fb_aud_primed -- it is player-agnostic and applies to any LD player.
-localparam [27:0] SEEK_DLY_STEP = (CORE_CLK_HZ / 32'd5) * 32'd2;   // 400 ms at the core clock
+    .hdr_wr             (rv_hdr_wr),
+    .hdr_addr           (rv_hdr_addr),
+    .hdr_wdata          (rv_hdr_wdata),
+    .hdr_len            (rv_hdr_len),
+
+    .dma_start          (rv_dma_start),
+    .dma_stop           (rv_dma_stop),
+    .dma_lba            (rv_dma_lba),
+    .dma_byte_off       (rv_dma_byte_off),
+    .dma_max_bytes      (rv_dma_max_bytes),
+    .dma_inject_hdr     (rv_dma_inject_hdr),
+    .dma_append_seq_end (rv_dma_append_end),
+
+    .busy               (strm_busy),
+    .eof_reached        (strm_eof),
+    .bytes_sent         (),
+
+    .es_data            (es_wr_data),
+    .es_valid           (es_wr_valid),
+    .es_ready           (es_wr_ready)
+);
+
+wire [7:0] dec_stream_data;
+wire       dec_stream_valid;
+wire       mpeg_busy;
+
+vidfeed_cdc u_vidfeed_cdc (
+    .rst_n    (mpeg_rst_n && !rv_cdc_flush),
+    .wr_clk   (CLK_CORE),
+    .wr_data  (es_wr_data),
+    .wr_valid (es_wr_valid),
+    .wr_ready (es_wr_ready),
+    .rd_clk   (clk_dec_81),
+    .rd_data  (dec_stream_data),
+    .rd_valid (dec_stream_valid),
+    .rd_ready (~mpeg_busy)
+);
+
+// ---- Runtime Modeline Sequencer (clk_dec_81 domain) ----
+// Supports all 4 OSD Video Timing modes:
+//   0: HDMI 480p (720x480p @ 59.94 Hz, 858x525 @ 27 MHz)
+//   1: CRT 480i  (720x480i @ 59.94 Hz, 15.734 kHz interlaced fields w/ halfline=429, pixrep)
+//   2: CRT 240p  (720x240p @ 60.05 Hz, 15.734 kHz progressive 262-line scanlines, pixrep)
+//   3: Film 24Hz (720x480p @ 23.976024 Hz exact, 875x1287 @ 27 MHz)
+localparam [3:0] REG_WR_HOR      = 4'h1;
+localparam [3:0] REG_WR_HOR_SYNC = 4'h2;
+localparam [3:0] REG_WR_VER      = 4'h3;
+localparam [3:0] REG_WR_VER_SYNC = 4'h4;
+localparam [3:0] REG_WR_VID_MODE = 4'h5;
+localparam [3:0] REG_WR_TRICK    = 4'hb;
+
+wire        mpeg_sync_rst;
+wire [13:0] mpeg_hsz_dec;
+wire [13:0] mpeg_vsz_dec;
+
+reg  [2:0]  dec_rdy_cnt;
+always @(posedge clk_dec_81) begin
+    if (!mpeg_rst_n || !mpeg_sync_rst) dec_rdy_cnt <= 3'd0;
+    else if (dec_rdy_cnt != 3'd7)      dec_rdy_cnt <= dec_rdy_cnt + 3'd1;
+end
+wire dec_ready = (dec_rdy_cnt == 3'd7);
+
+reg [1:0] vt_s1, vt_s2, vt_prev;
+reg       vt_init;
+reg       seq_run;
+reg [2:0] seq_step;
+
+always @(posedge clk_dec_81) begin
+    if (!mpeg_rst_n) begin
+        vt_s1    <= 2'd0;
+        vt_s2    <= 2'd0;
+        vt_prev  <= 2'd0;
+        vt_init  <= 1'b0;
+        seq_run  <= 1'b0;
+        seq_step <= 3'd0;
+    end else begin
+        vt_s1 <= vid_timing_sel;
+        vt_s2 <= vt_s1;
+        if (seq_run) begin
+            if (seq_step == 3'd5) seq_run <= 1'b0;
+            seq_step <= seq_step + 3'd1;
+        end else if (dec_ready && (!vt_init || (vt_s2 != vt_prev))) begin
+            vt_prev  <= vt_s2;
+            vt_init  <= 1'b1;
+            seq_run  <= 1'b1;
+            seq_step <= 3'd0;
+        end
+    end
+end
+
+wire       ml_il    = (vt_prev == 2'd1);
+wire       ml_p240  = (vt_prev == 2'd2);
+wire       ml_film  = (vt_prev == 2'd3);
+wire       ml_15k   = ml_il | ml_p240;
+wire [10:0] ml_trick = { ml_il ? 1'b0 : 1'b1, // [10] deinterlace=0 on 480i fields, 1 on progressive
+                         5'b00000,            // [9:5] repeat_frame = 0
+                         1'b1,                // [4] persistence = 1
+                         3'b000,              // [3:1] source_select = 0
+                         1'b0 };              // [0] flush_vbuf = 0
+
+reg  [3:0]  ml_addr;
+reg  [31:0] ml_data;
+always @* begin
+    case (seq_step)
+        3'd0: begin
+            ml_addr = REG_WR_HOR;
+            ml_data = ml_film ? {4'b0, 12'd720, 4'b0, 12'd874}
+                              : {4'b0, 12'd720, 4'b0, 12'd857};
+        end
+        3'd1: begin
+            ml_addr = REG_WR_HOR_SYNC;
+            ml_data = {4'b0, 12'd735, 4'b0, 12'd797};
+        end
+        3'd2: begin
+            ml_addr = REG_WR_VER;
+            ml_data = ml_p240 ? {4'b0, 12'd240, 4'b0, 12'd261}
+                    : ml_il   ? {4'b0, 12'd480, 4'b0, 12'd261}
+                    : ml_film ? {4'b0, 12'd480, 4'b0, 12'd1286}
+                              : {4'b0, 12'd480, 4'b0, 12'd524};
+        end
+        3'd3: begin
+            ml_addr = REG_WR_VER_SYNC;
+            ml_data = ml_15k ? {4'b0, 12'd244, 4'b0, 12'd247}
+                             : {4'b0, 12'd488, 4'b0, 12'd494};
+        end
+        3'd4: begin
+            ml_addr = REG_WR_VID_MODE;
+            ml_data = ml_p240 ? {4'b0, 12'd0,   13'b0, 3'b010}  // pixrep=1, interlaced=0
+                    : ml_il   ? {4'b0, 12'd429, 13'b0, 3'b011}  // pixrep=1, interlaced=1, halfline=429
+                              : {4'b0, 12'd0,   13'b0, 3'b000}; // progressive
+        end
+        default: begin
+            ml_addr = REG_WR_TRICK;
+            ml_data = {21'b0, ml_trick};
+        end
+    endcase
+end
+
+// Sync pause_cpu | fb_seek_hold into clk_dec_81
+reg pause_dec_s1, pause_dec_s2;
+always @(posedge clk_dec_81) begin
+    pause_dec_s1 <= pause_cpu | fb_seek_hold;
+    pause_dec_s2 <= pause_dec_s1;
+end
+
+// Sub-720 horizontal stretch (<720 -> 720) on 15 kHz analog rasters, and vertical scaling for 240p/480i
+wire       hfill_dec  = ml_15k && (mpeg_hsz_dec != 14'd0) && (mpeg_hsz_dec < 14'd720);
+wire [1:0] vscale_dec = (ml_p240 && (mpeg_vsz_dec > 14'd288))                         ? 2'd3 : // 480 -> 240p decimate
+                        (ml_il   && (mpeg_vsz_dec != 14'd0) && (mpeg_vsz_dec <= 14'd288)) ? 2'd2 : // 240 -> 480i line double
+                                                                                        2'd0;
+
+wire  [1:0] mpeg_mem_cmd;
+wire [21:0] mpeg_mem_addr;
+wire [63:0] mpeg_mem_dta;
+wire        mpeg_mem_en;
+wire        mpeg_mem_valid;
+wire [63:0] shim_mem_dta;
+wire        shim_mem_en;
+wire        shim_mem_almost_full;
+
+wire  [7:0] mpeg_r, mpeg_g, mpeg_b;
+wire        mpeg_pixel_en;
+wire        mpeg_hsync, mpeg_vsync;
+wire [11:0] mpeg_h_pos_al, mpeg_v_pos_al;
+wire        mpeg_hb_al, mpeg_vb_al;
+wire        mpeg_video_live;
+
+mpeg2video u_mpeg2video (
+    .clk                    (clk_dec_81),
+    .mem_clk                (clk_mem_90),
+    .dot_clk                (clk_vid_27),
+    .dot_ce                 (1'b1),
+    .rst                    (mpeg_rst_n),
+
+    .stream_data            (dec_stream_data),
+    .stream_valid           (dec_stream_valid),
+    .busy                   (mpeg_busy),
+
+    .reg_addr               (seq_run ? ml_addr : 4'd0),
+    .reg_wr_en              (seq_run),
+    .reg_dta_in             (ml_data),
+    .reg_rd_en              (1'b0),
+    .reg_dta_out            (),
+
+    .pause                  (pause_dec_s2 | rv_fw_pause_dec),
+    .step_req               (1'b0),
+    .freeze_wd              (1'b0),
+    .vbuf_flush             (rv_vbuf_flush_dec),
+    .soft_flush             (rv_soft_flush_dec),
+    .preroll_load           (rv_preroll_load_dec),
+    .preroll_cnt_in         (rv_preroll_cnt_dec),
+    .preroll_active         (mpeg_preroll_active_dec),
+    .preroll_done           (mpeg_preroll_done_dec),
+    .dbg_preroll_cnt        (mpeg_dbg_preroll_cnt_dec),
+    .disp_hfill_en          (hfill_dec),
+    .disp_vscale_mode       (vscale_dec),
+
+    .error                  (),
+    .interrupt              (),
+    .watchdog_rst           (),
+    .sync_rst_out           (mpeg_sync_rst),
+    .horizontal_size_out    (mpeg_hsz_dec),
+    .vertical_size_out      (mpeg_vsz_dec),
+    .aspect_ratio_out       (),
+    .frame_rate_code_out    (),
+    .video_live             (mpeg_video_live),
+    .dbg_vbuf_fill          (),
+    .dbg_pickups            (),
+
+    .r                      (mpeg_r),
+    .g                      (mpeg_g),
+    .b                      (mpeg_b),
+    .y                      (),
+    .u                      (),
+    .v                      (),
+    .pixel_en               (mpeg_pixel_en),
+    .h_sync                 (mpeg_hsync),
+    .v_sync                 (mpeg_vsync),
+    .c_sync                 (),
+    .h_pos                  (),
+    .v_pos                  (),
+    .h_pos_aligned          (mpeg_h_pos_al),
+    .v_pos_aligned          (mpeg_v_pos_al),
+    .h_blank_aligned        (mpeg_hb_al),
+    .v_blank_aligned        (mpeg_vb_al),
+
+    .mem_req_rd_cmd         (mpeg_mem_cmd),
+    .mem_req_rd_addr        (mpeg_mem_addr),
+    .mem_req_rd_dta         (mpeg_mem_dta),
+    .mem_req_rd_en          (mpeg_mem_en),
+    .mem_req_rd_valid       (mpeg_mem_valid),
+    .mem_res_wr_dta         (shim_mem_dta),
+    .mem_res_wr_en          (shim_mem_en),
+    .mem_res_wr_almost_full (shim_mem_almost_full)
+);
+
+mem_shim_burst #(.ADDR_ERR(22'h0BFFFF), .NSETS(64)) u_mem_shim_burst (
+    .clk                    (clk_mem_90),
+    .rst_n                  (mem_rst_n),
+    .hard_rst_n             (mem_rst_n),
+    .cwf_en                 (1'b1),
+    .dual_en                (1'b1),
+
+    .mem_req_rd_cmd         (mpeg_mem_cmd),
+    .mem_req_rd_addr        (mpeg_mem_addr),
+    .mem_req_rd_dta         (mpeg_mem_dta),
+    .mem_req_rd_en          (mpeg_mem_en),
+    .mem_req_rd_valid       (mpeg_mem_valid),
+
+    .mem_res_wr_dta         (shim_mem_dta),
+    .mem_res_wr_en          (shim_mem_en),
+    .mem_res_wr_almost_full (shim_mem_almost_full),
+
+    .ddr3_addr              (DDRAM_ADDR),
+    .ddr3_burstcnt          (DDRAM_BURSTCNT),
+    .ddr3_read              (DDRAM_RD),
+    .ddr3_write             (DDRAM_WE),
+    .ddr3_writedata         (DDRAM_DIN),
+    .ddr3_byteenable        (DDRAM_BE),
+    .ddr3_readdata          (DDRAM_DOUT),
+    .ddr3_readdatavalid     (DDRAM_DOUT_READY),
+    .ddr3_waitrequest       (DDRAM_BUSY),
+
+    .debug_state            (),
+    .debug_saved_cmd        (),
+    .debug_sdram_busy       (),
+    .debug_sdram_ack        (),
+    .debug_rd_count         (),
+    .debug_wr_count         (),
+    .debug_rsp_count        (),
+    .debug_read_pend_cycles (),
+    .debug_cache_missrate   ()
+);
+
+// ---- Seek-hold controller (CLK_CORE) ----
+// Preserves authentic LaserDisc seek pause & OSD Seek Delay / Seek Behaviour;
+// driven by RV32IMC preroll_done (M3) && aud_primed (M4).
+wire        video_ready_w = rv_video_ready;
+localparam [27:0] SEEK_TMO      = CORE_CLK_HZ;
+localparam [27:0] SEEK_DLY_STEP = (CORE_CLK_HZ / 32'd5) * 32'd2;
 wire  [2:0] seek_dly_sel = status[3:1];
 reg  [27:0] seek_dly_target;
-always @(*) begin
+always @* begin
     case (seek_dly_sel)
         3'd1:    seek_dly_target = SEEK_DLY_STEP;
         3'd2:    seek_dly_target = SEEK_DLY_STEP * 28'd2;
         3'd3:    seek_dly_target = SEEK_DLY_STEP * 28'd3;
         3'd4:    seek_dly_target = SEEK_DLY_STEP * 28'd4;
         3'd5:    seek_dly_target = SEEK_DLY_STEP * 28'd5;
-        default: seek_dly_target = 28'd0;   // 0 = release as soon as buffered, as before
+        default: seek_dly_target = 28'd0;
     endcase
 end
-// SEGMENT ENDS ONLY.  A hold-frame seek parks the player in M_STOP and never pulses play_end,
-// so it must release the moment it is buffered, exactly as before -- no delay, no blanking.
-// play_end leads search_cmd (the LDV1000 defers search_cmd by the post-seek tail), so latch it.
+
 always @(posedge CLK_CORE) begin
     if (reset) begin
         seek_was_play <= 1'b0;
@@ -1755,253 +2183,187 @@ always @(posedge CLK_CORE) begin
     end else begin
         if (fb_play_end)  seek_was_play <= 1'b1;
         if (fb_seek_edge) begin
-            seek_is_seg   <= seek_was_play | fb_play_end;   // | covers a same-cycle coincidence
+            seek_is_seg   <= seek_was_play | fb_play_end;
             seek_was_play <= 1'b0;
         end
     end
 end
+
 wire [27:0] seek_dly_eff = seek_pause ? seek_dly_target : 28'd0;
-
 reg  [27:0] fb_dly_cnt;
-wire        fb_buffered = (fb_prime_cnt >= SEEK_PRIME) && fb_aud_primed;
-wire        fb_dly_done = (fb_dly_cnt >= seek_dly_eff);
-// The safety timeout is not optional.  It is NOT re-zeroed by a further seek while already
-// holding, so a burst of seeks cannot keep the hold alive indefinitely.  It is extended by the
-// chosen delay so an intentional wait is never cut short by the safety net.
-wire [27:0] fb_seek_tmo = SEEK_TMO + seek_dly_eff;
-wire fb_seek_release = (fb_buffered && fb_dly_done) || (fb_seek_tmr >= fb_seek_tmo);
+reg  [27:0] fb_seek_tmr;
+wire        fb_buffered     = video_ready_w & fb_aud_primed;
+wire        fb_dly_done     = (fb_dly_cnt >= seek_dly_eff);
+wire [27:0] fb_seek_tmo     = SEEK_TMO + seek_dly_eff;
+wire        fb_seek_release = (fb_buffered && fb_dly_done) || (fb_seek_tmr >= fb_seek_tmo);
 
-reg        rr_vblank_q;
-wire       fb_vbl_rise = rr_vblank & ~rr_vblank_q;
-// Rising edge of the per-frame decoder reset (reset | frame_fetch | wd_rst).
-reg        dec_reset_q;
-wire       dec_reset_rise = dec_reset_w & ~dec_reset_q;
-
-// The free-buffer choice must use the buffer displayed AFTER this cycle: adoption and completion
-// can land together, and the stale fb_disp_idx is exactly what vblank is about to display.
-wire       fb_adopt    = fb_vbl_rise & fb_have_new & (~fb_seek_hold | (fb_tail_adopt != 2'd0));
-wire [1:0] fb_next_disp = fb_adopt ? fb_ready_idx : fb_disp_idx;
-// the one index that is neither a nor b (0+1+2=3; valid because the invariant keeps them distinct)
-wire [1:0] fb_free_idx  = 2'd3 - fb_wr_idx - fb_next_disp;
+reg         rr_vblank_q;
+wire        fb_vbl_rise = rr_vblank & ~rr_vblank_q;
 
 always @(posedge CLK_CORE) begin
     rr_vblank_q <= rr_vblank;
-    dec_reset_q <= dec_reset_w;
     if (reset) begin
-        fb_wr_idx    <= 2'd0;
-        fb_disp_idx  <= 2'd1;
-        fb_ready_idx <= 2'd1;
-        fb_have_new  <= 1'b0;
         rr_vblank_q  <= 1'b0;
-        dec_reset_q  <= 1'b0;
         fb_seek_q    <= 1'b0;
         fb_seek_hold <= 1'b0;
         seek_black   <= 1'b0;
         fb_dly_cnt   <= 28'd0;
-        fb_prime_cnt <= 3'd0;
-        fb_seek_tmr  <= 28'd0;   // 28 bits: 80 MHz needs 27
-        fb_wr_stale  <= 1'b0;
-        fb_tail_adopt<= 2'd0;
+        fb_seek_tmr  <= 28'd0;
     end else begin
         fb_seek_q <= fb_seek_pulse;
-        // Frame-boundary only: the blank must never appear or lift part-way down the raster.
         if (fb_vbl_rise) seek_black <= seek_black_w;
-        // The tail window burns down on VBLANKS, not adoptions, so a frame still decoding gets its
-        // chance and one that never arrives cannot hold the window open.
-        if (fb_vbl_rise && (fb_tail_adopt != 2'd0)) fb_tail_adopt <= fb_tail_adopt - 2'd1;
-        // start of vblank: adopt the newest completed frame, if any
-        if (fb_adopt) begin
-            fb_disp_idx   <= fb_ready_idx;
-            fb_have_new   <= 1'b0;
-        end
-        // Ordered AFTER the adopt block so fb_have_new wins on a simultaneous cycle.
-        if (dec_frame_done) begin
-            fb_ready_idx <= fb_wr_idx;
-            fb_wr_idx    <= fb_free_idx;   // != fb_next_disp by construction
-            // Publish the in-flight frame too: its fetch only started because vid_target reached it.
-            fb_have_new  <= 1'b1;
-            fb_wr_stale  <= 1'b0;
-            // bank post-seek frames (a stale one does not count toward priming)
-            if (fb_seek_hold && !fb_wr_stale && fb_prime_cnt < SEEK_PRIME) begin
-                fb_prime_cnt <= fb_prime_cnt + 3'd1;
-                // First post-seek frame: close the time-gated tail window so the hold holds.
-                fb_tail_adopt <= 2'd0;
-            end
-        end
-        // SEEK-HOLD: run the safety timer and release once primed (or on timeout)
         if (fb_seek_hold) begin
             if (fb_seek_tmr < fb_seek_tmo)   fb_seek_tmr  <= fb_seek_tmr + 28'd1;
             if (fb_buffered && !fb_dly_done) fb_dly_cnt   <= fb_dly_cnt + 28'd1;
             if (fb_seek_release)             fb_seek_hold <= 1'b0;
         end
-        // Drop an orphaned stale tag: the post-seek fetch can kill the tagged decode before it
-        // completes, which would otherwise block priming until the 1.0 s timeout.
-        if (fb_seek_hold && fb_wr_stale && dec_reset_rise && !dec_frame_done)
-            fb_wr_stale <= 1'b0;
         if (fb_seek_edge) begin
-            // Keep the queued frame: it finished decoding and was waiting for a vblank, so it is
-            // real content of the segment that just ended.
-            fb_tail_adopt <= 2'd2;
-            fb_wr_stale  <= ~dec_idle | dec_reset_w;   // tag anything IN FLIGHT: fetching or decoding
             fb_seek_hold <= 1'b1;
-            fb_prime_cnt <= 3'd0;
             fb_dly_cnt   <= 28'd0;
             if (!fb_seek_hold) fb_seek_tmr <= 28'd0;
         end
     end
 end
 
-wire [26:0] fb_wr_base = !TRIPLE_BUF          ? FB_BUF0_HW :
-                         (fb_wr_idx   == 2'd0) ? FB_BUF0_HW :
-                         (fb_wr_idx   == 2'd1) ? FB_BUF1_HW : FB_BUF2_HW;
-wire [26:0] fb_rd_base = !TRIPLE_BUF          ? FB_BUF0_HW :
-                         (fb_disp_idx == 2'd0) ? FB_BUF0_HW :
-                         (fb_disp_idx == 2'd1) ? FB_BUF1_HW : FB_BUF2_HW;
+// ============================================================================
+// Overlay Genlock & Compositor (clk_vid_27 = 27 MHz dot_clk)
+// ============================================================================
+reg [1:0] dot_rst_s;
+always @(posedge clk_vid_27 or negedge mpeg_rst_n) begin
+    if (!mpeg_rst_n) dot_rst_s <= 2'b00;
+    else             dot_rst_s <= {dot_rst_s[0], 1'b1};
+end
+wire dot_rst_n = dot_rst_s[1];
 
-// Geometry passed explicitly -- CLEAR_ROWS especially, or only part of each buffer is cleared.
-fb_writer #(
-    .STRIDE_HW (FB_COLS_HW),
-    .FB_COLS   (FB_COLS_HW),
-    .FB_ROWS   (FB_ROWS_HW),
-    .CLEAR_ROWS(FB_ROWS_HW),
-    .COALESCE  (1'b0)   // write-coalesce accumulator is the suspect for the green-dot corruption; disabled pending fix
-) fb_wr (
-    .clk(CLK_CORE), .reset(reset),
-    .px_we(dec_px_we), .px_x(dec_px_x), .px_y(dec_px_y),
-    .px_r(dec_px_r), .px_g(dec_px_g), .px_b(dec_px_b),
-    .px_ready(dec_px_ready),
-    .fill_idle(rr_fill_idle),       // yield DDR while the raster reader fetches (delete on revert)
-    .base_hw(fb_wr_base),
-    .wraddr(fb_wraddr), .din(fb_din),
-    .din64(fb_din64), .be64(fb_be64),
-    .we_req(fb_we_req), .we_ack(fb_we_ack)
+// 2-FF sync quasi-static geometry & OSD flags into clk_vid_27
+reg [13:0] hsz_dot_s1, hsz_dot;
+reg [13:0] vsz_dot_s1, vsz_dot;
+reg  [1:0] vt_dot_s1,  vt_dot;
+reg        flip_dot_s1, flip_dot;
+reg        boff_dot_s1, boff_dot;
+reg        sblk_dot_s1, sblk_dot;
+reg        sa_dot_s1,   sa_dot;
+reg        tq_dot_s1,   tq_dot;
+reg  [1:0] skl_dot_s1,  skl_dot;
+reg [63:0] led_dot_s1,  led_dot;
+reg  [1:0] sl_dot_s1,   sl_dot;
+
+always @(posedge clk_vid_27) begin
+    hsz_dot_s1  <= mpeg_hsz_dec;    hsz_dot  <= hsz_dot_s1;
+    vsz_dot_s1  <= mpeg_vsz_dec;    vsz_dot  <= vsz_dot_s1;
+    vt_dot_s1   <= vid_timing_sel;  vt_dot   <= vt_dot_s1;
+    flip_dot_s1 <= flip;            flip_dot <= flip_dot_s1;
+    boff_dot_s1 <= band_off;        boff_dot <= boff_dot_s1;
+    sblk_dot_s1 <= seek_black;      sblk_dot <= sblk_dot_s1;
+    sa_dot_s1   <= is_spaceace;     sa_dot   <= sa_dot_s1;
+    tq_dot_s1   <= is_thayers;      tq_dot   <= tq_dot_s1;
+    skl_dot_s1  <= skill_level;     skl_dot  <= skl_dot_s1;
+    led_dot_s1  <= led_digits_flat; led_dot  <= led_dot_s1;
+    sl_dot_s1   <= status[16:15];   sl_dot   <= sl_dot_s1;
+end
+
+wire        il_dot      = (vt_dot == 2'd1);
+wire        p240_dot    = (vt_dot == 2'd2);
+wire        crt15k_dot  = il_dot | p240_dot;
+wire        hfill_dot   = crt15k_dot && (hsz_dot != 14'd0) && (hsz_dot < 14'd720);
+wire [11:0] act_w_dot   = (hfill_dot || (hsz_dot == 14'd0) || (hsz_dot >= 14'd720)) ? 12'd720 : hsz_dot[11:0];
+wire [11:0] act_h_dot   = p240_dot ? 12'd240 : ((vsz_dot == 14'd0) ? 12'd480 : vsz_dot[11:0]);
+
+wire [15:0] dot_x_512;
+wire [15:0] dot_y_vid;
+wire [23:0] dot_ovl_rgb;
+wire        dot_ovl_opaque;
+
+ovl_line_cdc u_ovl_cdc (
+    .clk_core        (CLK_CORE),
+    .rst_core        (reset),
+    .core_hraw       (rr_hpos),
+    .core_sx         (ovl_sx),
+    .core_sy         (ovl_sy),
+    .core_sy_nx      (ovl_sy_nx),
+    .core_vrel       (ovl_vrel),
+    .core_crt_240p   (ovl_crt_240p),
+    .core_ce_pix     (rr_ce_pix),
+    .core_vblank     (rr_vblank),
+    .core_ovl_rgb    (ovl_bus_rgb),
+    .core_ovl_opaque (ovl_bus_opaque),
+
+    .dot_clk         (clk_vid_27),
+    .dot_rst_n       (dot_rst_n),
+    .dot_h_pos       (mpeg_h_pos_al),
+    .dot_v_pos       (mpeg_v_pos_al),
+    .dot_h_blank     (mpeg_hb_al),
+    .dot_v_blank     (mpeg_vb_al),
+    .dot_pixrep      (crt15k_dot),
+    .dot_interlaced  (il_dot),
+    .dot_p240        (p240_dot),
+    .dot_act_w       (act_w_dot),
+    .dot_act_h       (act_h_dot),
+    .dot_flip        (flip_dot),
+    .dot_x_512       (dot_x_512),
+    .dot_y_vid       (dot_y_vid),
+    .dot_ovl_rgb     (dot_ovl_rgb),
+    .dot_ovl_opaque  (dot_ovl_opaque)
 );
 
-// ddram.sv's "rom" port is shared by boards that never run together: DL2's RAM and GP World's
-// sprite graphics. Its handshake is a toggle, so DL2's side is offset by the ack it saw while
-// held in reset -- otherwise its first request after GP World could read as already complete.
-wire [27:1] gp_mem_addr;
-wire [15:0] gp_mem_din;
-wire  [1:0] gp_mem_be;
-wire        gp_mem_we, gp_mem_req;
-wire [27:1] ddr_rom_addr;
-wire [15:0] ddr_rom_din, ddr_rom_dout;
-wire  [1:0] ddr_rom_be;
-wire        ddr_rom_we, ddr_rom_req, ddr_rom_ack;
-reg         d2_ack_ofs = 1'b0;
-always @(posedge CLK_CORE) if (!(game_run & brd[BRD_DL2])) d2_ack_ofs <= ddr_rom_ack;
-
-wire gp_port = brd[BRD_GPW];
-assign ddr_rom_addr = gp_port ? gp_mem_addr : d2_mem_addr;
-assign ddr_rom_din  = gp_port ? gp_mem_din  : d2_mem_din;
-assign ddr_rom_be   = gp_port ? gp_mem_be   : d2_mem_be;
-assign ddr_rom_we   = gp_port ? gp_mem_we   : d2_mem_we;
-assign ddr_rom_req  = gp_port ? gp_mem_req  : (d2_mem_req ^ d2_ack_ofs);
-assign d2_mem_ack   = ddr_rom_ack ^ d2_ack_ofs;
-assign d2_mem_dout  = ddr_rom_dout;
-
-gpw_spr_mem gpw_spr_ddr
-(
-	.clk(CLK_CORE), .en(gp_port),
-	.ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_index(ioctl_index),
-	.ioctl_wait(gpw_ioctl_wait),
-	.rd_req(gp_spr_req), .rd_addr(gp_spr_addr), .rd_valid(gp_spr_valid), .rd_data(gp_spr_data),
-	.mem_addr(gp_mem_addr), .mem_din(gp_mem_din), .mem_be(gp_mem_be), .mem_we(gp_mem_we),
-	.mem_req(gp_mem_req), .mem_ack(ddr_rom_ack), .mem_dout(ddr_rom_dout)
-);
-
-ddram ddram_fb (
-    .DDRAM_CLK(CLK_CORE),
-    .DDRAM_BUSY(DDRAM_BUSY),
-    .DDRAM_BURSTCNT(DDRAM_BURSTCNT),
-    .DDRAM_ADDR(DDRAM_ADDR),
-    .DDRAM_DOUT(DDRAM_DOUT),
-    .DDRAM_DOUT_READY(DDRAM_DOUT_READY),
-    .DDRAM_RD(DDRAM_RD),
-    .DDRAM_DIN(DDRAM_DIN),
-    .DDRAM_BE(DDRAM_BE),
-    .DDRAM_WE(DDRAM_WE),
-    // write port (fb_writer)
-    .wraddr(fb_wraddr), .din(fb_din),
-    .din64(fb_din64), .be64(fb_be64),
-    .we_req(fb_we_req), .we_ack(fb_we_ack),
-    // rom read/write port — Dragon's Lair II main RAM / GP World sprite graphics.
-    // ddram.sv itself is unmodified.
-    .rdaddr(ddr_rom_addr), .dout(ddr_rom_dout), .rom_din(ddr_rom_din), .rom_be(ddr_rom_be),
-    .rom_we(ddr_rom_we), .rom_req(ddr_rom_req), .rom_ack(ddr_rom_ack),
-    // second read port — raster reader (DDR framebuffer -> video)
-    .rdaddr2(rr_rdaddr2), .dout2(rr_dout2), .dout2_64(rr_dout2_64),
-    .rd_req2(rr_rd_req2), .rd_ack2(rr_rd_ack2)
-);
-
-// Read the framebuffer back in scan order, then composite the LED band over it.
-fb_raster_reader #(
-    .H_ACT      (FB_COLS_HW),
-    .V_ACT      (FB_ROWS_HW),
-    .STRIDE     (FB_COLS_HW),
-    .V_BAND     (BAND_H),
-    // CE_DIV_LOG2 is the bandwidth dial: too fast and the reader cannot fetch a whole line in one
-    // line-time (bottom of the picture cuts off); too slow drops below the content frame rate.
-    .CE_DIV_LOG2(3'd3),
-
-    // ---- video timing ----
-    // ONE display refresh per film frame: any other ratio alternates one and two refreshes and the
-    // picture visibly lurches.  V_BP is the knob, and the display must stay just FASTER than the
-    // film tick -- slower silently DROPS a frame per beat, faster only repeats one.
-    .V_BP       (16'd212)
-) rr (
-    .clk(CLK_CORE), .reset(reset),
-    .frame_base_hw(fb_rd_base),             // was hardcoded 27'd0, see fb_buf_sel above
-    .v_band(band_h_w),                      // 0 = LED bar off, video takes the band's rows
-    .crt(crt_mode),
-    .flip(flip),
-    .rdaddr2(rr_rdaddr2), .dout2(rr_dout2), .dout2_64(rr_dout2_64),
-    .rd_req2(rr_rd_req2), .rd_ack2(rr_rd_ack2),
-    .fill_idle(rr_fill_idle),               // (delete on revert)
-    .ce_pix(rr_ce_pix),
-    .hsync(rr_hs), .vsync(rr_vs), .hblank(rr_hblank), .vblank(rr_vblank),
-    .hpos(rr_hpos), .vpos(rr_vpos), .v_band_act(rr_band_act),
-    .vid_r(rr_r), .vid_g(rr_g), .vid_b(rr_b)
-);
-
-// X_START centres the 33-slot band; X_START_SKILL centres Space Ace's 39-slot version.
-// DL2's on-screen text. The board has NO video hardware -- title, credits,
-// "insert coin" and the whole operator menu are LDP-1450 overlay text, so this
-// is the only way any of it is visible.
-//
-// org_* converts the player's placement bytes into the 320x240 space every
-// Daphne overlay in this core uses. The multipliers are Daphne's (3.3 / 3.8,
-// as x422>>7 and x486>>7) and are its own hand-tuning, NOT a documented
-// coordinate system -- CALIBRATE against Screenshots/1-4 rather than trusting
-// them. They are localparams precisely so that is a one-line change.
-localparam [15:0] TXT_XM = 16'd422, TXT_XSUB = 16'd19;   // x3.297, then -19
-// -10 is Daphne's; the other -10 is the LED band. Removing the band for DL2
-// moved the picture up BAND_H(20) raster rows = 10 units of 320-space, and the
-// band term in ovl_sy CANNOT cover it: DL2's band is permanently off, so that
-// subtraction is identically zero here. It only helps a game that keeps its band.
-localparam [15:0] TXT_YM = 16'd486, TXT_YSUB = 16'd20;   // x3.797, -10 Daphne, -10 band
-wire [23:0] d2_org_xm = {16'd0, d2_txt_x} * TXT_XM;
-wire [23:0] d2_org_ym = {16'd0, d2_txt_y} * TXT_YM;
-wire [15:0] d2_org_xs = d2_org_xm[23:7];
-wire [15:0] d2_org_ys = d2_org_ym[23:7];
-wire  [8:0] d2_org_x  = (d2_org_xs > TXT_XSUB) ? d2_org_xs[8:0] - TXT_XSUB[8:0] : 9'd0;
-wire  [8:0] d2_org_y  = (d2_org_ys > TXT_YSUB) ? d2_org_ys[8:0] - TXT_YSUB[8:0] : 9'd0;
-text_overlay #(.FONT_HEX("rtl/video/ldp1450_font.hex")) dl2_text (
-    .clk(CLK_CORE),
-    .sx(ovl_sx), .sy(ovl_sy),
-    .wr(d2_txt_we), .wr_line(d2_txt_line), .wr_col(d2_txt_col), .wr_glyph(d2_txt_glyph),
-    .org_x(d2_org_x), .org_y(d2_org_y),
-    .enable(is_dl2 & d2_txt_on),
-    .lit(d2_txt_lit)
-);
+assign rr_vpos = ovl_vrel;
 
 led_band #(.X_START(16'd58), .SCALE_LOG2(2'd1), .X_START_SKILL(16'd22)) led_band_i (
-    .hc(rr_hpos), .vc(rr_vpos), .crt_240p(crt_mode),
-    .led_digits(led_digits_flat),   // real score/lives, restored
-    .skill_en(is_spaceace),         // MRA mod byte, SA only
-    .skill(skill_level),
-    .tq_mode(is_thayers),
-    .seg_lit(led_lit)
+    .hc         (dot_x_512),
+    .vc         (dot_y_vid),
+    .crt_240p   (p240_dot),
+    .led_digits (led_dot),
+    .skill_en   (sa_dot),
+    .skill      (skl_dot),
+    .tq_mode    (tq_dot),
+    .seg_lit    (led_lit)
 );
+
+wire       dot_band_lit = led_lit & ~boff_dot & mpeg_pixel_en;
+wire       dot_ovl_lit  = dot_ovl_opaque & mpeg_pixel_en;
+wire [7:0] comp_dot_r   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'hFF : dot_ovl_lit ? dot_ovl_rgb[23:16] : (sblk_dot ? 8'h00 : mpeg_r);
+wire [7:0] comp_dot_g   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_ovl_lit ? dot_ovl_rgb[15:8]  : (sblk_dot ? 8'h00 : mpeg_g);
+wire [7:0] comp_dot_b   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_ovl_lit ? dot_ovl_rgb[7:0]   : (sblk_dot ? 8'h00 : mpeg_b);
+
+// 1-pixel/clock gamma LUT (supports both ce_pix=1 @ 27 MHz 480p/24p and ce_pix=~h_pos[0] @ 13.5 MHz 15 kHz)
+wire        dot_ce_pix = crt15k_dot ? ~mpeg_h_pos_al[0] : 1'b1;
+wire [23:0] gamma_rgb;
+wire        gamma_hs, gamma_vs, gamma_hb, gamma_vb, gamma_de;
+
+gamma_fast u_gamma (
+    .clk_vid    (clk_vid_27),
+    .ce_pix     (dot_ce_pix),
+    .gamma_bus  (gamma_bus),
+    .HSync      (mpeg_hsync),
+    .VSync      (mpeg_vsync),
+    .HBlank     (mpeg_hb_al),
+    .VBlank     (mpeg_vb_al),
+    .DE         (mpeg_pixel_en),
+    .RGB_in     ({comp_dot_r, comp_dot_g, comp_dot_b}),
+    .HSync_out  (gamma_hs),
+    .VSync_out  (gamma_vs),
+    .HBlank_out (gamma_hb),
+    .VBlank_out (gamma_vb),
+    .DE_out     (gamma_de),
+    .RGB_out    (gamma_rgb)
+);
+
+reg dot_ce_q;
+reg dot_f1_q;
+always @(posedge clk_vid_27) begin
+    dot_ce_q <= dot_ce_pix;
+    if (dot_ce_pix)
+        dot_f1_q <= il_dot ? mpeg_v_pos_al[0] : 1'b0;
+end
+
+assign CE_PIXEL = dot_ce_q;
+assign VGA_R    = gamma_rgb[23:16];
+assign VGA_G    = gamma_rgb[15:8];
+assign VGA_B    = gamma_rgb[7:0];
+assign VGA_HS   = gamma_hs;
+assign VGA_VS   = gamma_vs;
+assign VGA_DE   = gamma_de;
+assign VGA_F1   = dot_f1_q;
+assign VGA_SL   = crt15k_dot ? 2'd0 : sl_dot;
 
 endmodule

@@ -97,7 +97,15 @@ module ldv_follow
     reg  [3:0] step_n;            // S_STEP: OP_STEP_FWDs still to issue, then OP_PLAY
     reg        vid_q;
     reg        aud1_sent, aud2_sent;
-    reg        eval;              // one clock after fetch_done: history settled
+    reg        eval_s1;           // one clock after fetch_done: latch window classification
+    reg        eval;              // two clocks after fetch_done: act on registered classification
+    reg  [1:0] cls_r;
+    reg [16:0] h0_r;
+    reg [16:0] hmin_r;
+    reg [16:0] lag_r;
+    reg        behind_r;
+    reg        skip_fwd_r;
+    reg        diff_gt_tol_r;
     reg  [7:0] fws_q;             // fw_status one clock ago
     reg        held;              // transport parked on a search's pic_code: leave the still alone
     reg        fin_pend;          // $50 -> $D0 seen, not yet acted on (may arrive during S_LAND)
@@ -135,7 +143,8 @@ module ldv_follow
         cmd_action <= 1'b0;
         cmd_op     <= OP_NOP;
         cmd_arg    <= 17'd0;
-        eval       <= 1'b0;
+        eval_s1    <= 1'b0;
+        eval       <= eval_s1;
         if (!reset_n) begin
             for (k = 0; k < 3; k = k + 1) begin h[k] <= 17'd0; ht[k] <= 17'd0; end
             hv <= 3'd0;
@@ -144,6 +153,9 @@ module ldv_follow
             aud1_sent <= 1'b1; aud2_sent <= 1'b1;   // transport resets with both enabled
             dbg_class <= C_NONE;
             fws_q <= 8'h00; held <= 1'b0; fin_pend <= 1'b0; play_pend <= 1'b0; grace <= 2'd0;
+            eval_s1 <= 1'b0; eval <= 1'b0;
+            cls_r <= C_NONE; h0_r <= 17'd0; hmin_r <= 17'd0; lag_r <= 17'd0;
+            behind_r <= 1'b0; skip_fwd_r <= 1'b0; diff_gt_tol_r <= 1'b0;
         end else if (enable) begin
             vid_q <= video_on;
             fws_q <= fw_status;
@@ -153,12 +165,22 @@ module ldv_follow
                 play_pend <= (fw_status[6:0] == 7'h64);
             end
 
+            if (eval_s1) begin
+                cls_r         <= cls;
+                h0_r          <= h[0];
+                hmin_r        <= hmin;
+                lag_r         <= lag;
+                behind_r      <= behind;
+                skip_fwd_r    <= skip_fwd;
+                diff_gt_tol_r <= (absdiff(t_frame, h[0]) > TOL);
+            end
+
             if (fetch_done) begin
                 for (k = 2; k > 0; k = k - 1) begin h[k] <= h[k-1]; ht[k] <= ht[k-1]; end
                 h[0] <= frame;
                 ht[0] <= track;
-                hv   <= {hv[1:0], frame_valid};
-                eval <= 1'b1;
+                hv      <= {hv[1:0], frame_valid};
+                eval_s1 <= 1'b1;
                 if (cool != 4'd0) cool <= cool - 4'd1;
                 if (grace != 2'd0) grace <= grace - 2'd1;
                 if (st == S_LAND && land_cnt != 6'd0) land_cnt <= land_cnt - 6'd1;
@@ -180,40 +202,40 @@ module ldv_follow
                             cmd_action <= 1'b1; cmd_op <= OP_STOP;
                         end
                     end else if (eval && (held || grace != 2'd0)) begin
-                        dbg_class <= cls;                   // parked on the search result
+                        dbg_class <= cls_r;                 // parked on the search result
                     end else if (eval) begin
-                        dbg_class <= cls;
-                        case (cls)
+                        dbg_class <= cls_r;
+                        case (cls_r)
                             C_PLAY: begin
-                                if (behind && (t_mode != M_PLAY || lag > TOL)) begin
-                                    st <= S_STEP; step_n <= lag[3:0];
-                                end else if (skip_fwd) begin
-                                    cmd_action <= 1'b1; cmd_op <= OP_SKIP; cmd_arg <= lag;
-                                    st <= S_LAND; land_tgt <= h[0]; land_cnt <= LAND_TIMEOUT;
-                                end else if (seek_ok && absdiff(t_frame, h[0]) > TOL) begin
-                                    cmd_action <= 1'b1; cmd_op <= OP_SEARCH; cmd_arg <= h[0];
-                                    st <= S_LAND; land_tgt <= h[0];
+                                if (behind_r && (t_mode != M_PLAY || lag_r > TOL)) begin
+                                    st <= S_STEP; step_n <= lag_r[3:0];
+                                end else if (skip_fwd_r) begin
+                                    cmd_action <= 1'b1; cmd_op <= OP_SKIP; cmd_arg <= lag_r;
+                                    st <= S_LAND; land_tgt <= h0_r; land_cnt <= LAND_TIMEOUT;
+                                end else if (seek_ok && diff_gt_tol_r) begin
+                                    cmd_action <= 1'b1; cmd_op <= OP_SEARCH; cmd_arg <= h0_r;
+                                    st <= S_LAND; land_tgt <= h0_r;
                                     land_cnt <= LAND_TIMEOUT;
                                 end else if (t_mode != M_PLAY) begin
                                     cmd_action <= 1'b1; cmd_op <= OP_PLAY;
                                 end
                             end
                             C_STILL: begin
-                                if (seek_ok && t_frame != hmin) begin
-                                    cmd_action <= 1'b1; cmd_op <= OP_SEARCH; cmd_arg <= hmin;
-                                    st <= S_LAND; land_tgt <= hmin;
+                                if (seek_ok && t_frame != hmin_r) begin
+                                    cmd_action <= 1'b1; cmd_op <= OP_SEARCH; cmd_arg <= hmin_r;
+                                    st <= S_LAND; land_tgt <= hmin_r;
                                     land_cnt <= LAND_TIMEOUT;
                                 end else if (t_mode == M_PLAY) begin
                                     cmd_action <= 1'b1; cmd_op <= OP_STOP;
                                 end
                             end
                             C_MOVE: begin
-                                if (skip_fwd) begin      // multi-track skip while playing (SDQ SKIP)
-                                    cmd_action <= 1'b1; cmd_op <= OP_SKIP; cmd_arg <= lag;
-                                    st <= S_LAND; land_tgt <= h[0]; land_cnt <= LAND_TIMEOUT;
-                                end else if (seek_ok && cool == 4'd0 && absdiff(t_frame, h[0]) > TOL) begin
-                                    cmd_action <= 1'b1; cmd_op <= OP_SEARCH; cmd_arg <= h[0];
-                                    st <= S_LAND; land_tgt <= h[0];
+                                if (skip_fwd_r) begin    // multi-track skip while playing (SDQ SKIP)
+                                    cmd_action <= 1'b1; cmd_op <= OP_SKIP; cmd_arg <= lag_r;
+                                    st <= S_LAND; land_tgt <= h0_r; land_cnt <= LAND_TIMEOUT;
+                                end else if (seek_ok && cool == 4'd0 && diff_gt_tol_r) begin
+                                    cmd_action <= 1'b1; cmd_op <= OP_SEARCH; cmd_arg <= h0_r;
+                                    st <= S_LAND; land_tgt <= h0_r;
                                     land_cnt <= LAND_TIMEOUT;
                                     cool <= COOLDOWN;
                                 end

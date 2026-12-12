@@ -10,8 +10,14 @@ derive_pll_clocks
 derive_clock_uncertainty
 
 # Decouple different clock groups (to simplify routing)
+# NOTE: emu|pll (80 MHz CLK_CORE + CLK_SDRAM) and emu|sys_pll (27 MHz dot_clk,
+# 90 MHz clk_mem, 81 MHz clk_dec) are asynchronous PLLs bridged solely via
+# dual-clock FIFOs (vidfeed_cdc, ovl_line_cdc) and 2-FF synchronizers; they MUST
+# be in separate exclusive groups so TimeQuest does not time impossible 154 ps
+# 80<->81 MHz beat edges while keeping intra-sys_pll crossings timed.
 set_clock_groups -exclusive \
    -group [get_clocks { *|pll|pll_inst|altera_pll_i|*[*].*|divclk}] \
+   -group [get_clocks { *|sys_pll|altera_pll_i|*[*].*|divclk}] \
    -group [get_clocks { pll_hdmi|pll_hdmi_inst|altera_pll_i|*[0].*|divclk}] \
    -group [get_clocks { pll_audio|pll_audio_inst|altera_pll_i|*[0].*|divclk}] \
    -group [get_clocks { spi_sck}] \
@@ -75,3 +81,25 @@ set_false_path -from {ascal|o_hsize* ascal|o_vsize*}
 
 set_false_path -from {mcp23009|flg_*}
 set_false_path -to   {sysmem|fpga_interfaces|clocks_resets|f2h*}
+
+# Pooled Z80s (z80w_0 <= 5 MHz = 1-in-16 CEN, z80_1 = 2.5 MHz = 1-in-32 CEN on 80 MHz CLK_CORE)
+set_multicycle_path -from [get_keepers {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers {emu:emu|T80s:*|T80:u0|*}] -setup 2
+set_multicycle_path -from [get_keepers {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers {emu:emu|T80s:*|T80:u0|*}] -hold 1
+
+# Overlay pixel coordinates (core_hraw advances on 10 MHz core_ce_pix = every 8 CLK_CORE cycles)
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|ovl_line_cdc:u_ovl_cdc|core_hraw*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|ovl_line_cdc:u_ovl_cdc|core_hraw*}] -hold 1
+
+# Boot-only SDRAM phase calibration sweep (t_cur/t_first written once per sweep step, read in S_PICK)
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|dl2_sdram:dl2_ram|sdram_phase_cal:phase_cal|t_*}] -to [get_keepers -nowarn {emu:emu|dl2_sdram:dl2_ram|sdram_phase_cal:phase_cal|tgt*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|dl2_sdram:dl2_ram|sdram_phase_cal:phase_cal|t_*}] -to [get_keepers -nowarn {emu:emu|dl2_sdram:dl2_ram|sdram_phase_cal:phase_cal|tgt*}] -hold 1
+
+# LD-V1000 field-rate history classifier (ht[] updated once per 16.68 ms video field = 1.33M cycles)
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|ldp_top:ldp_0|ldv1000_fw:u_ldv1000_fw|ldv_follow:u_follow|ht*}] -to [get_keepers -nowarn {emu:emu|ldp_top:ldp_0|ldv1000_fw:u_ldv1000_fw|ldv_follow:u_follow|cls_r*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|ldp_top:ldp_0|ldv1000_fw:u_ldv1000_fw|ldv_follow:u_follow|ht*}] -to [get_keepers -nowarn {emu:emu|ldp_top:ldp_0|ldv1000_fw:u_ldv1000_fw|ldv_follow:u_follow|cls_r*}] -hold 1
+
+# Cliff Hanger TMS9928A mode/base registers (written by 4 MHz Z80 <= 1 MHz, quasi-static)
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|CliffHanger:cliff_inst|tms9928a_regs:u_tms|regs*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|CliffHanger:cliff_inst|tms9928a_regs:u_tms|regs*}] -hold 1
+
+
