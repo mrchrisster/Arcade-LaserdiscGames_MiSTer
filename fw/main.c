@@ -21,8 +21,48 @@ static uint32_t g_uses_fields = 0;
 static uint32_t g_hdr_len     = 0;
 static int32_t  g_disc_leader = 0;
 static uint32_t g_disc_2997   = 0;
+static uint32_t g_mpeg_fpks   = 0;   /* .m2v frame rate x1000 from its sequence header; 0 = unknown */
+
+/* MPEG-2 frame_rate_code -> frames per 1000 s (ISO 13818-2 Table 6-4) */
+static const uint16_t k_mpeg_fpks[16] = {
+    0, 23976, 24000, 25000, 29970, 30000, 50000, 59940, 60000, 0, 0, 0, 0, 0, 0, 0
+};
 static uint32_t g_indexed     = 0;
 static int      g_cur_tar_seg = -1;
+
+/* ---- Seek trace -------------------------------------------------------------------------
+ * Ring of 32-byte records in DDR3 ram2, readable from the HPS through /dev/mem at physical
+ * 0x31700000 (RV32 0x20F00000; the D-cache is write-through, so every store lands at once).
+ * Header (words 0..7): magic 'LDTR', records written (monotonic), ring size, record words.
+ * Record i lives at word 8 + (i % TRACE_N) * 8:
+ *   w0 = type << 24 | seq,  w1 = SYS_MTIME_LO,  w2..w7 = payload (see TR_* below).        */
+#define TRACE_BASE  0x20F00000UL
+#define TRACE_N     2048U
+#define TR_MOUNT    1U  /* w2 total_pics  w3 leader  w4 uses_fields<<1|dat_ok  w5 m2v_size
+                         * w6 0x7A<<24|tar seg (tar only)  w7 disc_2997<<31 | .m2v fpks            */
+#define TR_SEEK     2U  /* w2 target  w3 LD_STAT at entry  w4 file pos  w5 skip<<8|skipped_I
+                         * w6 preroll ticks (bit31 = timed out)  w7 total ticks (bit31 = VRDY deferred) */
+#define TR_PLAY     3U  /* w2 LD_STAT now  w3 LD_STAT before  (PLAYING bit changed)            */
+#define TR_JUMP     4U  /* w2 frame before  w3 frame now  w4 LD_STAT  (non-seek jump > 8 or back) */
+static volatile uint32_t *const trace = (volatile uint32_t *)TRACE_BASE;
+static uint32_t g_trace_seq = 0;
+
+static void trace_init(void)
+{
+    trace[1] = 0U; trace[2] = TRACE_N; trace[3] = 8U;
+    trace[0] = 0x5254444CU;  /* "LDTR" little-endian */
+}
+
+static void trace_put(uint32_t type, uint32_t a, uint32_t b, uint32_t c, uint32_t d,
+                      uint32_t e, uint32_t f)
+{
+    volatile uint32_t *r = trace + 8U + ((g_trace_seq & (TRACE_N - 1U)) << 3);
+    r[1] = SYS_MTIME_LO;
+    r[2] = a; r[3] = b; r[4] = c; r[5] = d; r[6] = e; r[7] = f;
+    r[0] = (type << 24) | (g_trace_seq & 0x00FFFFFFU);
+    g_trace_seq++;
+    trace[1] = g_trace_seq;
+}
 
 /* Wait for N clk_rv cycles (40 MHz) */
 static void delay_cycles(uint32_t cycles)
@@ -80,6 +120,8 @@ static void capture_seq_hdr_at(uint32_t base_off, uint32_t size)
         }
         g_hdr_len    = len;
         MPEG_HDR_LEN = len;
+        /* byte 7 of the sequence header: aspect_ratio_information[7:4] | frame_rate_code[3:0] */
+        g_mpeg_fpks  = (len > 7U) ? k_mpeg_fpks[SD_BUF_BASE[sub + start + 7U] & 0x0FU] : 0U;
     } else {
         g_hdr_len    = 0;
         MPEG_HDR_LEN = 0;
@@ -193,10 +235,16 @@ static void run_mpegscan_at(uint32_t base_off, uint32_t size)
 
 static void configure_game_defaults(void)
 {
-    uint32_t gm = (LD_STAT >> 24) & 0xFFU;
-    /* Dragon's Lair (0) standalone .m2v starts at disc frame 150; Space Ace (1) & DL2 (4) at 0 */
-    g_disc_leader = (gm == 0U) ? 150 : 0;
-    g_disc_2997   = (gm >= 2U && gm != 4U) ? 1U : 0U;
+    uint32_t gm  = (LD_STAT >> 24) & 0xFFU;
+    uint32_t ovr = LD_LEADER_OVR;
+    /* Disc frame the standalone .m2v starts at -- Daphne's framefile number. The MRA can set it
+     * (<rom index="1"> bytes 3..4, little-endian); otherwise Dragon's Lair (0) starts at 150 and
+     * every other game at 0. A .tar takes it from its own framefile instead. */
+    if (ovr & LD_LEADER_OVR_VALID) g_disc_leader = (int32_t)(ovr & 0xFFFFU);
+    else                           g_disc_leader = (gm == 0U) ? 150 : 0;
+    /* Disc frame rate, as Daphne's game classes set m_disc_fps: Dragon's Lair and Space Ace
+     * (lair.cpp) are 23.976; every other supported game, Dragon's Lair II included, is 29.97. */
+    g_disc_2997   = (gm >= 2U) ? 1U : 0U;
 
     LD_CTRL = LD_CTRL_SET_FPS | (g_disc_2997 ? LD_CTRL_FPS_2997 : 0U) |
               LD_CTRL_SET_LEADER | (((uint32_t)g_disc_leader & 0xFFFFU) << LD_CTRL_LEADER_SH);
@@ -223,6 +271,8 @@ static void activate_tar_segment(const tar_seg_t *seg, int seg_idx)
         run_mpegscan_at(g_m2v_base, g_m2v_size);
     }
     g_indexed = (g_total_pics > 0U) ? 1U : 0U;
+    trace_put(TR_MOUNT, g_total_pics, (uint32_t)g_disc_leader, (g_uses_fields << 1) | dat_ok,
+              g_m2v_size, 0x7A000000U | (uint32_t)seg_idx, (g_disc_2997 << 31) | g_mpeg_fpks);
 
     if (seg->ogg_size > 0U) {
         vorbis_open(0U, seg->ogg_off, seg->ogg_size);
@@ -270,6 +320,8 @@ static void handle_video_mount(void)
     }
 
     g_indexed = (g_total_pics > 0U) ? 1U : 0U;
+    trace_put(TR_MOUNT, g_total_pics, (uint32_t)g_disc_leader, (g_uses_fields << 1) | dat_ok,
+              g_m2v_size, 0U, (g_disc_2997 << 31) | g_mpeg_fpks);
     SYS_DBG_SCRATCH = 0x5A000000U | (g_total_pics & 0x00FFFFFFU);
 }
 
@@ -286,8 +338,12 @@ static void handle_audio_mount(void)
     SYS_DBG_SCRATCH = ok ? 0x5B000001U : 0x5B0000EEU;
 }
 
-static void vldp_search(uint32_t disc_frame)
+static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
 {
+    uint32_t t_start      = SYS_MTIME_LO;
+    uint32_t tr_pos       = 0xFFFFFFFFU;
+    uint32_t tr_skipped_I = 0U;
+    uint32_t tr_preroll   = 0U;
     /* Multi-file .tar segment resolution */
     if (tar_is_active()) {
         int seg_idx = 0;
@@ -301,11 +357,20 @@ static void vldp_search(uint32_t disc_frame)
     uint32_t req = (rel > 0) ? (uint32_t)rel : 0U;
     uint32_t s_frames_to_skip = 0U;
 
+    /* .m2v frame for this disc frame. When the file's frame rate differs from the disc's,
+     * rescale as Daphne does (ldp-vldp.cpp:549-556: mpegframe * uFPKS / disc_fpks), so a
+     * 29.97 encode of a 23.976 disc (or the reverse) still lands on the same moment. Audio
+     * keeps the disc-frame count: Tremor seeks by time, which the rescale does not change. */
+    uint32_t disc_fpks = g_disc_2997 ? 29970U : 23976U;
+    uint32_t mreq = req;
+    if (g_mpeg_fpks != 0U && g_mpeg_fpks != disc_fpks)
+        mreq = (uint32_t)(((uint64_t)req * g_mpeg_fpks) / disc_fpks);
+
     /* 1. Launch MPEG-2 hardware preroll in parallel with Tremor audio seek */
     if (g_indexed && g_total_pics > 0U) {
         uint32_t total_frames = g_uses_fields ? (g_total_pics >> 1) : g_total_pics;
         if (total_frames > 0U) {
-            uint32_t vreq         = (req >= total_frames) ? (total_frames - 1U) : req;
+            uint32_t vreq         = (mreq >= total_frames) ? (total_frames - 1U) : mreq;
             uint32_t actual       = vreq;
             uint32_t skipped_I    = 0U;
             uint32_t proposed_pos = 0xFFFFFFFFU;
@@ -339,6 +404,8 @@ static void vldp_search(uint32_t disc_frame)
             }
 
             if (s_frames_to_skip > 63U) s_frames_to_skip = 63U;
+            tr_pos       = proposed_pos;
+            tr_skipped_I = skipped_I;
 
             MPEG_CMD = MPEG_CMD_DMA_STOP;
             MPEG_CMD = MPEG_CMD_CDC_FLUSH | MPEG_CMD_SOFT_FLUSH | MPEG_CMD_VBUF_FLUSH |
@@ -363,16 +430,20 @@ static void vldp_search(uint32_t disc_frame)
     if (g_indexed && g_total_pics > 0U) {
         uint32_t t0 = SYS_MTIME_LO;
         while (!(MPEG_STAT & MPEG_STAT_PREROLL_DONE)) {
-            if ((uint32_t)(SYS_MTIME_LO - t0) > 20000000U) break;
+            if ((uint32_t)(SYS_MTIME_LO - t0) > 20000000U) { tr_preroll = 0x80000000U; break; }
         }
+        tr_preroll |= (SYS_MTIME_LO - t0) & 0x7FFFFFFFU;
     }
 
     /* 4. Release fb_seek_hold with video & audio tightly synchronized.
      * If a newer seek edge arrived during this search (it re-sets seek_pending and clears
      * video_ready), leave the hold armed for it: releasing here would let the disc run
      * before the newer seek's video has landed. The main loop services it next. */
-    if (!(LD_STAT & LD_STAT_SEEK_PEND)) LD_CTRL = LD_CTRL_SET_VRDY;
     SYS_DBG_SCRATCH = 0x6B000000U | ((s_frames_to_skip & 0x3FU) << 18) | (disc_frame & 0x3FFFFU);
+    uint32_t deferred = (LD_STAT & LD_STAT_SEEK_PEND) ? 0x80000000U : 0U;
+    if (!deferred) LD_CTRL = LD_CTRL_SET_VRDY;
+    trace_put(TR_SEEK, disc_frame, ld_stat_in, tr_pos, (s_frames_to_skip << 8) | tr_skipped_I,
+              tr_preroll, deferred | ((SYS_MTIME_LO - t_start) & 0x7FFFFFFFU));
 }
 
 int main(void)
@@ -380,6 +451,9 @@ int main(void)
     SYS_DBG_SCRATCH = 0x11110001U;
     MPEG_PAUSE_CTRL = 0U;
     configure_game_defaults();
+    trace_init();
+    uint32_t prev_st    = LD_STAT;
+    uint32_t prev_frame = prev_st & 0x1FFFFU;
 
     for (;;) {
         uint32_t sd_st = SD_STATUS;
@@ -402,8 +476,19 @@ int main(void)
              * the pre-seek frame, so every in-game seek re-seeked to where the disc already was. */
             uint32_t target = LD_SEEK_FRAME & 0x1FFFFU;
             LD_CTRL = LD_CTRL_CLR_SEEK;
-            vldp_search(target);
+            vldp_search(target, ld_st);
+            ld_st      = LD_STAT;
+            prev_frame = ld_st & 0x1FFFFU;   /* a seek's own jump is not a TR_JUMP */
         }
+
+        /* Trace play-state edges and any frame jump the seek path did not make. */
+        uint32_t cur_frame = ld_st & 0x1FFFFU;
+        if ((ld_st ^ prev_st) & LD_STAT_PLAYING)
+            trace_put(TR_PLAY, ld_st, prev_st, 0U, 0U, 0U, 0U);
+        if (cur_frame < prev_frame || cur_frame > prev_frame + 8U)
+            trace_put(TR_JUMP, prev_frame, cur_frame, ld_st, 0U, 0U, 0U);
+        prev_st    = ld_st;
+        prev_frame = cur_frame;
 
         vorbis_pump();
     }

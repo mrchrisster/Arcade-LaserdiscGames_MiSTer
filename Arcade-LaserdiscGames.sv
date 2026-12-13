@@ -701,6 +701,11 @@ reg [3:0] post_seek_frames_r = 4'd0;
 // MRA index 1, byte 2: LD player override, 0 = DIP decides, 1 = LD-V1000, 2 = PR-7820.
 // Cleared at byte 0 so an MRA without byte 2 never inherits the previous game's override.
 reg [1:0] ld_player_r = 2'd0;
+// MRA index 1, bytes 3..4: disc frame the standalone .m2v starts at, little-endian -- the number in
+// Daphne's framefile. Valid only when byte 4 arrives; cleared at byte 0 like ld_player_r. Absent, the
+// firmware uses its per-game default (Dragon's Lair 150, others 0).
+reg [15:0] leader_ovr_r = 16'd0;
+reg        leader_ovr_v = 1'b0;
 // Segment Tail (status[7:5]) lets the player override that per-config without editing the MRA.
 // The framework owns status[], so the MRA value cannot be pushed into it as a power-on default --
 // instead selection 0 MEANS "use the MRA byte", and 1-6 are explicit overrides of 0-5.  status[]
@@ -714,6 +719,9 @@ always @(posedge CLK_CORE) begin
         if (ioctl_addr == 25'd0) ld_player_r       <= 2'd0;
         if (ioctl_addr == 25'd2) ld_player_r       <= ioctl_dout[1:0];
         if (ioctl_addr == 25'd1) post_seek_frames_r <= ioctl_dout[3:0];
+        if (ioctl_addr == 25'd0) leader_ovr_v       <= 1'b0;
+        if (ioctl_addr == 25'd3) leader_ovr_r[7:0]  <= ioctl_dout;
+        if (ioctl_addr == 25'd4) begin leader_ovr_r[15:8] <= ioctl_dout; leader_ovr_v <= 1'b1; end
     end
 end
 // Cliff reads five DIP banks through port 0x62; the OSD already delivers eight bytes.
@@ -897,6 +905,7 @@ assign ldp_0_i = brd[BRD_AST]   ? as_ldp_0_i : brd[BRD_GPW] ? gp_ldp_0_i : brd[B
 wire  [7:0] ldp_0_status, ldp_0_tx_byte, ldp_0_glyph, ldp_0_tx, ldp_0_ty;
 wire        ldp_0_sstb, ldp_0_cstb, ldp_0_ready_n, ldp_0_fvalid, ldp_0_tx_valid;
 wire        ldp_0_search, ldp_0_end, ldp_0_playing, ldp_0_twe, ldp_0_ton;
+wire        ldp_0_moving;    // disc advancing -> mpeg2video runs only while 1 (Daphne vldp still frame)
 wire [16:0] ldp_0_frame, ldp_0_seek_f;
 wire [16:0] ldp_0_seek_tgt;   // commanded seek target (Daphne-style), -> rv32 LD_SEEK_FRAME
 wire [19:0] ldp_0_end_f;
@@ -922,7 +931,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .status(ldp_0_status), .status_strobe(ldp_0_sstb), .command_strobe(ldp_0_cstb), .ready_n(ldp_0_ready_n),
     .frame_valid(ldp_0_fvalid), .tx_valid(ldp_0_tx_valid), .tx_byte(ldp_0_tx_byte), .tx_pop(ldp_0_i.tx_pop),
     .search_cmd_o(ldp_0_search), .seek_target_o(ldp_0_seek_tgt), .play_end_o(ldp_0_end), .curr_frame(ldp_0_frame),
-    .pause(ldp_0_i.pause), .disc_hold(ldp_0_i.disc_hold), .playing(ldp_0_playing), .audio_en(ldp_0_aud_en),
+    .pause(ldp_0_i.pause), .disc_hold(ldp_0_i.disc_hold), .playing(ldp_0_playing), .disc_moving(ldp_0_moving), .audio_en(ldp_0_aud_en),
     .dbg_seek_frame(ldp_0_seek_f), .dbg_end_frame(ldp_0_end_f), .dbg_flags(ldp_0_flags),
     .post_seek_frames(ldp_0_i.post_seek_frames), .disc_2997(ldp_0_i.disc_2997),
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
@@ -1849,6 +1858,7 @@ rv32_subsys #(
 
     .ld_curr_frame            (ld_curr_frame_top),
     .ld_seek_target           (ldp_0_seek_tgt),
+    .ld_leader_ovr            ({leader_ovr_v, leader_ovr_r}),
     .fb_seek_edge             (fb_seek_edge),
     .ld_playing               (ld_playing_top),
     .pause_cpu                (pause_cpu),
@@ -2023,10 +2033,13 @@ always @* begin
     endcase
 end
 
-// Sync pause_cpu | fb_seek_hold into clk_dec_81
+// Sync pause_cpu | fb_seek_hold | disc-not-moving into clk_dec_81.
+// The picture must stand still whenever the disc does (STOP, still frame, SEARCH busy, PARK), as
+// Daphne's VLDP holds the searched frame until PLAY. Before this the decoder free-ran through every
+// stop, so the video ran ahead of curr_frame into whatever followed on the disc.
 reg pause_dec_s1, pause_dec_s2;
 always @(posedge clk_dec_81) begin
-    pause_dec_s1 <= pause_cpu | fb_seek_hold;
+    pause_dec_s1 <= pause_cpu | fb_seek_hold | ~ldp_0_moving;
     pause_dec_s2 <= pause_dec_s1;
 end
 

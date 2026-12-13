@@ -101,6 +101,7 @@ https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms
    - **Load Video (.m2v/.tar)** (`SC0`): Single `.m2v` elementary stream, or uncompressed POSIX `.tar` archive with embedded Daphne `.txt` framefile.
    - **Load Audio (.ogg)** (`SC1`): Matching Ogg Vorbis stereo audio track (automatic for `.tar` archives).
    - **Load Index (.dat)** (`SC2`, optional): Pre-built Daphne `.m2v.dat` I-frame index (if omitted, the in-FPGA RISC-V controller automatically runs `mpegscan` on mount).
+   - **Disc offset:** a standalone `.m2v` is assumed to start at disc frame 150 for Dragon's Lair and 0 for every other game. If your Daphne framefile (`<game>.txt`) gives a different number, put it in the MRA as bytes 3–4 of `<rom index="1">`, little-endian. For example, `<part>00 03 00 96 00</part>` sets 150 (`0x0096`). A `.tar` reads it from its own framefile.
 
 ---
 

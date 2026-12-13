@@ -295,6 +295,7 @@ module m5_tar_framefile_tb;
         .mpeg_dbg_preroll_cnt_dec (mpeg_dbg_preroll_cnt_dec),
         .ld_curr_frame            (ld_curr_frame),
         .ld_seek_target           (ld_seek_target),
+        .ld_leader_ovr            (17'd0),   // no MRA override: firmware defaults
         .fb_seek_edge             (fb_seek_edge),
         .ld_playing               (1'b1),
         .pause_cpu                (1'b0),

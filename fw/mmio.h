@@ -72,6 +72,8 @@
 #define LD_STAT             REG32(0x40000400UL)
 #define LD_CTRL             REG32(0x40000404UL)
 #define LD_SEEK_FRAME       REG32(0x40000408UL)
+#define LD_LEADER_OVR       REG32(0x4000040CUL)  /* MRA disc-offset override: [16]=valid, [15:0]=frame */
+#define LD_LEADER_OVR_VALID (1U << 16)
 
 #define LD_STAT_SEEK_PEND   (1U << 17)
 #define LD_STAT_PLAYING     (1U << 18)

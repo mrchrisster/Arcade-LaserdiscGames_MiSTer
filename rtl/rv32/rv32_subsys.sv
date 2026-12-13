@@ -86,6 +86,7 @@ module rv32_subsys #(
     // ---- Arcade board / LaserDisc transport interface (CLK_CORE) ----
     input  wire [16:0] ld_curr_frame,
     input  wire [16:0] ld_seek_target,   // commanded seek target from ldp_transport, valid with fb_seek_edge
+    input  wire [16:0] ld_leader_ovr,    // MRA disc-offset override: [16]=valid, [15:0]=first .m2v frame
     input  wire        fb_seek_edge,
     input  wire        ld_playing,
     input  wire        pause_cpu,
@@ -843,6 +844,7 @@ module rv32_subsys #(
 
                 16'h0400: mmio_rdata = {game_mod, 3'd0, fb_seek_hold, pause_cpu, ld_playing, seek_pending, ld_curr_frame};
                 16'h0408: mmio_rdata = {15'd0, seek_frame_lat};
+                16'h040C: mmio_rdata = {15'd0, ld_leader_ovr};
 
                 16'h0500: mmio_rdata = {16'd0, aud_underrun, aud_primed, aud_full, aud_level};
 

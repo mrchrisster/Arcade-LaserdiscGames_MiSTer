@@ -22,6 +22,15 @@ VVP = r"C:\iverilog\bin\vvp.exe"
 def build_test_tar():
     m2v_hex = os.path.join(SIM_DIR, "m2_test_m2v.hex")
     m2v_bytes = bytes(int(line.strip(), 16) for line in open(m2v_hex, "r", encoding="ascii") if line.strip())
+    # The TB runs as Dragon's Lair II (game_mod 4), a 29.97 fps disc (Daphne lair2.cpp), and real DL2
+    # segments are 29.97 fps. The shared M2 fixture says 23.976, which the firmware would rescale
+    # (Daphne ldp-vldp.cpp:556) and land 20% short. Mark these segments 29.97 so M5 checks a
+    # same-rate seek: frame_rate_code is the low nibble of sequence-header byte 7.
+    seq = m2v_bytes.find(b"\x00\x00\x01\xb3")
+    assert seq >= 0, "no sequence header in the M2 fixture"
+    m2v_bytes = bytearray(m2v_bytes)
+    m2v_bytes[seq + 7] = (m2v_bytes[seq + 7] & 0xF0) | 0x4
+    m2v_bytes = bytes(m2v_bytes)
 
     tar_path = os.path.join(SIM_DIR, "m5_test.tar")
     hex_path = os.path.join(SIM_DIR, "m5_test_tar.hex")

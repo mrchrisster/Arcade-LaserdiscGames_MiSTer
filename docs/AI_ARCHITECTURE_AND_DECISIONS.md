@@ -87,7 +87,7 @@
 - `0x4000_1000..0x4000_1FFF`: `SD_BUF` (4 KB BRAM window, 1–8 sectors per CPU read)
 - `0x4000_0200..0x4000_0218`: `MPEG_CTRL` (status, flush/preroll/DMA cmd, LBA/off/max/hdr_len, pause)
 - `0x4000_0300..0x4000_03FF`: `MPEG_HDR_RAM` (256-byte Sequence Header write window into `m2v_es_streamer`)
-- `0x4000_0400..0x4000_0408`: `LD_BOARD_IF` (`LD_STAT`, `LD_CTRL`, atomic `LD_SEEK_FRAME` latched on `fb_seek_edge`)
+- `0x4000_0400..0x4000_040C`: `LD_BOARD_IF` (`LD_STAT`, `LD_CTRL`, `LD_SEEK_FRAME` = the commanded target latched on `fb_seek_edge`, `LD_LEADER_OVR` = MRA disc-offset override `[16]` valid / `[15:0]` frame)
 - `0x4000_0500..0x4000_0508`: `AUDIO_PCM_FIFO` (4096×32b 44.1 kHz stereo ring, `aud_primed` at ≥ 3072 samples)
 
 ### `SYS_DBG_SCRATCH` Telemetry Codes (Useful in Sim & SignalTap)
@@ -96,6 +96,15 @@
 - `0x5B000001` / `0x5B0000EE`: SC1 `.ogg` Tremor `ov_open_callbacks()` + codebook pre-init succeeded / failed.
 - `0x5Cnnxxxx`: POSIX `.tar` + `.txt` mounted (`nn` = segment count, `xxxx` = pic count in seg 0).
 - `0x6Bxxxxxx`: `vldp_search()` completed and asserted `video_ready` (`bits[23:18]` = `s_frames_to_skip`, `bits[17:0]` = `disc_frame`).
+
+### Seek trace (hardware)
+The firmware logs every mount, seek, play start/stop and unexplained frame jump to a 2048-record ring at RV32 `0x20F0_0000` (physical `0x3170_0000`; the D-cache is write-through). Dump it on the MiSTer with `dd if=/dev/mem bs=4096 skip=$((0x31700000/4096)) count=17 of=/tmp/ldtrace.bin` and decode it with `python tools/ldtrace_decode.py ldtrace.bin`.
+
+### Frame mapping (matches Daphne)
+- Disc rate per game, as Daphne's game classes: Dragon's Lair and Space Ace 23.976 fps, every other game (Dragon's Lair II included) 29.97 fps.
+- `.m2v` frame = (disc frame − disc offset), rescaled by `.m2v fps / disc fps` when the file's sequence-header rate differs (Daphne `ldp-vldp.cpp:549-556`). Audio seeks by disc time.
+- Disc offset = Daphne's framefile number. A `.tar` reads it from its `.txt`; a standalone `.m2v` takes it from the MRA (`<rom index="1">` bytes 3–4, little-endian), else Dragon's Lair 150 and others 0.
+- The decoder pauses whenever the disc is not moving (STOP, PARK, still frame, SEARCH busy), as Daphne's VLDP holds the searched frame until PLAY.
 
 ---
 

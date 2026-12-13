@@ -47,6 +47,7 @@ module ldp_transport
                                         // player is handed the target, never the pre-seek frame)
     output reg        play_end_o,       // 1-cyc when playback stops by any mechanism
     output            playing,          // gates the .dlv audio ring
+    output            disc_moving_o,    // the disc is advancing: video runs only while this is 1
     output reg [16:0] dbg_seek_frame,
     output      [1:0] audio_en          // {channel 1, channel 2} on: the game picks a disc soundtrack per scene
 );
@@ -79,6 +80,12 @@ module ldp_transport
     assign playing = ((mode == M_PLAY) || (mode == M_SEARCH && seek_tail_cnt != 4'd0))
                      && (play_speed_q4 == 5'd4) && (audio_en1 || audio_en2);
     assign audio_en = {audio_en1, audio_en2};
+
+    // Video motion gate (Daphne vldp s_paused): the picture advances only while the disc does --
+    // PLAY at a non-zero speed, or the post-seek tail drain, which still advances curr_frame.
+    // STOP / PARK / SEARCH / still-frame PLAY hold the picture. Unlike `playing` it ignores the
+    // audio channel enables and the 1x-speed test, which only decide whether audio is heard.
+    assign disc_moving_o = ((mode == M_PLAY) && (play_speed_q4 != 5'd0)) || (seek_tail_cnt != 4'd0);
 
     // Wall-clock periods scaled from CLK_HZ -- mind the widths, a narrow one truncates silently.
     // The field tick is 59.94 Hz (Daphne ldp.cpp:703); the disc frame advances at the FILM rate.

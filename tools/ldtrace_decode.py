@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Decode the RV32 firmware's laserdisc seek trace (fw/main.c, TRACE_BASE).
+
+On the MiSTer, with the core running, dump the trace (header + 2048 x 32-byte records = 64 KB + 32):
+
+    dd if=/dev/mem bs=4096 skip=$((0x31700000/4096)) count=17 of=/tmp/ldtrace.bin
+
+Copy /tmp/ldtrace.bin to the PC and run:
+
+    python tools/ldtrace_decode.py ldtrace.bin [--disc-fps 23.976]
+
+Each line: seq, time (s since the first record shown), event, details.
+"""
+import argparse
+import struct
+import sys
+
+MTIME_HZ = 40_000_000
+TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP"}
+
+
+def ld_stat(v):
+    frame = v & 0x1FFFF
+    flags = []
+    if v & (1 << 17): flags.append("seekpend")
+    if v & (1 << 18): flags.append("playing")
+    if v & (1 << 19): flags.append("cpupause")
+    if v & (1 << 20): flags.append("seekhold")
+    return f"frame {frame}" + (" [" + ",".join(flags) + "]" if flags else "")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("dump")
+    ap.add_argument("--last", type=int, default=0, help="show only the last N records")
+    args = ap.parse_args()
+
+    data = open(args.dump, "rb").read()
+    magic, written, ring, rwords = struct.unpack_from("<4I", data, 0)
+    if magic != 0x5254444C:
+        sys.exit(f"no trace header (magic {magic:#010x}); is the new core running and the dump offset right?")
+    rec_bytes = rwords * 4
+    first = max(0, written - ring)
+    if args.last:
+        first = max(first, written - args.last)
+    print(f"{written} records written, ring {ring}; showing {first}..{written - 1}")
+
+    t0 = None
+    prev_t = None
+    for seq in range(first, written):
+        off = 32 + (seq % ring) * rec_bytes
+        w = struct.unpack_from(f"<{rwords}I", data, off)
+        typ, s = w[0] >> 24, w[0] & 0xFFFFFF
+        if s != (seq & 0xFFFFFF):
+            print(f"#{seq}: record overwritten while dumping, skipped")
+            continue
+        t = w[1]
+        if t0 is None:
+            t0 = t
+        el = ((t - t0) & 0xFFFFFFFF) / MTIME_HZ
+        dt = "" if prev_t is None else f" (+{((t - prev_t) & 0xFFFFFFFF) / MTIME_HZ * 1000:.0f} ms)"
+        prev_t = t
+        name = TYPES.get(typ, f"T{typ}")
+        a, b, c, d, e, f = w[2:8]
+        if typ == 1:
+            seg = f" tar seg {e & 0xFFFF}" if (e >> 24) == 0x7A else ""
+            disc = "29.97" if f >> 31 else "23.976"
+            mpeg = f"{(f & 0xFFFF) / 1000:g}" if f & 0xFFFF else "unknown"
+            det = (f"pics {a}, leader {b}, fields {(c >> 1) & 1}, dat {'yes' if c & 1 else 'NO (scanned)'}, "
+                   f"m2v {d} bytes, disc {disc} fps, m2v {mpeg} fps{seg}")
+        elif typ == 2:
+            pre_ms = (e & 0x7FFFFFFF) * 1000 / MTIME_HZ
+            tot_ms = (f & 0x7FFFFFFF) * 1000 / MTIME_HZ
+            det = (f"-> {a}  (was {ld_stat(b)})  pos {c:#x}  skip {d >> 8} I#{d & 0xFF}  "
+                   f"preroll {pre_ms:.0f} ms{' TIMEOUT' if e >> 31 else ''}  total {tot_ms:.0f} ms"
+                   f"{'  VRDY deferred (newer seek pending)' if f >> 31 else ''}")
+        elif typ == 3:
+            det = f"{'start' if a & (1 << 18) else 'stop '}  {ld_stat(a)}"
+        elif typ == 4:
+            det = f"{a} -> {b}  ({ld_stat(c)})"
+        else:
+            det = " ".join(f"{x:#x}" for x in (a, b, c, d, e, f))
+        print(f"#{seq:<6} {el:9.3f}s{dt:>12}  {name:<5} {det}")
+
+
+if __name__ == "__main__":
+    main()

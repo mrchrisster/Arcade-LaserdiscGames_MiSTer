@@ -224,6 +224,7 @@ module m4_tremor_audio_tb;
 
         .ld_curr_frame            (ld_curr_frame),
         .ld_seek_target           (ld_seek_target),
+        .ld_leader_ovr            (17'd0),   // no MRA override: firmware defaults
         .fb_seek_edge             (fb_seek_edge),
         .ld_playing               (ld_playing),
         .pause_cpu                (1'b0),
