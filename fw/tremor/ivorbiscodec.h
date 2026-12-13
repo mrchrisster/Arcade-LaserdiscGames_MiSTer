@@ -150,6 +150,9 @@ typedef struct vorbis_comment{
 /* Vorbis PRIMITIVES: general ***************************************/
 
 extern void     vorbis_info_init(vorbis_info *vi);
+extern void     vorbis_setup_cache_drop(int free_it);
+extern void     vorbis_setup_cache_forget(void *ci);
+extern long     vorbis_setup_cache_hits(void);
 extern void     vorbis_info_clear(vorbis_info *vi);
 extern int      vorbis_info_blocksize(vorbis_info *vi,int zo);
 extern void     vorbis_comment_init(vorbis_comment *vc);

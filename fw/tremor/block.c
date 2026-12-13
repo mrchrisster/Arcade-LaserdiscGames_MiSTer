@@ -195,6 +195,7 @@ static int _vds_init(vorbis_dsp_state *v,vorbis_info *vi){
   }
   return 0;
 abort_books:
+  vorbis_setup_cache_forget(ci);
   for(i=0;i<ci->books;i++){
     if(ci->book_param[i]!=NULL){
       vorbis_staticbook_destroy(ci->book_param[i]);

@@ -110,7 +110,7 @@ https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms
 This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (Ogg Vorbis) files **100% inside the FPGA `.rbf` on stock MiSTer Main**, with zero `.dlv` transcoding required:
 
 - **Stripped Hardware MPEG-2 Video Decoder** (`rtl/mpeg2/`): Vendored from `owenb321/MiSTer_DVD` (`mpeg2fpga`), running at `81 MHz` compute / `90 MHz` exclusive DDR3 `ram1` / `27 MHz` pixel output, with a 6-bit hardware **Preroll Skip** controller (`preroll_skip_cnt`) for frame-accurate open-GOP seeks.
-- **RV32IMC Soft-Core Controller** (`rtl/rv32/`, `fw/`): Hazard3 RV32IMC (`40 MHz` phase-aligned `/2` of `CLK_CORE`, single-cycle `MUL`/`MULH`) on dedicated DDR3 `ram2` (`0x3080_0000+`, completely isolated from `ram1`), running:
+- **RV32IMC Soft-Core Controller** (`rtl/rv32/`, `fw/`): Hazard3 RV32IMC (`40 MHz` phase-aligned `/2` of `CLK_CORE`, single-cycle `MUL`/`MULH`) on dedicated DDR3 `ram2` (`0x3100_0000+`, completely isolated from `ram1`), running:
   - Daphne's `mpegscan` + `.dat` loader + open-GOP safeguard (`skipped_I < 2 && s_frames_to_skip < 3`)
   - Integer **Tremor** (`libvorbisidec` + `libogg`) feeding a 4096-word 44.1 kHz stereo hardware PCM ring buffer mixed with the arcade board audio
   - Uncompressed POSIX `.tar` (`ustar`) + Daphne `.txt` multi-file framefile parser (Dragon's Lair II)

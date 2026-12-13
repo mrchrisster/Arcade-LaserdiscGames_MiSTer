@@ -184,7 +184,7 @@ module m3_rv32_seek_tb;
     end
 
     // -------------------------------------------------------------------------
-    // Behavioral DDR3 ram2 (80 MHz, DEDICATED to RV32IMC D-Cache @ 0x3080_0000+)
+    // Behavioral DDR3 ram2 (80 MHz, DEDICATED to RV32IMC D-Cache @ 0x3100_0000+)
     // -------------------------------------------------------------------------
     reg [63:0] ram2_mem [0:524287]; // 4 MB window (enough for frame_pos[] + heap)
     wire        ddr2_clk;

@@ -6,7 +6,7 @@
 #define REG32(addr) (*(volatile uint32_t *)(addr))
 #define REG8(addr)  (*(volatile uint8_t  *)(addr))
 
-/* DDR3 ram2 Arena (RV32 0x2000_0000 -> phys 0x3080_0000, 16 MB) */
+/* DDR3 ram2 Arena (RV32 0x2000_0000 -> phys 0x3100_0000, 16 MB) */
 #define DDR2_BASE           0x20000000UL
 #define DDR2_VORBIS_HEAP    0x20080000UL  /* 1 MB: Tremor heap & codebooks (M4) */
 #define DDR2_FRAME_POS      0x20180000UL  /* 1 MB: uint32_t frame_pos[262144] */

@@ -26,7 +26,7 @@ extern "C"
 #include <stdio.h>
 #include "ivorbiscodec.h"
 
-#define CHUNKSIZE 65535
+#define CHUNKSIZE 8192  /* was 65535: each 4 KB is one hps_io SD request (several ms) on MiSTer */
 #define READSIZE  1024
 /* The function prototypes for the callbacks are basically the same as for
  * the stdio functions fread, fseek, fclose, ftell. 

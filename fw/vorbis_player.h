@@ -4,7 +4,8 @@
 #include <stdint.h>
 
 /* Open an Ogg Vorbis stream at (slot, base_off, size). Returns 1 on success. */
-int vorbis_open(uint32_t slot, uint32_t base_off, uint32_t size);
+int vorbis_open(uint32_t slot, uint32_t base_off, uint32_t size, int fresh);
+long vorbis_setup_cache_hits(void);   /* tremor/info.c: clip switches that reused the decoded setup */
 
 /* Close any active Ogg Vorbis stream and reset heap. */
 void vorbis_close(void);

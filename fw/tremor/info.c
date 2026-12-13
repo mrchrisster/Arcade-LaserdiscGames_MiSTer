@@ -116,8 +116,48 @@ void vorbis_info_init(vorbis_info *vi){
   vi->codec_setup=(codec_setup_info *)_ogg_calloc(1,sizeof(codec_setup_info));
 }
 
+/* LaserdiscGames setup cache. A Daphne .tar holds one .ogg per clip, all from the same encoder
+   settings, so their setup headers (codebooks, floors, residues, maps, modes) are byte-identical.
+   Unpacking them and building the decode tables costs a large share of each clip switch on the
+   40 MHz RV32, so the decoded setup of the last stream is kept and reused when the next setup
+   header, channel count and block sizes match. vorbis_info_clear leaves the cached setup alone;
+   it is freed only when a different setup replaces it. heap_reset() must not run while it is
+   held (vorbis_setup_cache_drop() first). */
+static codec_setup_info *g_ci_cache=NULL;
+static ogg_uint32_t      g_ci_hash=0;
+static long              g_ci_bytes=0;
+static int               g_ci_channels=0;
+static long              g_ci_bs0=0, g_ci_bs1=0;
+static long              g_ci_hits=0;
+
+static void _ci_free(codec_setup_info *ci);
+
+void vorbis_setup_cache_drop(int free_it){
+  codec_setup_info *ci=g_ci_cache;
+  g_ci_cache=NULL;
+  if(ci && free_it)_ci_free(ci);
+}
+
+long vorbis_setup_cache_hits(void){ return g_ci_hits; }
+
+void vorbis_setup_cache_forget(void *ci){
+  /* building the decode tables failed: this setup is no longer reusable */
+  if(ci && ci==(void *)g_ci_cache)g_ci_cache=NULL;
+}
+
+static ogg_uint32_t _setup_hash(const unsigned char *p,long n){
+  ogg_uint32_t h=2166136261u;
+  while(n-->0){ h^=*p++; h*=16777619u; }
+  return h;
+}
+
 void vorbis_info_clear(vorbis_info *vi){
   codec_setup_info     *ci=(codec_setup_info *)vi->codec_setup;
+  if(ci && ci!=g_ci_cache)_ci_free(ci);
+  memset(vi,0,sizeof(*vi));
+}
+
+static void _ci_free(codec_setup_info *ci){
   int i;
 
   if(ci){
@@ -150,8 +190,6 @@ void vorbis_info_clear(vorbis_info *vi){
     
     _ogg_free(ci);
   }
-
-  memset(vi,0,sizeof(*vi));
 }
 
 /* Header packing/unpacking ********************************************/
@@ -387,7 +425,32 @@ int vorbis_synthesis_headerin(vorbis_info *vi,vorbis_comment *vc,ogg_packet *op)
           return(OV_EBADHEADER);
         }
 
-	return(_vorbis_unpack_books(vi,&opb));
+	{
+	  codec_setup_info *ci=(codec_setup_info *)vi->codec_setup;
+	  ogg_uint32_t h=_setup_hash(op->packet,op->bytes);
+	  int ret;
+	  if(g_ci_cache && g_ci_cache!=ci && h==g_ci_hash && op->bytes==g_ci_bytes &&
+	     vi->channels==g_ci_channels &&
+	     ci->blocksizes[0]==g_ci_bs0 && ci->blocksizes[1]==g_ci_bs1){
+	    /* same setup as the cached stream: reuse its unpacked books and decode tables */
+	    _ogg_free(ci);
+	    vi->codec_setup=g_ci_cache;
+	    g_ci_hits++;
+	    return(0);
+	  }
+	  ret=_vorbis_unpack_books(vi,&opb);
+	  if(ret==0){
+	    /* keep this one instead; the old cache is not in use (its stream was closed) */
+	    if(g_ci_cache && g_ci_cache!=ci)_ci_free(g_ci_cache);
+	    g_ci_cache=ci;
+	    g_ci_hash=h;
+	    g_ci_bytes=op->bytes;
+	    g_ci_channels=vi->channels;
+	    g_ci_bs0=ci->blocksizes[0];
+	    g_ci_bs1=ci->blocksizes[1];
+	  }
+	  return(ret);
+	}
 
       default:
 	/* Not a valid vorbis header type */

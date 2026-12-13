@@ -10,9 +10,9 @@
    - `DDRAM_*` (`ram1`, `clk_mem = 90 MHz`) is owned solely by `u_mem_shim_burst` (`rtl/mpeg2/mem_shim_burst.sv`).
    - Per `MiSTer_DVD/docs/hw_budget_and_lessons.md §2`, sharing `ram1` with any other master causes read-arbitration occupancy stalls and dropped MPEG-2 frames even at low bandwidth.
    - **Never** connect RV32, GP World sprites, or any other master to `DDRAM_*`. Put all non-MPEG-2 DDR3 traffic on `DDRAM2_*` (`ram2`) via `rtl/rv32/ram2_arbiter.sv`.
-2. **TrustZone-Safe 24 MB Physical DDR3 Window (`0x3000_0000 .. 0x317F_FFFF`):**
+2. **Physical DDR3 windows (`0x3000_0000 .. 0x31FF_FFFF`):**
    - `ram1` (`mpeg2video`): `0x3000_0000 .. 0x305F_FFFF` (6 MB, word address `{7'b0011000, word_addr[21:0]}`).
-   - `ram2` (`rv32_subsys` + `gpw_spr_mem`): `0x3080_0000 .. 0x317F_FFFF` (16 MB, word base `29'h0610_0000`).
+   - `ram2`: RV32 arena `0x3100_0000 .. 0x31FF_FFFF` (16 MB, word address `{8'b00110001, addr[23:3]}` = word base `29'h0620_0000`); GP World sprites at `0x30C8_0000`. (Before 2026-12-13 these docs wrongly said `0x3080_0000`; the RTL has always used `0x3100_0000`.)
    - `ascal` / MiSTer HDMI scaler uses `0x2000_0000+` (`vbuf`). Do not overlap any of these three regions.
 3. **`sys/sys_top.v` `ram2` & `ddr_svc` Wiring:**
    - `MISTER_DISABLE_ALSA=1` is set and `MISTER_FB=1` is removed in `Arcade-LaserdiscGames.qsf`.
@@ -66,18 +66,18 @@
 |---|---|---|---|
 | `0x0000_0000 .. 0x0000_FFFF` | 64 KB | Dual-port M10K ROM (`fw_rom.hex`, 64 M10Ks) | `.text`, `.rodata`, `.srodata` (0-wait I-port & D-port) |
 | `0x1000_0000 .. 0x1000_1FFF` | 8 KB | Byte-enabled M10K TCM (`tcm_b0..b3`, 8 M10Ks) | `.data`, `.bss` (0-wait, includes 1-cycle RAW bypass) |
-| `0x2000_0000 .. 0x20FF_FFFF` | 16 MB | 8 KB Direct-Mapped Write-Through D-Cache (`u_dcache`) → DDR3 `ram2` | Physical `0x3080_0000 .. 0x317F_FFFF` |
+| `0x2000_0000 .. 0x20FF_FFFF` | 16 MB | 8 KB Direct-Mapped Write-Through D-Cache (`u_dcache`) → DDR3 `ram2` | Physical `0x3100_0000 .. 0x31FF_FFFF` |
 | `0x4000_0000 .. 0x4000_FFFF` | 64 KB | MMIO Peripherals + 4 KB `SD_BUF` BRAM | Control/status & sector read window |
 
-### DDR3 `ram2` Physical Arena (`0x3080_0000 .. 0x317F_FFFF`)
+### DDR3 `ram2` Physical Arena (`0x3100_0000 .. 0x31FF_FFFF`)
 | RV32 Addr | Physical DDR3 Addr | Size | Purpose |
 |---|---|---|---|
-| `0x2000_0000 .. 0x2007_FFFF` | `0x3080_0000` | 512 KB | **RV32 Stack** (`_stack_top = 0x20080000`, grows downward). **CRITICAL:** Must stay in DDR3, NOT in 8 KB TCM — Tremor's `mdct_backward()` calls `alloca(4096)` on the stack, which overflows 8 KB TCM into `.bss`! |
-| `0x2008_0000 .. 0x2017_FFFF` | `0x3088_0000` | 1 MB | Tremor Ogg Vorbis heap & unpacked VQ codebooks (`fw/heap.c`) |
-| `0x2018_0000 .. 0x2027_FFFF` | `0x3098_0000` | 1 MB | `uint32_t frame_pos[262144]` I-frame byte-offset index |
-| `0x2028_0000 .. 0x202F_FFFF` | `0x30A8_0000` | 512 KB | 4 KB `.ogg` sector read-ahead cache (`vorbis_player.c`) |
-| `0x2030_0000 .. 0x2031_FFFF` | `0x30B0_0000` | 128 KB | POSIX `.tar` member directory (`DDR2_TAR_MEMBERS`, up to 512 members) |
-| `0x2032_0000 .. 0x2033_FFFF` | `0x30B2_0000` | 128 KB | Parsed Daphne `.txt` framefile segments (`DDR2_TAR_SEGS`, up to 256 segments) |
+| `0x2000_0000 .. 0x2007_FFFF` | `0x3100_0000` | 512 KB | **RV32 Stack** (`_stack_top = 0x20080000`, grows downward). **CRITICAL:** Must stay in DDR3, NOT in 8 KB TCM — Tremor's `mdct_backward()` calls `alloca(4096)` on the stack, which overflows 8 KB TCM into `.bss`! |
+| `0x2008_0000 .. 0x2017_FFFF` | `0x3108_0000` | 1 MB | Tremor Ogg Vorbis heap & unpacked VQ codebooks (`fw/heap.c`) |
+| `0x2018_0000 .. 0x2027_FFFF` | `0x3118_0000` | 1 MB | `uint32_t frame_pos[262144]` I-frame byte-offset index |
+| `0x2028_0000 .. 0x202F_FFFF` | `0x3128_0000` | 512 KB | 4 KB `.ogg` sector read-ahead cache (`vorbis_player.c`) |
+| `0x2030_0000 .. 0x2031_FFFF` | `0x3130_0000` | 128 KB | POSIX `.tar` member directory (`DDR2_TAR_MEMBERS`, up to 512 members) |
+| `0x2032_0000 .. 0x2033_FFFF` | `0x3132_0000` | 128 KB | Parsed Daphne `.txt` framefile segments (`DDR2_TAR_SEGS`, up to 256 segments) |
 | *(Hardware only)* | `0x30C8_0000` | 512 KB | GP World sprite ROM (`gpw_spr_mem #(.BASE(28'h0C80000))` via `ram2_arbiter.sv`) |
 
 ### Key MMIO Registers (`fw/mmio.h`)
@@ -98,7 +98,8 @@
 - `0x6Bxxxxxx`: `vldp_search()` completed and asserted `video_ready` (`bits[23:18]` = `s_frames_to_skip`, `bits[17:0]` = `disc_frame`).
 
 ### Seek trace (hardware)
-The firmware logs every mount, seek, play start/stop and unexplained frame jump to a 2048-record ring at RV32 `0x20F0_0000` (physical `0x3170_0000`; the D-cache is write-through). Dump it on the MiSTer with `dd if=/dev/mem bs=4096 skip=$((0x31700000/4096)) count=17 of=/tmp/ldtrace.bin` and decode it with `python tools/ldtrace_decode.py ldtrace.bin`.
+Header word 4 counts audio FIFO underruns while the disc plays. Records: `MOUNT` (index load ms in `w4[31:16]`), `SEEK`, `PLAY` (`w4` = underruns so far), `JUMP`, `AOPEN` (`.ogg` open ms, setup-cache hits).
+The firmware logs every mount, seek, play start/stop and unexplained frame jump to a 2048-record ring at RV32 `0x20F0_0000` (physical `0x31F0_0000`; the D-cache is write-through). Dump it on the MiSTer with `python3 -c "import mmap,os;f=os.open('/dev/mem',os.O_RDONLY|os.O_SYNC);m=mmap.mmap(f,0x11000,mmap.MAP_SHARED,mmap.PROT_READ,offset=0x31F00000);open('/tmp/ldtrace.bin','wb').write(m[:])"` (`dd` on `/dev/mem` fails with "Bad address") and decode it with `python tools/ldtrace_decode.py ldtrace.bin`.
 
 ### Frame mapping (matches Daphne)
 - Disc rate per game, as Daphne's game classes: Dragon's Lair and Space Ace 23.976 fps, every other game (Dragon's Lair II included) 29.97 fps.
@@ -139,6 +140,8 @@ The firmware logs every mount, seek, play start/stop and unexplained frame jump 
 - **GCC 14 Pointer Types:** In `fw/ogg/include/ogg/config_types.h`, `ogg_int32_t` MUST be `int` (not `int32_t` which is `long int` on RV32 newlib) so `sharedbook.c` compiles cleanly under GCC 14.
 - **Heap Performance (`fw/heap.c`):** Tremor allocates/zeroes ~300 KB of codebook tables in DDR3 `ram2` during init. `fw/heap.c` uses an `O(1)` next-fit rover (`g_heap_rover`) and 32-bit word-aligned `memset`/`memcpy` inside `calloc`/`realloc` (4× faster than byte-wise write-through).
 - **One-Time Codebook Unpack on Mount:** `vorbis_open()` calls `ov_pcm_seek(&g_vf, 0)` immediately after `ov_open_callbacks()` so `_make_decode_ready()` (`vorbis_synthesis_init()` + VQ codebook unpack, ~178 ms @ 40 MHz) executes **once on disc mount**, never during gameplay seeks.
+- **`.tar` clip switches reuse the decoded setup (2026-12-13):** a Daphne bundle has one `.ogg` per clip, all from one encoder run, so their setup headers are byte-identical. `fw/tremor/info.c` keeps the last stream's `codec_setup_info` (unpacked books + `fullbooks` decode tables) and hands it to the next stream whose setup packet hash, size, channel count and block sizes match; `vorbis_info_clear` skips the cached one. `vorbis_open(..., fresh=0)` on a clip switch therefore keeps the heap (no `heap_reset()`) and skips the decode-from-zero; a failed open retries once as a fresh open. `CHUNKSIZE` in `ivorbisfile.h` is 8 KB instead of 64 KB because every 4 KB is one hps_io request. Native profiling with the firmware allocator: a switch went from ~53 SD reads + ~340 ms CPU to ~27 reads + ~110 ms CPU; 600 random switches decoded bit-identical to fresh opens.
+- **Video ES streamer reads 8 sectors per request:** `m2v_es_streamer` fills two 4 KB banks with one hps_io request each (`sd_blk_cnt` up to 7). With one 512-byte sector per request the per-request ARM round trip capped the stream near 0.9 MB/s, which 720x480 lair_HD clips need, and video stuttered.
 - **Exact NTSC Sample Timestamp:** `29.97 fps` = `frame * 147147 / 100`; `23.976 fps` = `frame * 147147 / 80` (using 64-bit integer math, zero floating point).
 - **A/V Lockstep Release:** On `vldp_search()`, firmware launches MPEG-2 DMA + preroll **first**, runs `vorbis_seek_and_prime()` (flushes `AUDIO_PCM_FIFO`, seeks, primes ≥ 3072 samples) in parallel, waits for `MPEG_STAT_PREROLL_DONE`, and only then asserts `LD_CTRL_SET_VRDY` to release `fb_seek_hold`.
 

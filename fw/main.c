@@ -32,24 +32,28 @@ static int      g_cur_tar_seg = -1;
 
 /* ---- Seek trace -------------------------------------------------------------------------
  * Ring of 32-byte records in DDR3 ram2, readable from the HPS through /dev/mem at physical
- * 0x31700000 (RV32 0x20F00000; the D-cache is write-through, so every store lands at once).
- * Header (words 0..7): magic 'LDTR', records written (monotonic), ring size, record words.
+ * 0x31F00000 (RV32 0x20F00000; the D-cache is write-through, so every store lands at once).
+ * Header (words 0..7): magic 'LDTR', records written (monotonic), ring size, record words,
+ * w4 = audio FIFO underruns while the disc played (running count).
  * Record i lives at word 8 + (i % TRACE_N) * 8:
  *   w0 = type << 24 | seq,  w1 = SYS_MTIME_LO,  w2..w7 = payload (see TR_* below).        */
 #define TRACE_BASE  0x20F00000UL
 #define TRACE_N     2048U
-#define TR_MOUNT    1U  /* w2 total_pics  w3 leader  w4 uses_fields<<1|dat_ok  w5 m2v_size
+#define TR_MOUNT    1U  /* w2 total_pics  w3 leader  w4 index ms<<16 | uses_fields<<1|dat_ok  w5 m2v_size
                          * w6 0x7A<<24|tar seg (tar only)  w7 disc_2997<<31 | .m2v fpks            */
 #define TR_SEEK     2U  /* w2 target  w3 LD_STAT at entry  w4 file pos  w5 skip<<8|skipped_I
                          * w6 preroll ticks (bit31 = timed out)  w7 total ticks (bit31 = VRDY deferred) */
-#define TR_PLAY     3U  /* w2 LD_STAT now  w3 LD_STAT before  (PLAYING bit changed)            */
+#define TR_PLAY     3U  /* w2 LD_STAT now  w3 LD_STAT before  w4 audio underruns so far
+                         * (PLAYING bit changed)                                                  */
 #define TR_JUMP     4U  /* w2 frame before  w3 frame now  w4 LD_STAT  (non-seek jump > 8 or back) */
+#define TR_AOPEN    5U  /* w2 .ogg open ms  w3 ok  w4 setup-cache hits  w5 fresh  w6 tar seg     */
+static uint32_t g_aud_underruns = 0;
 static volatile uint32_t *const trace = (volatile uint32_t *)TRACE_BASE;
 static uint32_t g_trace_seq = 0;
 
 static void trace_init(void)
 {
-    trace[1] = 0U; trace[2] = TRACE_N; trace[3] = 8U;
+    trace[1] = 0U; trace[2] = TRACE_N; trace[3] = 8U; trace[4] = 0U;
     trace[0] = 0x5254444CU;  /* "LDTR" little-endian */
 }
 
@@ -251,7 +255,7 @@ static void configure_game_defaults(void)
 }
 
 /* Activate a specific tar segment (video index + audio stream). */
-static void activate_tar_segment(const tar_seg_t *seg, int seg_idx)
+static void activate_tar_segment(const tar_seg_t *seg, int seg_idx, int fresh)
 {
     MPEG_CMD = MPEG_CMD_DMA_STOP;
     while (MPEG_STAT & MPEG_STAT_DMA_BUSY) { /* wait */ }
@@ -261,6 +265,7 @@ static void activate_tar_segment(const tar_seg_t *seg, int seg_idx)
     g_m2v_size    = seg->m2v_size;
     g_disc_leader = seg->start_frame;
 
+    uint32_t t_idx = SYS_MTIME_LO;
     capture_seq_hdr_at(g_m2v_base, g_m2v_size);
 
     uint32_t dat_ok = 0;
@@ -271,11 +276,16 @@ static void activate_tar_segment(const tar_seg_t *seg, int seg_idx)
         run_mpegscan_at(g_m2v_base, g_m2v_size);
     }
     g_indexed = (g_total_pics > 0U) ? 1U : 0U;
-    trace_put(TR_MOUNT, g_total_pics, (uint32_t)g_disc_leader, (g_uses_fields << 1) | dat_ok,
+    uint32_t idx_ms = ((uint32_t)(SYS_MTIME_LO - t_idx) / 40000U) & 0xFFFFU;
+    trace_put(TR_MOUNT, g_total_pics, (uint32_t)g_disc_leader,
+              (idx_ms << 16) | (g_uses_fields << 1) | dat_ok,
               g_m2v_size, 0x7A000000U | (uint32_t)seg_idx, (g_disc_2997 << 31) | g_mpeg_fpks);
 
     if (seg->ogg_size > 0U) {
-        vorbis_open(0U, seg->ogg_off, seg->ogg_size);
+        uint32_t t_ao = SYS_MTIME_LO;
+        int ok = vorbis_open(0U, seg->ogg_off, seg->ogg_size, fresh);
+        trace_put(TR_AOPEN, (uint32_t)(SYS_MTIME_LO - t_ao) / 40000U, (uint32_t)ok,
+                  (uint32_t)vorbis_setup_cache_hits(), (uint32_t)fresh, (uint32_t)seg_idx, 0U);
     } else {
         vorbis_close();
     }
@@ -300,7 +310,7 @@ static void handle_video_mount(void)
         int seg0_idx = 0;
         const tar_seg_t *seg0 = tar_find_segment(0, &seg0_idx);
         if (seg0) {
-            activate_tar_segment(seg0, seg0_idx);
+            activate_tar_segment(seg0, seg0_idx, 1);
         }
         SYS_DBG_SCRATCH = 0x5C000000U | ((tar_num_segments() & 0xFFU) << 16) | (g_total_pics & 0xFFFFU);
         return;
@@ -334,7 +344,7 @@ static void handle_audio_mount(void)
         SYS_DBG_SCRATCH = 0x5B000000U;
         return;
     }
-    int ok = vorbis_open(1U, 0U, ogg_size);
+    int ok = vorbis_open(1U, 0U, ogg_size, 1);
     SYS_DBG_SCRATCH = ok ? 0x5B000001U : 0x5B0000EEU;
 }
 
@@ -349,7 +359,7 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
         int seg_idx = 0;
         const tar_seg_t *seg = tar_find_segment((int32_t)disc_frame, &seg_idx);
         if (seg && seg_idx != g_cur_tar_seg) {
-            activate_tar_segment(seg, seg_idx);
+            activate_tar_segment(seg, seg_idx, 0);
         }
     }
 
@@ -483,8 +493,16 @@ int main(void)
 
         /* Trace play-state edges and any frame jump the seek path did not make. */
         uint32_t cur_frame = ld_st & 0x1FFFFU;
+        /* Audio FIFO underruns while the disc plays (sticky flag; count and clear) */
+        if ((AUD_STAT & AUD_STAT_UNDERRUN) && vorbis_is_open()) {
+            AUD_CTRL = AUD_CTRL_CLR_UR;
+            if (ld_st & LD_STAT_PLAYING) {
+                g_aud_underruns++;
+                trace[4] = g_aud_underruns;
+            }
+        }
         if ((ld_st ^ prev_st) & LD_STAT_PLAYING)
-            trace_put(TR_PLAY, ld_st, prev_st, 0U, 0U, 0U, 0U);
+            trace_put(TR_PLAY, ld_st, prev_st, g_aud_underruns, 0U, 0U, 0U);
         if (cur_frame < prev_frame || cur_frame > prev_frame + 8U)
             trace_put(TR_JUMP, prev_frame, cur_frame, ld_st, 0U, 0U, 0U);
         prev_st    = ld_st;

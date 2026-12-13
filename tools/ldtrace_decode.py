@@ -3,7 +3,9 @@
 
 On the MiSTer, with the core running, dump the trace (header + 2048 x 32-byte records = 64 KB + 32):
 
-    dd if=/dev/mem bs=4096 skip=$((0x31700000/4096)) count=17 of=/tmp/ldtrace.bin
+    python3 -c "import mmap,os;f=os.open('/dev/mem',os.O_RDONLY|os.O_SYNC);m=mmap.mmap(f,0x11000,mmap.MAP_SHARED,mmap.PROT_READ,offset=0x31F00000);open('/tmp/ldtrace.bin','wb').write(m[:])"
+
+(Physical 0x31F00000 = RV32 0x20F00000. dd on /dev/mem fails with "Bad address".)
 
 Copy /tmp/ldtrace.bin to the PC and run:
 
@@ -16,7 +18,7 @@ import struct
 import sys
 
 MTIME_HZ = 40_000_000
-TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP"}
+TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN"}
 
 
 def ld_stat(v):
@@ -43,7 +45,9 @@ def main():
     first = max(0, written - ring)
     if args.last:
         first = max(first, written - args.last)
-    print(f"{written} records written, ring {ring}; showing {first}..{written - 1}")
+    underruns = struct.unpack_from("<I", data, 16)[0]
+    print(f"{written} records written, ring {ring}; showing {first}..{written - 1}; "
+          f"audio FIFO underruns while playing: {underruns}")
 
     t0 = None
     prev_t = None
@@ -67,7 +71,7 @@ def main():
             disc = "29.97" if f >> 31 else "23.976"
             mpeg = f"{(f & 0xFFFF) / 1000:g}" if f & 0xFFFF else "unknown"
             det = (f"pics {a}, leader {b}, fields {(c >> 1) & 1}, dat {'yes' if c & 1 else 'NO (scanned)'}, "
-                   f"m2v {d} bytes, disc {disc} fps, m2v {mpeg} fps{seg}")
+                   f"m2v {d} bytes, disc {disc} fps, m2v {mpeg} fps{seg}, index {c >> 16} ms")
         elif typ == 2:
             pre_ms = (e & 0x7FFFFFFF) * 1000 / MTIME_HZ
             tot_ms = (f & 0x7FFFFFFF) * 1000 / MTIME_HZ
@@ -75,9 +79,12 @@ def main():
                    f"preroll {pre_ms:.0f} ms{' TIMEOUT' if e >> 31 else ''}  total {tot_ms:.0f} ms"
                    f"{'  VRDY deferred (newer seek pending)' if f >> 31 else ''}")
         elif typ == 3:
-            det = f"{'start' if a & (1 << 18) else 'stop '}  {ld_stat(a)}"
+            det = f"{'start' if a & (1 << 18) else 'stop '}  {ld_stat(a)}  underruns so far {c}"
         elif typ == 4:
             det = f"{a} -> {b}  ({ld_stat(c)})"
+        elif typ == 5:
+            det = (f".ogg open {a} ms  {'ok' if b else 'FAILED'}  {'fresh' if d else 'switch'}  "
+                   f"setup reused {c} times so far  tar seg {e}")
         else:
             det = " ".join(f"{x:#x}" for x in (a, b, c, d, e, f))
         print(f"#{seq:<6} {el:9.3f}s{dt:>12}  {name:<5} {det}")

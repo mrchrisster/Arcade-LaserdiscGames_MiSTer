@@ -66,9 +66,11 @@ module m2_preroll_seek_tb;
     reg   [7:0] sd_buff_dout = 8'd0;
     reg         sd_buff_wr   = 1'b0;
 
-    // Behavioral hps_io SD sector responder on clk_core
+    // Behavioral hps_io SD sector responder on clk_core: (sd_blk_cnt+1) x 512 bytes per request,
+    // sd_buff_addr wrapping every sector, as MiSTer's hps_io delivers a multi-block read
     reg [1:0]  sd_st  = 2'd0;
-    reg [9:0]  sd_idx = 10'd0;
+    reg [12:0] sd_idx = 13'd0;
+    reg [12:0] sd_last = 13'd511;
     reg [31:0] sd_base_byte = 32'd0;
 
     always @(posedge clk_core) begin
@@ -82,21 +84,22 @@ module m2_preroll_seek_tb;
                     if (sd_rd) begin
                         sd_ack       <= 1'b1;
                         sd_base_byte <= {sd_lba[22:0], 9'd0};
-                        sd_idx       <= 10'd0;
+                        sd_idx       <= 13'd0;
+                        sd_last      <= {sd_blk_cnt[2:0], 9'h1FF};
                         sd_st        <= 2'd1;
                     end
                 end
                 2'd1: begin
                     sd_buff_addr <= sd_idx[8:0];
-                    if ((sd_base_byte + {22'd0, sd_idx}) < m2v_size)
-                        sd_buff_dout <= sd_img[sd_base_byte + {22'd0, sd_idx}];
+                    if ((sd_base_byte + {19'd0, sd_idx}) < m2v_size)
+                        sd_buff_dout <= sd_img[sd_base_byte + {19'd0, sd_idx}];
                     else
                         sd_buff_dout <= 8'h00;
                     sd_buff_wr <= 1'b1;
-                    if (sd_idx == 10'd511)
+                    if (sd_idx == sd_last)
                         sd_st <= 2'd2;
                     else
-                        sd_idx <= sd_idx + 10'd1;
+                        sd_idx <= sd_idx + 13'd1;
                 end
                 2'd2: begin
                     sd_ack <= 1'b0;

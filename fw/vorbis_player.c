@@ -135,37 +135,51 @@ int vorbis_is_open(void)
     return g_open;
 }
 
-int vorbis_open(uint32_t slot, uint32_t base_off, uint32_t size)
+/*
+ * fresh = 1 (a new mount): wipe the heap and the Tremor setup cache, then open, and decode from
+ *   sample 0 once so the decode tables are built before the first gameplay seek.
+ * fresh = 0 (the next clip of the same .tar): keep the heap and reuse the cached setup when this
+ *   .ogg has the same setup header as the last one (see tremor/info.c), and skip the pre-decode,
+ *   since vorbis_seek_and_prime() follows at once. If the open fails (e.g. a fragmented heap),
+ *   retry once as a fresh open.
+ */
+int vorbis_open(uint32_t slot, uint32_t base_off, uint32_t size, int fresh)
 {
     vorbis_close();
-    heap_reset();
 
     if (size == 0U) return 0;
 
-    g_stream.slot        = slot;
-    g_stream.base_off    = base_off;
-    g_stream.size        = size;
-    g_stream.pos         = 0U;
-    g_stream.cache_lba   = 0U;
-    g_stream.cache_valid = 0U;
-    g_stream.cache_buf   = (uint8_t *)DDR2_SECTOR_CACHE;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (fresh || attempt) {
+            vorbis_setup_cache_drop(0);   /* its memory goes with the heap */
+            heap_reset();
+        }
 
-    int rc = ov_open_callbacks(&g_stream, &g_vf, NULL, 0, g_ov_cbs);
-    if (rc < 0) {
-        g_open = 0;
-        return 0;
+        g_stream.slot        = slot;
+        g_stream.base_off    = base_off;
+        g_stream.size        = size;
+        g_stream.pos         = 0U;
+        g_stream.cache_lba   = 0U;
+        g_stream.cache_valid = 0U;
+        g_stream.cache_buf   = (uint8_t *)DDR2_SECTOR_CACHE;
+
+        int rc = ov_open_callbacks(&g_stream, &g_vf, NULL, 0, g_ov_cbs);
+        if (rc < 0) {
+            if (fresh || attempt) break;
+            continue;
+        }
+
+        vorbis_info *vi = ov_info(&g_vf, -1);
+        g_channels = (vi && vi->channels == 1) ? 1 : 2;
+        g_section  = 0;
+
+        if (fresh || attempt) ov_pcm_seek(&g_vf, 0);
+
+        g_open = 1;
+        return 1;
     }
-
-    vorbis_info *vi = ov_info(&g_vf, -1);
-    g_channels = (vi && vi->channels == 1) ? 1 : 2;
-    g_section  = 0;
-
-    /* Pre-initialize synthesis & codebook decode tables ONCE on mount so
-     * subsequent gameplay seeks never pay codebook unpack latency. */
-    ov_pcm_seek(&g_vf, 0);
-
-    g_open = 1;
-    return 1;
+    g_open = 0;
+    return 0;
 }
 
 /* Push decoded PCM chunk into hardware AUDIO_PCM_FIFO. Returns samples pushed. */

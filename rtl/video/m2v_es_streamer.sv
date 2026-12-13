@@ -5,8 +5,11 @@
 // running in CLK_CORE (80 MHz) feeding vidfeed_cdc -> mpeg2video.
 //
 // Features:
-//   1. 1 KB (2 x 512-byte) ping-pong sector BRAM double-buffer so SD reads
-//      overlap byte delivery into vidfeed_cdc with zero CPU copy overhead.
+//   1. 8 KB (2 x 4 KB) ping-pong BRAM double-buffer so SD reads overlap byte
+//      delivery into vidfeed_cdc with zero CPU copy overhead. Each fill is ONE
+//      hps_io request of up to 8 sectors (sd_blk_cnt = n-1): the per-request
+//      round trip through the MiSTer ARM dominates, so 512-byte requests capped
+//      the stream near the bitrate of a 720x480 encode and video stuttered.
 //   2. 256-byte cached Sequence Header buffer (hdr_ram): on seek (dma_start
 //      with dma_inject_hdr=1), automatically replays the cached Sequence
 //      Header (00 00 01 B3 ...) into vidfeed_cdc while the first target
@@ -32,7 +35,7 @@ module m2v_es_streamer (
     input  wire        img_mounted,
     input  wire [63:0] img_size,
     output reg  [31:0] sd_lba,
-    output wire  [5:0] sd_blk_cnt,
+    output reg   [5:0] sd_blk_cnt,
     output reg         sd_rd,
     input  wire        sd_ack,
     input  wire  [8:0] sd_buff_addr,
@@ -65,7 +68,7 @@ module m2v_es_streamer (
     input  wire        es_ready
 );
 
-    assign sd_blk_cnt = 6'd0;               // single 512-byte sector reads
+    localparam integer SECS = 8;            // sectors per bank (one hps_io request)
 
     // ------------------------------------------------------------------------
     // Mounted image tracking
@@ -102,35 +105,38 @@ module m2v_es_streamer (
     end
 
     // ------------------------------------------------------------------------
-    // 1 KB (2 x 512-byte) Ping-Pong Sector Buffer RAM (1 M10K)
+    // 8 KB (2 x 4 KB) Ping-Pong Buffer RAM (8 M10K): {bank, sector 0..7, byte 0..511}
     // ------------------------------------------------------------------------
-    reg [7:0] sec_ram [0:1023];
-    reg [7:0] sec_rd_q;
-    reg [9:0] sec_rd_addr;
+    reg [7:0]  sec_ram [0:8191];
+    reg [7:0]  sec_rd_q;
+    reg [12:0] sec_rd_addr;
 
-    reg       fill_bank;
-    wire      sd_capture_we;
+    reg        fill_bank;
+    reg  [2:0] fill_sec;                    // sector of the current multi-sector request
+    wire       sd_capture_we;
 
     always @(posedge clk) begin
         if (sd_capture_we)
-            sec_ram[{fill_bank, sd_buff_addr}] <= sd_buff_dout;
+            sec_ram[{fill_bank, fill_sec, sd_buff_addr}] <= sd_buff_dout;
         sec_rd_q <= sec_ram[sec_rd_addr];
     end
 
     // ------------------------------------------------------------------------
     // Streamer & SD Prefetch Control
     // ------------------------------------------------------------------------
-    localparam [1:0]
-        F_IDLE  = 2'd0,
-        F_ISSUE = 2'd1,
-        F_XFER  = 2'd2;
+    localparam [2:0]
+        F_IDLE  = 3'd0,
+        F_ISSUE = 3'd1,
+        F_XFER  = 3'd2,
+        F_PLAN1 = 3'd3,                     // request sizing, pipelined for CLK_CORE timing
+        F_PLAN2 = 3'd4;
 
-    reg [1:0]  f_state;
+    reg [2:0]  f_state;
     reg        f_discard;                   // 1 if dma_start/stop arrived while SD transfer in flight
 
     reg        bank_valid [0:1];
-    reg [8:0]  bank_start [0:1];            // first valid byte index (0..511)
-    reg [9:0]  bank_end   [0:1];            // one-past-last valid byte index (1..512)
+    reg [8:0]  bank_start [0:1];            // first valid byte index (0..511, in the bank's first sector)
+    reg [12:0] bank_end   [0:1];            // one-past-last valid byte index (1..4096)
 
     reg        active;
     reg        eof_flag;
@@ -153,7 +159,7 @@ module m2v_es_streamer (
     reg        rd_bank;
     reg [8:0]  hdr_idx;
     reg [8:0]  hdr_cnt_lat;
-    reg [9:0]  sec_idx;
+    reg [12:0] sec_idx;
     reg [4:0]  trail_idx;
 
     assign sd_capture_we = (f_state == F_XFER) && sd_buff_wr && !f_discard;
@@ -187,11 +193,17 @@ module m2v_es_streamer (
     wire        req_trail     = dma_start ? dma_append_seq_end : 1'b0;
     wire        req_loop      = !dma_start && auto_linear;
 
-    // Span calculation for the sector currently launching in F_IDLE
-    wire [9:0]  avail_in_sec  = 10'd512 - {1'b0, fetch_off};
-    wire [9:0]  take_in_sec   = (fetch_rem < {22'd0, avail_in_sec}) ? fetch_rem[9:0] : avail_in_sec;
+    // Span of the next request: up to SECS sectors, only as many as the remaining bytes need
+    // (never past the requested range). Three registered steps (F_IDLE -> F_PLAN1 -> F_PLAN2)
+    // keep the 32-bit compare and the LBA add on separate cycles.
+    wire [12:0] avail_in_sec  = 13'd4096 - {4'd0, fetch_off};
+    wire        rem_short     = (fetch_rem[31:13] == 19'd0) && (fetch_rem[12:0] < avail_in_sec);
+    reg  [12:0] plan_take;                  // F_PLAN1: bytes this request delivers
+    reg  [12:0] plan_end;                   // F_PLAN2: fetch_off + plan_take (1..4096)
+    wire [12:0] plan_last     = plan_end - 13'd1;                     // last byte index
+    wire  [2:0] plan_secs_m1  = plan_last[11:9];                          // sectors - 1 (0..7)
     reg  [8:0]  cur_f_start;
-    reg  [9:0]  cur_f_end;
+    reg  [12:0] cur_f_end;
 
     always @(posedge clk) begin
         if (reset) begin
@@ -204,10 +216,14 @@ module m2v_es_streamer (
             bank_valid[1] <= 1'b0;
             bank_start[0] <= 9'd0;
             bank_start[1] <= 9'd0;
-            bank_end[0]   <= 10'd512;
-            bank_end[1]   <= 10'd512;
+            bank_end[0]   <= 13'd4096;
+            bank_end[1]   <= 13'd4096;
             cur_f_start   <= 9'd0;
-            cur_f_end     <= 10'd512;
+            cur_f_end     <= 13'd4096;
+            fill_sec      <= 3'd0;
+            sd_blk_cnt    <= 6'd0;
+            plan_take     <= 13'd0;
+            plan_end      <= 13'd0;
 
             active        <= 1'b0;
             eof_flag      <= 1'b0;
@@ -223,8 +239,8 @@ module m2v_es_streamer (
             hdr_idx       <= 9'd0;
             hdr_cnt_lat   <= 9'd0;
             hdr_rd_addr   <= 8'd0;
-            sec_idx       <= 10'd0;
-            sec_rd_addr   <= 10'd0;
+            sec_idx       <= 13'd0;
+            sec_rd_addr   <= 13'd0;
             trail_idx     <= 5'd0;
             es_data       <= 8'd0;
             es_valid      <= 1'b0;
@@ -246,7 +262,7 @@ module m2v_es_streamer (
                 bank_valid[1] <= 1'b0;
                 d_state       <= D_IDLE;
                 es_valid      <= 1'b0;
-                if (f_state == F_ISSUE && !sd_ack) begin
+                if ((f_state == F_ISSUE && !sd_ack) || f_state == F_PLAN1 || f_state == F_PLAN2) begin
                     sd_rd   <= 1'b0;
                     f_state <= F_IDLE;
                 end else if (f_state != F_IDLE) begin
@@ -268,7 +284,7 @@ module m2v_es_streamer (
                 bank_valid[1] <= 1'b0;
                 es_valid      <= 1'b0;
 
-                if (f_state == F_ISSUE && !sd_ack) begin
+                if ((f_state == F_ISSUE && !sd_ack) || f_state == F_PLAN1 || f_state == F_PLAN2) begin
                     sd_rd     <= 1'b0;
                     f_state   <= F_IDLE;
                     f_discard <= 1'b0;
@@ -292,20 +308,32 @@ module m2v_es_streamer (
                     F_IDLE: begin
                         f_discard <= 1'b0;
                         if (active && (fetch_rem != 32'd0) && !bank_valid[fill_bank]) begin
-                            sd_lba      <= fetch_lba;
-                            sd_rd       <= 1'b1;
-                            cur_f_start <= fetch_off;
-                            cur_f_end   <= {1'b0, fetch_off} + take_in_sec;
-                            fetch_lba   <= fetch_lba + 32'd1;
-                            fetch_off   <= 9'd0;
-                            fetch_rem   <= fetch_rem - {22'd0, take_in_sec};
-                            f_state     <= F_ISSUE;
+                            plan_take   <= rem_short ? fetch_rem[12:0] : avail_in_sec;
+                            f_state     <= F_PLAN1;
                         end else if (active && (fetch_rem == 32'd0) && loop_mode && (mounted_bytes != 32'd0)) begin
                             // Seamless loop wrap in auto_linear mode
                             fetch_lba   <= 32'd0;
                             fetch_off   <= 9'd0;
                             fetch_rem   <= mounted_bytes;
                         end
+                    end
+
+                    F_PLAN1: begin
+                        plan_end    <= {4'd0, fetch_off} + plan_take;
+                        fetch_rem   <= fetch_rem - {19'd0, plan_take};
+                        f_state     <= F_PLAN2;
+                    end
+
+                    F_PLAN2: begin
+                        sd_lba      <= fetch_lba;
+                        sd_blk_cnt  <= {3'd0, plan_secs_m1};
+                        sd_rd       <= 1'b1;
+                        fill_sec    <= 3'd0;
+                        cur_f_start <= fetch_off;
+                        cur_f_end   <= plan_end;
+                        fetch_lba   <= fetch_lba + {29'd0, plan_secs_m1} + 32'd1;
+                        fetch_off   <= 9'd0;
+                        f_state     <= F_ISSUE;
                     end
 
                     F_ISSUE: begin
@@ -316,6 +344,8 @@ module m2v_es_streamer (
                     end
 
                     F_XFER: begin
+                        if (sd_buff_wr && (sd_buff_addr == 9'h1FF))
+                            fill_sec <= fill_sec + 3'd1;
                         if (!sd_ack) begin
                             if (!f_discard) begin
                                 bank_start[fill_bank] <= cur_f_start;
@@ -337,8 +367,8 @@ module m2v_es_streamer (
                 case (d_state)
                     D_IDLE: begin
                         if (bank_valid[rd_bank]) begin
-                            sec_idx     <= {1'b0, bank_start[rd_bank]};
-                            sec_rd_addr <= {rd_bank, bank_start[rd_bank]};
+                            sec_idx     <= {4'd0, bank_start[rd_bank]};
+                            sec_rd_addr <= {rd_bank, 3'd0, bank_start[rd_bank]};
                             d_state     <= D_SEC_ADDR;
                         end else if (active && (fetch_rem == 32'd0) && (f_state == F_IDLE) &&
                                      !bank_valid[0] && !bank_valid[1] && !loop_mode) begin
@@ -381,13 +411,13 @@ module m2v_es_streamer (
                         if (!es_valid || es_ready) begin
                             es_data  <= sec_rd_q;
                             es_valid <= 1'b1;
-                            if (sec_idx + 10'd1 >= bank_end[rd_bank]) begin
+                            if (sec_idx + 13'd1 >= bank_end[rd_bank]) begin
                                 bank_valid[rd_bank] <= 1'b0;
                                 rd_bank             <= ~rd_bank;
                                 d_state             <= D_IDLE;
                             end else begin
-                                sec_idx     <= sec_idx + 10'd1;
-                                sec_rd_addr <= {rd_bank, sec_idx[8:0] + 9'd1};
+                                sec_idx     <= sec_idx + 13'd1;
+                                sec_rd_addr <= {rd_bank, sec_idx[11:0] + 12'd1};
                                 d_state     <= D_SEC_ADDR;
                             end
                         end

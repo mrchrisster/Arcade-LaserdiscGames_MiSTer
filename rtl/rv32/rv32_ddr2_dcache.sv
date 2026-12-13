@@ -2,7 +2,7 @@
 // rv32_ddr2_dcache.sv — 8 KB Direct-Mapped Write-Through D-Cache for RV32IMC
 // =============================================================================
 // Maps RV32 byte window 0x2000_0000..0x20FF_FFFF (16 MB) onto MiSTer DDR3 ram2
-// physical byte window 0x3080_0000..0x317F_FFFF (word base 29'h0610_0000),
+// physical byte window 0x3100_0000..0x31FF_FFFF (word base 29'h0620_0000),
 // 100% disjoint from ram1 (mpeg2video @ 0x3000_0000..0x305F_FFFF) and ascal.
 //
 // Geometry: 256 sets x 32 bytes/line (4 x 64-bit DDR3 burst beats) = 8 KB.
@@ -39,8 +39,8 @@ module rv32_ddr2_dcache (
     input  wire        ddr2_busy
 );
 
-    // Physical DDR3 ram2 base: byte 0x3080_0000 -> 64-bit word 29'h0610_0000
-    // {7'b0011000, 1'b1, addr[23:3]}
+    // Physical DDR3 ram2 base: byte 0x3100_0000 -> 64-bit word 29'h0620_0000
+    // {8'b00110001, addr[23:3]}
     localparam [7:0] RAM2_BASE_HI = 8'b00110001;
 
     // -------------------------------------------------------------------------
