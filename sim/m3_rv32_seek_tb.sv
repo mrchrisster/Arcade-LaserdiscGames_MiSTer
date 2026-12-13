@@ -248,6 +248,7 @@ module m3_rv32_seek_tb;
     wire  [5:0] mpeg_dbg_preroll_cnt_dec;
 
     reg  [16:0] ld_curr_frame = 17'd0;
+    reg  [16:0] ld_seek_target = 17'd0;
     reg         fb_seek_edge  = 1'b0;
     reg         fb_seek_hold  = 1'b0;
     wire        video_ready;
@@ -326,6 +327,7 @@ module m3_rv32_seek_tb;
         .mpeg_dbg_preroll_cnt_dec (mpeg_dbg_preroll_cnt_dec),
 
         .ld_curr_frame            (ld_curr_frame),
+        .ld_seek_target           (ld_seek_target),
         .fb_seek_edge             (fb_seek_edge),
         .ld_playing               (1'b1),
         .pause_cpu                (1'b0),
@@ -586,6 +588,10 @@ module m3_rv32_seek_tb;
 
     integer fail_cnt = 0;
 
+    // game_mod=0 is Dragon's Lair, whose firmware leader is 150: the LD transport reports DISC
+    // frames, and the firmware subtracts the leader to get the .m2v picture. target_frame below
+    // is the .m2v picture; the seek is issued at disc frame target_frame + DL_LEADER.
+    localparam [16:0] DL_LEADER = 17'd150;
     task run_rv32_seek(input integer id, input [16:0] target_frame, input [5:0] exp_skip);
         integer wait_cyc;
         reg [3:0] got_code;
@@ -597,11 +603,12 @@ module m3_rv32_seek_tb;
 
             // Assert authentic LD board seek edge + fb_seek_hold
             @(posedge clk_core);
-            ld_curr_frame <= target_frame;
+            ld_seek_target <= target_frame + DL_LEADER;   // ldp_transport: target is valid with search_cmd_o
             fb_seek_edge  <= 1'b1;
             fb_seek_hold  <= 1'b1;
             @(posedge clk_core);
             fb_seek_edge  <= 1'b0;
+            ld_curr_frame <= target_frame + DL_LEADER;   // ...and curr_frame lands one clock LATER (as in hardware)
             #1;
 
             // Wait for RV32IMC firmware to complete seek, preroll, and assert video_ready!
@@ -619,7 +626,7 @@ module m3_rv32_seek_tb;
 
             // Wait 10 cycles for dbg_scratch update right after LD_CTRL = SET_VRDY
             repeat (20) @(posedge clk_core);
-            exp_scratch = {8'h6B, exp_skip, 1'b0, target_frame};
+            exp_scratch = {8'h6B, exp_skip, 1'b0, target_frame + DL_LEADER};
             $display("[M3-TB] Seek #%0d RV32 video_ready in %0d clk_core cycles! dbg_scratch=%08h (exp=%08h)",
                      id, wait_cyc, dbg_scratch, exp_scratch);
             if (dbg_scratch !== exp_scratch) begin

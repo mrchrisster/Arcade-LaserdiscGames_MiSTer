@@ -42,6 +42,9 @@ module ldp_transport
 
     // ---- video / audio contract ----
     output reg        search_cmd_o,     // 1-cyc when a SEARCH commits (after the tail drain)
+    output reg [16:0] seek_target_o,    // the COMMANDED target frame, valid from the search_cmd_o cycle
+                                        // (Daphne ldp.cpp pre_search / pre_skip_forward: the video
+                                        // player is handed the target, never the pre-seek frame)
     output reg        play_end_o,       // 1-cyc when playback stops by any mechanism
     output            playing,          // gates the .dlv audio ring
     output reg [16:0] dbg_seek_frame,
@@ -149,6 +152,7 @@ module ldp_transport
             play_speed_q4 <= 5'd4; speed_acc <= 2'd0;
             seek_tail_cnt <= 4'd0;
             skip_frame <= 17'd0; skip_land <= 1'b0;
+            seek_target_o <= 17'd0;
         end else if (!pause) begin     // paused -> hold all state (disc frozen, in sync)
 
             // Field phase. Deliberately NOT frozen by disc_hold: freezing fcnt gates frame_tick,
@@ -183,6 +187,7 @@ module ldp_transport
                     speed_acc  <= speed_rem;
                     if (seek_tail_cnt == 4'd1) begin
                         search_cmd_o  <= 1'b1;   // fires seek_flush / fb_seek_hold arm
+                        seek_target_o <= search_frame;
                         seek_tail_cnt <= 4'd0;
                     end else begin
                         seek_tail_cnt <= seek_tail_cnt - 4'd1;
@@ -246,8 +251,10 @@ module ldp_transport
                         stop_valid <= 1'b0;
                         // Only arm the tail when we were actually PLAYING -- hold-frame seeks
                         // arrive from M_STOP/M_SEARCH and must flush instantly (no audio to drain).
-                        if (post_seek_frames == 4'd0 || mode != M_PLAY)
-                            search_cmd_o <= 1'b1;
+                        if (post_seek_frames == 4'd0 || mode != M_PLAY) begin
+                            search_cmd_o  <= 1'b1;
+                            seek_target_o <= cmd_arg;
+                        end
                         else
                             seek_tail_cnt <= post_seek_frames;
                     end
@@ -295,8 +302,9 @@ module ldp_transport
                     // only while playing. Flush the video now, land next cycle (as SEARCH does).
                     OP_SKIP: if (mode == M_PLAY) begin
                         skip_frame   <= curr_frame + cmd_arg;
-                        skip_land    <= 1'b1;
-                        search_cmd_o <= 1'b1;
+                        skip_land     <= 1'b1;
+                        search_cmd_o  <= 1'b1;
+                        seek_target_o <= curr_frame + cmd_arg;
                     end
                     default: ;   // OP_NOP: consumes the accumulator in the front-end only
                 endcase

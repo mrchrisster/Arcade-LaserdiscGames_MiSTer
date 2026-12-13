@@ -898,6 +898,7 @@ wire  [7:0] ldp_0_status, ldp_0_tx_byte, ldp_0_glyph, ldp_0_tx, ldp_0_ty;
 wire        ldp_0_sstb, ldp_0_cstb, ldp_0_ready_n, ldp_0_fvalid, ldp_0_tx_valid;
 wire        ldp_0_search, ldp_0_end, ldp_0_playing, ldp_0_twe, ldp_0_ton;
 wire [16:0] ldp_0_frame, ldp_0_seek_f;
+wire [16:0] ldp_0_seek_tgt;   // commanded seek target (Daphne-style), -> rv32 LD_SEEK_FRAME
 wire [19:0] ldp_0_end_f;
 wire  [3:0] ldp_0_flags;
 wire  [1:0] ldp_0_aud_en;        // disc audio channels on {1, 2}
@@ -920,7 +921,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .cmd_stb(ldp_0_i.cmd_stb), .cmd_byte(ldp_0_i.cmd_byte), .blip(ldp_0_i.blip),
     .status(ldp_0_status), .status_strobe(ldp_0_sstb), .command_strobe(ldp_0_cstb), .ready_n(ldp_0_ready_n),
     .frame_valid(ldp_0_fvalid), .tx_valid(ldp_0_tx_valid), .tx_byte(ldp_0_tx_byte), .tx_pop(ldp_0_i.tx_pop),
-    .search_cmd_o(ldp_0_search), .play_end_o(ldp_0_end), .curr_frame(ldp_0_frame),
+    .search_cmd_o(ldp_0_search), .seek_target_o(ldp_0_seek_tgt), .play_end_o(ldp_0_end), .curr_frame(ldp_0_frame),
     .pause(ldp_0_i.pause), .disc_hold(ldp_0_i.disc_hold), .playing(ldp_0_playing), .audio_en(ldp_0_aud_en),
     .dbg_seek_frame(ldp_0_seek_f), .dbg_end_frame(ldp_0_end_f), .dbg_flags(ldp_0_flags),
     .post_seek_frames(ldp_0_i.post_seek_frames), .disc_2997(ldp_0_i.disc_2997),
@@ -1847,6 +1848,7 @@ rv32_subsys #(
     .mpeg_dbg_preroll_cnt_dec (mpeg_dbg_preroll_cnt_dec),
 
     .ld_curr_frame            (ld_curr_frame_top),
+    .ld_seek_target           (ldp_0_seek_tgt),
     .fb_seek_edge             (fb_seek_edge),
     .ld_playing               (ld_playing_top),
     .pause_cpu                (pause_cpu),

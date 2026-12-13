@@ -225,6 +225,7 @@ module m5_tar_framefile_tb;
     wire  [5:0] mpeg_dbg_preroll_cnt_dec;
 
     reg  [16:0] ld_curr_frame = 17'd0;
+    reg  [16:0] ld_seek_target = 17'd0;
     reg         fb_seek_edge  = 1'b0;
     reg         fb_seek_hold  = 1'b0;
     wire        video_ready;
@@ -293,6 +294,7 @@ module m5_tar_framefile_tb;
         .mpeg_video_live_dec      (mpeg_video_live_dec),
         .mpeg_dbg_preroll_cnt_dec (mpeg_dbg_preroll_cnt_dec),
         .ld_curr_frame            (ld_curr_frame),
+        .ld_seek_target           (ld_seek_target),
         .fb_seek_edge             (fb_seek_edge),
         .ld_playing               (1'b1),
         .pause_cpu                (1'b0),
@@ -544,11 +546,12 @@ module m5_tar_framefile_tb;
             $fflush;
 
             @(posedge clk_core);
-            ld_curr_frame <= disc_frame;
+            ld_seek_target <= disc_frame;   // ldp_transport: target is valid with search_cmd_o
             fb_seek_edge  <= 1'b1;
             fb_seek_hold  <= 1'b1;
             @(posedge clk_core);
             fb_seek_edge  <= 1'b0;
+            ld_curr_frame <= disc_frame;   // ...and curr_frame lands one clock LATER (as in hardware)
             #1;
 
             wait_cyc = 0;

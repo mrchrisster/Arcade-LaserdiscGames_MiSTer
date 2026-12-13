@@ -55,6 +55,7 @@ module ldp_top
 
     // ---- video / audio contract ----
     output            search_cmd_o,
+    output     [16:0] seek_target_o,   // commanded seek target, valid from the search_cmd_o cycle
     output            play_end_o,
     output     [16:0] curr_frame,
     input             pause,
@@ -131,7 +132,7 @@ module ldp_top
         .field_phase(field_phase), .frame_tick(frame_tick), .film_tick(film_tick),
         .pause(pause), .disc_hold(disc_hold), .post_seek_frames(post_seek_frames),
         .disc_2997(disc_2997), .park_frame(park_frame),
-        .search_cmd_o(search_cmd_o), .play_end_o(play_end_o), .playing(playing),
+        .search_cmd_o(search_cmd_o), .seek_target_o(seek_target_o), .play_end_o(play_end_o), .playing(playing),
         .dbg_seek_frame(dbg_seek_frame),
         .audio_en(audio_en)
     );

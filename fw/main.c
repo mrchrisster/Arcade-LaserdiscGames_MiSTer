@@ -367,8 +367,11 @@ static void vldp_search(uint32_t disc_frame)
         }
     }
 
-    /* 4. Release fb_seek_hold with video & audio tightly synchronized */
-    LD_CTRL = LD_CTRL_SET_VRDY;
+    /* 4. Release fb_seek_hold with video & audio tightly synchronized.
+     * If a newer seek edge arrived during this search (it re-sets seek_pending and clears
+     * video_ready), leave the hold armed for it: releasing here would let the disc run
+     * before the newer seek's video has landed. The main loop services it next. */
+    if (!(LD_STAT & LD_STAT_SEEK_PEND)) LD_CTRL = LD_CTRL_SET_VRDY;
     SYS_DBG_SCRATCH = 0x6B000000U | ((s_frames_to_skip & 0x3FU) << 18) | (disc_frame & 0x3FFFFU);
 }
 
@@ -393,6 +396,10 @@ int main(void)
 
         uint32_t ld_st = LD_STAT;
         if (ld_st & LD_STAT_SEEK_PEND) {
+            /* LD_SEEK_FRAME is the COMMANDED target (ldp_transport seek_target_o, latched on
+             * fb_seek_edge), as Daphne's pre_search / pre_skip_forward hand the video player
+             * the target frame. It used to latch curr_frame, which on that cycle still held
+             * the pre-seek frame, so every in-game seek re-seeked to where the disc already was. */
             uint32_t target = LD_SEEK_FRAME & 0x1FFFFU;
             LD_CTRL = LD_CTRL_CLR_SEEK;
             vldp_search(target);

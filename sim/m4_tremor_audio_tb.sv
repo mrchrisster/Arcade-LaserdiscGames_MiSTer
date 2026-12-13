@@ -145,6 +145,7 @@ module m4_tremor_audio_tb;
     // DUT: rv32_subsys
     // -------------------------------------------------------------------------
     reg  [16:0] ld_curr_frame = 17'd0;
+    reg  [16:0] ld_seek_target = 17'd0;
     reg         fb_seek_edge  = 1'b0;
     reg         fb_seek_hold  = 1'b1;
     reg         ld_playing    = 1'b0;
@@ -222,6 +223,7 @@ module m4_tremor_audio_tb;
         .mpeg_dbg_preroll_cnt_dec (6'd0),
 
         .ld_curr_frame            (ld_curr_frame),
+        .ld_seek_target           (ld_seek_target),
         .fb_seek_edge             (fb_seek_edge),
         .ld_playing               (ld_playing),
         .pause_cpu                (1'b0),
@@ -303,11 +305,12 @@ module m4_tremor_audio_tb;
 
         // 3. Seek to Frame 0 & measure prime time (3072 stereo samples)
         @(posedge clk_core);
-        ld_curr_frame <= 17'd0;
+        ld_seek_target <= 17'd0;   // ldp_transport: target is valid with search_cmd_o
         fb_seek_edge  <= 1'b1;
         fb_seek_hold  <= 1'b1;
         @(posedge clk_core);
         fb_seek_edge  <= 1'b0;
+        ld_curr_frame <= 17'd0;   // ...and curr_frame lands one clock LATER (as in hardware)
         #1;
 
         wait_i = 0;
@@ -375,11 +378,12 @@ module m4_tremor_audio_tb;
 
         // 5. Mid-file seek to Frame 10 (~0.417 s = sample 18,393)
         @(posedge clk_core);
-        ld_curr_frame <= 17'd10;
+        ld_seek_target <= 17'd10;   // ldp_transport: target is valid with search_cmd_o
         fb_seek_edge  <= 1'b1;
         fb_seek_hold  <= 1'b1;
         @(posedge clk_core);
         fb_seek_edge  <= 1'b0;
+        ld_curr_frame <= 17'd10;   // ...and curr_frame lands one clock LATER (as in hardware)
         #1;
 
         wait_i = 0;

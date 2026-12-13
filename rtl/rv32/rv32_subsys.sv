@@ -85,6 +85,7 @@ module rv32_subsys #(
 
     // ---- Arcade board / LaserDisc transport interface (CLK_CORE) ----
     input  wire [16:0] ld_curr_frame,
+    input  wire [16:0] ld_seek_target,   // commanded seek target from ldp_transport, valid with fb_seek_edge
     input  wire        fb_seek_edge,
     input  wire        ld_playing,
     input  wire        pause_cpu,
@@ -624,7 +625,10 @@ module rv32_subsys #(
             // Capture LaserDisc seek edge atomically (overrides set_vrdy if same cycle)
             if (fb_seek_edge) begin
                 seek_pending   <= 1'b1;
-                seek_frame_lat <= ld_curr_frame;
+                // Latch the COMMANDED target (Daphne pre_search hands the video player the
+                // target frame). ld_curr_frame is still the PRE-seek frame on this cycle:
+                // ldp_transport lands curr_frame one clock after search_cmd_o.
+                seek_frame_lat <= ld_seek_target;
                 video_ready    <= 1'b0;
             end
 
