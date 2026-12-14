@@ -11,6 +11,7 @@
 #include "mmio.h"
 #include "vorbis_player.h"
 #include "tar_vldp.h"
+#include "singe_rom.h"
 
 static volatile uint32_t *const frame_pos = (volatile uint32_t *)DDR2_FRAME_POS;
 
@@ -29,6 +30,7 @@ static const uint16_t k_mpeg_fpks[16] = {
 };
 static uint32_t g_indexed     = 0;
 static int      g_cur_tar_seg = -1;
+static int      g_singe_pending;   /* a .tar mounted: look for singe/engine.bin */
 
 /* ---- Seek trace -------------------------------------------------------------------------
  * Ring of 32-byte records in DDR3 ram2, readable from the HPS through /dev/mem at physical
@@ -54,6 +56,7 @@ static int      g_cur_tar_seg = -1;
                          * w5 SD reads<<16 | longest read ms  w6 frames pushed<<16 | lowest FIFO level
                          * w7 EOF hits<<28 | decode errors<<24 | longest ov_read ms<<16 | underruns
                          *    (EOF hits and errors clamp at 15)                                     */
+#define TR_SINGE    7U  /* w2 engine.bin size (logged just before jumping to it)                  */
 static uint32_t g_aud_underruns = 0;
 static volatile uint32_t *const trace = (volatile uint32_t *)TRACE_BASE;
 static uint32_t g_trace_seq = 0;
@@ -321,6 +324,7 @@ static void handle_video_mount(void)
             activate_tar_segment(seg0, seg0_idx, 1);
         }
         SYS_DBG_SCRATCH = 0x5C000000U | ((tar_num_segments() & 0xFFU) << 16) | (g_total_pics & 0xFFFFU);
+        g_singe_pending = 1;
         return;
     }
 
@@ -485,16 +489,11 @@ static void astat_put(void)
               (((p.dec_max / 40000U) & 0xFFU) << 16) | u);
 }
 
-int main(void)
-{
-    SYS_DBG_SCRATCH = 0x11110001U;
-    MPEG_PAUSE_CTRL = 0U;
-    configure_game_defaults();
-    trace_init();
-    uint32_t prev_st    = LD_STAT;
-    uint32_t prev_frame = prev_st & 0x1FFFFU;
+static uint32_t prev_st, prev_frame;
 
-    for (;;) {
+/* One pass of the main loop; also what a loaded Singe engine calls every frame. */
+static void service(void)
+{
         uint32_t sd_st = SD_STATUS;
         if (sd_st & (SD_STAT_EVT_0 | SD_STAT_EVT_2)) {
             SD_STATUS = SD_STAT_EVT_0 | SD_STAT_EVT_2;
@@ -545,7 +544,44 @@ int main(void)
         prev_frame = cur_frame;
 
         vorbis_pump();
-    }
+}
 
+static const struct singe_rom_api k_rom_api = {
+    SINGE_ROM_MAGIC, 1U, service, tar_find_member
+};
+
+/* Copy singe/engine.bin from the .tar into DDR3 and run it (never returns). */
+static void singe_boot(void)
+{
+    uint32_t off, size;
+    if (!tar_find_member("engine.bin", &off, &size) || size > SINGE_LOAD_MAX || (off & 511U))
+        return;
+    volatile uint32_t *dst = (volatile uint32_t *)SINGE_LOAD_ADDR;
+    for (uint32_t done = 0; done < size; done += 4096U) {
+        sd_read_blocks(0U, (off + done) >> 9, 8U);
+        for (uint32_t i = 0; i < 1024U; i++)
+            dst[(done >> 2) + i] = ((volatile uint32_t *)SD_BUF_BASE)[i];
+    }
+    SYS_DCACHE_INV = 3U;
+    trace_put(TR_SINGE, size, 0U, 0U, 0U, 0U, 0U);
+    ((void (*)(const struct singe_rom_api *))SINGE_LOAD_ADDR)(&k_rom_api);
+}
+
+int main(void)
+{
+    SYS_DBG_SCRATCH = 0x11110001U;
+    MPEG_PAUSE_CTRL = 0U;
+    configure_game_defaults();
+    trace_init();
+    prev_st    = LD_STAT;
+    prev_frame = prev_st & 0x1FFFFU;
+
+    for (;;) {
+        service();
+        if (g_singe_pending) {
+            g_singe_pending = 0;
+            singe_boot();
+        }
+    }
     return 0;
 }

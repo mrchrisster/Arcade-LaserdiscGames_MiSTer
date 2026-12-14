@@ -301,3 +301,12 @@ const tar_seg_t *tar_find_segment(int32_t disc_frame, int *out_seg_idx)
     if (out_seg_idx) *out_seg_idx = (int)best;
     return &g_segs[best];
 }
+
+int tar_find_member(const char *base, uint32_t *off, uint32_t *size)
+{
+    int i = find_member_by_base(base);
+    if (i < 0) return 0;
+    *off  = g_members[i].data_off;
+    *size = g_members[i].size;
+    return 1;
+}

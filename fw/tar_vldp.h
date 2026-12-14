@@ -29,4 +29,7 @@ const tar_seg_t *tar_find_segment(int32_t disc_frame, int *out_seg_idx);
 /* Return number of parsed framefile segments. */
 uint32_t tar_num_segments(void);
 
+/* Look up a member by basename; 1 and its SC0 byte offset/size if found. */
+int tar_find_member(const char *base, uint32_t *off, uint32_t *size);
+
 #endif /* TAR_VLDP_H */
