@@ -230,7 +230,13 @@ def singe_entry(idx, framefile):
 def singe_convert(folder, entry, work):
     """Run convert_singe.py (Pillow, on a PC) to turn the scripts, PNG, TTF and WAV files into the
     engine's singe/ tree under `work`. Returns (members, problem)."""
-    conv = os.path.join(os.environ.get("LD_SCRIPT_DIR", "."), "convert_singe.py")
+    here = os.environ.get("LD_SCRIPT_DIR", ".")
+    conv = os.path.join(here, "convert_singe.py")
+    engine = next((p for p in (os.path.join(here, "singe_engine.bin"),
+                               os.path.join(os.path.dirname(folder), "singe_engine.bin")) if os.path.isfile(p)), None)
+    if not engine:
+        return None, ("Singe games need singe_engine.bin (from the core's releases) next to this script "
+                      "or in the games folder")
     if not os.path.isfile(conv):
         return None, ("Singe games need convert_singe.py next to this script (not released yet)")
     import importlib.util
@@ -251,7 +257,8 @@ def singe_convert(folder, entry, work):
             part = rel.split("/")[1]
             members.append((order.get(part, 9), rel, full))
     members.sort()
-    return [(rel, os.path.getsize(full), full) for _, rel, full in members], None
+    out = [("singe/engine.bin", os.path.getsize(engine), engine)]   # the ROM looks for this first
+    return out + [(rel, os.path.getsize(full), full) for _, rel, full in members], None
 
 # ---- tar -------------------------------------------------------------------------------------
 def ustar_header(name, size, mtime):
