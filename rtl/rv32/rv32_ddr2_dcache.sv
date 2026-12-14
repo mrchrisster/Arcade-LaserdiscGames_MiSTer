@@ -1,16 +1,25 @@
 // =============================================================================
-// rv32_ddr2_dcache.sv — 8 KB Direct-Mapped Write-Through D-Cache for RV32IMC
+// rv32_ddr2_dcache.sv — 16 KB Direct-Mapped Write-Through D-Cache for RV32IMC
 // =============================================================================
 // Maps RV32 byte window 0x2000_0000..0x20FF_FFFF (16 MB) onto MiSTer DDR3 ram2
 // physical byte window 0x3100_0000..0x31FF_FFFF (word base 29'h0620_0000),
 // 100% disjoint from ram1 (mpeg2video @ 0x3000_0000..0x305F_FFFF) and ascal.
 //
-// Geometry: 256 sets x 32 bytes/line (4 x 64-bit DDR3 burst beats) = 8 KB.
-// Storage : data_ram (1024 x 64b = 8 M10Ks), tag_ram (256 x 11b = 1 M10K),
-//           valid[255:0] (256 FFs, 1-cycle reset/invalidate).
+// Geometry: 512 sets x 32 bytes/line (4 x 64-bit DDR3 burst beats) = 16 KB (IDX_W = 9).
+// Storage : data_ram (2048 x 64b = 16 M10Ks), tag_ram (512 x 10b = 1 M10K),
+//           valid bits (512 FFs, 1-cycle reset/invalidate).
+// Tremor's per-channel MDCT work (2 x 8 KB) thrashed the old 8 KB cache; in the M4 sim with
+// 20-cycle DDR3 reads, 16 KB plus posted stores cuts decode cycles ~21%, 32 KB only 2% more.
+// Stores are posted: a 4-entry write queue takes them at once (zero wait states unless the
+// queue is full) and drains to DDR3 in order. A read miss waits until the queue is empty,
+// so a line fill always sees every earlier store. The stack and Tremor's buffers live in
+// DDR3, and DDR3 answers slowly while the MPEG-2 decoder streams, so blocking stores
+// cost the audio decoder its real-time margin.
 // =============================================================================
 
-module rv32_ddr2_dcache (
+module rv32_ddr2_dcache #(
+    parameter integer IDX_W = 9   // sets = 2^IDX_W of 32 bytes: 8 -> 8 KB, 9 -> 16 KB, 10 -> 32 KB
+)(
     input  wire        clk,
     input  wire        reset,
     input  wire        inv_all,
@@ -46,17 +55,18 @@ module rv32_ddr2_dcache (
     // -------------------------------------------------------------------------
     // Cache RAMs (M10K inference friendly: separate byte-enable 8x8b lanes)
     // -------------------------------------------------------------------------
-    reg  [7:0] data_b0 [0:1023];
-    reg  [7:0] data_b1 [0:1023];
-    reg  [7:0] data_b2 [0:1023];
-    reg  [7:0] data_b3 [0:1023];
-    reg  [7:0] data_b4 [0:1023];
-    reg  [7:0] data_b5 [0:1023];
-    reg  [7:0] data_b6 [0:1023];
-    reg  [7:0] data_b7 [0:1023];
+    reg  [7:0] data_b0 [0:(1<<(IDX_W+2))-1];
+    reg  [7:0] data_b1 [0:(1<<(IDX_W+2))-1];
+    reg  [7:0] data_b2 [0:(1<<(IDX_W+2))-1];
+    reg  [7:0] data_b3 [0:(1<<(IDX_W+2))-1];
+    reg  [7:0] data_b4 [0:(1<<(IDX_W+2))-1];
+    reg  [7:0] data_b5 [0:(1<<(IDX_W+2))-1];
+    reg  [7:0] data_b6 [0:(1<<(IDX_W+2))-1];
+    reg  [7:0] data_b7 [0:(1<<(IDX_W+2))-1];
 
-    reg [10:0] tag_ram [0:255];
-    reg [255:0] valid_bits;
+    localparam integer TAG_W = 19 - IDX_W;
+    reg [TAG_W-1:0] tag_ram [0:(1<<IDX_W)-1];
+    reg [(1<<IDX_W)-1:0] valid_bits;
 
     // -------------------------------------------------------------------------
     // Latched data-phase transaction
@@ -66,27 +76,27 @@ module rv32_ddr2_dcache (
     reg  [3:0] d_be;
     reg [31:0] d_wdata_lat;
 
-    wire [10:0] d_tag  = d_addr[23:13];
-    wire  [7:0] d_idx  = d_addr[12:5];
+    wire [TAG_W-1:0] d_tag = d_addr[23:IDX_W+5];
+    wire [IDX_W-1:0] d_idx = d_addr[IDX_W+4:5];
     wire  [1:0] d_wrd  = d_addr[4:3];
     wire        d_hi32 = d_addr[2];
 
-    wire  [7:0] a_idx  = aph_addr[12:5];
+    wire [IDX_W-1:0] a_idx = aph_addr[IDX_W+4:5];
     wire  [1:0] a_wrd  = aph_addr[4:3];
 
     // Synchronous read ports driven during address phase (when dph_ready == 1)
     reg [63:0] data_q;
-    reg [10:0] tag_q;
+    reg [TAG_W-1:0] tag_q;
     reg        val_q;
 
     // Write port controls (either fill beat or write-hit update)
     reg        ram_wr_en;
-    reg  [9:0] ram_wr_addr;
+    reg [IDX_W+1:0] ram_wr_addr;
     reg  [7:0] ram_wr_be;
     reg [63:0] ram_wr_data;
     reg        tag_wr_en;
-    reg  [7:0] tag_wr_addr;
-    reg [10:0] tag_wr_data;
+    reg [IDX_W-1:0] tag_wr_addr;
+    reg [TAG_W-1:0] tag_wr_data;
 
     always @(posedge clk) begin
         if (ram_wr_en) begin
@@ -105,7 +115,7 @@ module rv32_ddr2_dcache (
     end
 
     // Read address mux: sample incoming address phase when bus advances
-    wire [9:0] rd_data_addr = {a_idx, a_wrd};
+    wire [IDX_W+1:0] rd_data_addr = {a_idx, a_wrd};
     always @(posedge clk) begin
         if (aph_valid && dph_ready) begin
             data_q <= {data_b7[rd_data_addr], data_b6[rd_data_addr],
@@ -119,7 +129,7 @@ module rv32_ddr2_dcache (
 
     // Same-cycle write-to-read bypass for back-to-back write-then-read to same word
     reg        byp_valid;
-    reg  [9:0] byp_addr;
+    reg [IDX_W+1:0] byp_addr;
     reg  [7:0] byp_be;
     reg [63:0] byp_data;
 
@@ -140,8 +150,16 @@ module rv32_ddr2_dcache (
     localparam [2:0] S_IDLE      = 3'd0;
     localparam [2:0] S_FILL_REQ  = 3'd1;
     localparam [2:0] S_FILL_WAIT = 3'd2;
-    localparam [2:0] S_WR_WAIT   = 3'd3;
     localparam [2:0] S_DONE      = 3'd4;
+
+    // Posted-write queue (4 entries): {qword address, data, byte enables}
+    reg [20:0] wq_addr [0:3];
+    reg [63:0] wq_data [0:3];
+    reg  [7:0] wq_be   [0:3];
+    reg  [1:0] wq_rd, wq_wr;
+    reg  [2:0] wq_cnt;
+    wire       wq_full  = (wq_cnt == 3'd4);
+    wire       wq_empty = (wq_cnt == 3'd0);
 
     reg  [2:0] state;
     reg  [1:0] fill_beat;
@@ -152,7 +170,12 @@ module rv32_ddr2_dcache (
 
     // Zero-wait read hit in S_IDLE, or registered S_DONE completion
     assign dph_ready = (state == S_DONE) ||
-                       ((state == S_IDLE) && (!dph_active || (!d_write && tag_hit)));
+                       ((state == S_IDLE) && (!dph_active || (!d_write && tag_hit) ||
+                                              (d_write && !wq_full)));
+    wire   wq_push   = (state == S_IDLE) && dph_active && d_write && !wq_full;
+    // The DDR3 write port: the current write is taken this cycle, or none is presented
+    wire   wr_port_free = !ddr2_we || !ddr2_busy;
+    wire   wq_pop    = !wq_empty && wr_port_free && (state == S_IDLE) && !ddr2_rd;
 
     assign dph_rdata = use_miss_rdata ? miss_rdata :
                        (d_hi32 ? data_eff[63:32] : data_eff[31:0]);
@@ -160,7 +183,7 @@ module rv32_ddr2_dcache (
     // Combinational RAM write port
     always @* begin
         ram_wr_en   = 1'b0;
-        ram_wr_addr = 10'd0;
+        ram_wr_addr = '0;
         ram_wr_be   = 8'h00;
         ram_wr_data = 64'd0;
         tag_wr_en   = 1'b0;
@@ -187,7 +210,7 @@ module rv32_ddr2_dcache (
     always @(posedge clk) begin
         if (reset) begin
             state          <= S_IDLE;
-            valid_bits     <= 256'd0;
+            valid_bits     <= '0;
             d_write        <= 1'b0;
             d_addr         <= 24'd0;
             d_be           <= 4'd0;
@@ -201,13 +224,16 @@ module rv32_ddr2_dcache (
             ddr2_we        <= 1'b0;
             ddr2_din       <= 64'd0;
             ddr2_be        <= 8'hFF;
+            wq_rd          <= 2'd0;
+            wq_wr          <= 2'd0;
+            wq_cnt         <= 3'd0;
             byp_valid      <= 1'b0;
-            byp_addr       <= 10'd0;
+            byp_addr       <= '0;
             byp_be         <= 8'h00;
             byp_data       <= 64'd0;
         end else begin
             if (inv_all) begin
-                valid_bits <= 256'd0;
+                valid_bits <= '0;
             end
 
             // Capture incoming AHB address phase whenever bus advances
@@ -227,20 +253,31 @@ module rv32_ddr2_dcache (
                 end
             end
 
+            // Posted-write queue: push the store, drain one entry whenever the port is free
+            if (wq_push) begin
+                wq_addr[wq_wr] <= d_addr[23:3];
+                wq_data[wq_wr] <= {dph_wdata, dph_wdata};
+                wq_be[wq_wr]   <= d_hi32 ? {d_be, 4'b0000} : {4'b0000, d_be};
+                wq_wr          <= wq_wr + 2'd1;
+            end
+            if (wq_pop) begin
+                ddr2_addr     <= {RAM2_BASE_HI, wq_addr[wq_rd]};
+                ddr2_burstcnt <= 8'd1;
+                ddr2_din      <= wq_data[wq_rd];
+                ddr2_be       <= wq_be[wq_rd];
+                ddr2_we       <= 1'b1;
+                wq_rd         <= wq_rd + 2'd1;
+            end else if (ddr2_we && !ddr2_busy) begin
+                ddr2_we       <= 1'b0;
+            end
+            wq_cnt <= wq_cnt + {2'd0, wq_push} - {2'd0, wq_pop};
+
             case (state)
                 S_IDLE: begin
                     if (dph_active) begin
                         if (d_write) begin
-                            // Issue 1-beat 64-bit write-through to DDR3 ram2
-                            d_wdata_lat   <= dph_wdata;
-                            ddr2_addr     <= {RAM2_BASE_HI, d_addr[23:3]};
-                            ddr2_burstcnt <= 8'd1;
-                            ddr2_din      <= {dph_wdata, dph_wdata};
-                            ddr2_be       <= d_hi32 ? {d_be, 4'b0000} : {4'b0000, d_be};
-                            ddr2_we       <= 1'b1;
-                            ddr2_rd       <= 1'b0;
-                            state         <= S_WR_WAIT;
-                        end else if (!tag_hit) begin
+                            // Posted above (wq_push); dph_ready is high unless the queue is full
+                        end else if (!tag_hit && wq_empty && !ddr2_we) begin
                             // Read miss: invalidate victim line & launch 4-beat burst fill
                             valid_bits[d_idx] <= 1'b0;
                             ddr2_addr         <= {RAM2_BASE_HI, d_tag, d_idx, 2'b00};
@@ -250,14 +287,6 @@ module rv32_ddr2_dcache (
                             fill_beat         <= 2'd0;
                             state             <= S_FILL_REQ;
                         end
-                    end
-                end
-
-                S_WR_WAIT: begin
-                    if (!ddr2_busy) begin
-                        ddr2_we        <= 1'b0;
-                        use_miss_rdata <= 1'b0;
-                        state          <= S_DONE;
                     end
                 end
 

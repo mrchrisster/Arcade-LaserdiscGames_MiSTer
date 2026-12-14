@@ -8,6 +8,7 @@ import os
 import struct
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FW_DIR = os.path.join(ROOT, "fw")
@@ -49,29 +50,39 @@ def main():
     ]
     ld_script = os.path.join(FW_DIR, "link.ld")
 
-    cmd = [
-        GCC,
+    # The audio decode inner loops run at -O2: at -Os the 40 MHz core decodes 44.1 kHz stereo
+    # slower than real time on hardware. Everything else stays -Os to fit the 64 KB ROM.
+    hot = {os.path.join(FW_DIR, *p.split("/")) for p in (
+        "ogg/bitwise.c", "tremor/block.c", "tremor/codebook.c", "tremor/floor1.c",
+        "tremor/mapping0.c", "tremor/mdct.c", "tremor/res012.c", "tremor/synthesis.c",
+        "tremor/window.c",
+    )}
+    cflags = [
         "-march=rv32imc",
         "-mabi=ilp32",
-        "-Os",
         "-ffreestanding",
         "-nostdlib",
         "-nostartfiles",
         "-ffunction-sections",
         "-fdata-sections",
-        "-Wl,--gc-sections",
         "-DLITTLE_ENDIAN=1",
         "-DBYTE_ORDER=1",
         "-D_LOW_ACCURACY_",
         "-I", FW_DIR,
         "-I", os.path.join(FW_DIR, "tremor"),
         "-I", os.path.join(FW_DIR, "ogg", "include"),
-        "-T", ld_script,
-        "-o", OUT_ELF,
-    ] + srcs + ["-lgcc"]
+    ]
 
     print("[build_fw] Compiling RV32IMC VLDP + Tremor Ogg Vorbis firmware...")
-    subprocess.run(cmd, check=True)
+    with tempfile.TemporaryDirectory() as objdir:
+        objs = []
+        for i, src in enumerate(srcs):
+            obj = os.path.join(objdir, f"{i:02d}_{os.path.splitext(os.path.basename(src))[0]}.o")
+            opt = "-O2" if src in hot else "-Os"
+            subprocess.run([GCC] + cflags + [opt, "-c", src, "-o", obj], check=True)
+            objs.append(obj)
+        subprocess.run([GCC] + cflags + ["-Wl,--gc-sections", "-T", ld_script, "-o", OUT_ELF]
+                       + objs + ["-lgcc"], check=True)
     subprocess.run([SIZE, OUT_ELF], check=True)
     subprocess.run([OBJCOPY, "-O", "binary", OUT_ELF, OUT_BIN], check=True)
 

@@ -20,4 +20,23 @@ void vorbis_seek_and_prime(uint32_t req_frame, uint32_t disc_2997);
 /* Non-blocking decode pump: top up AUDIO_PCM_FIFO while not full (up to 1 packet). */
 void vorbis_pump(void);
 
+/* Pump profile since the last take, in 40 MHz ticks. */
+typedef struct {
+    uint32_t dec_ticks;   /* inside ov_read (includes SD waits) */
+    uint32_t sd_ticks;    /* waiting on hps_io reads */
+    uint32_t sd_reads;
+    uint32_t sd_max;      /* longest single read */
+    uint32_t push_ticks;  /* writing PCM to the FIFO */
+    uint32_t frames;      /* stereo frames pushed */
+    uint32_t dec_max;     /* longest single ov_read */
+    uint32_t lvl_min;     /* lowest FIFO level seen before a decode */
+    uint32_t errs;        /* ov_read < 0 (hole / bad page) */
+    uint32_t eofs;        /* ov_read == 0 (end of stream) */
+    uint32_t sr;          /* stream sample rate */
+    uint32_t kbps;        /* nominal bitrate / 1000 */
+} vorbis_prof_t;
+void vorbis_prof_take(vorbis_prof_t *out);
+/* Open stream: rate << 12 | channels << 10 | min(kbps, 1023); 0 when closed. */
+uint32_t vorbis_stream_info(void);
+
 #endif /* VORBIS_PLAYER_H */

@@ -18,7 +18,7 @@ import struct
 import sys
 
 MTIME_HZ = 40_000_000
-TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN"}
+TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN", 6: "ASTAT"}
 
 
 def ld_stat(v):
@@ -51,6 +51,7 @@ def main():
 
     t0 = None
     prev_t = None
+    prev_astat_t = None   # start of the current audio profile window (PLAY edge or last ASTAT)
     for seq in range(first, written):
         off = 32 + (seq % ring) * rec_bytes
         w = struct.unpack_from(f"<{rwords}I", data, off)
@@ -80,11 +81,26 @@ def main():
                    f"{'  VRDY deferred (newer seek pending)' if f >> 31 else ''}")
         elif typ == 3:
             det = f"{'start' if a & (1 << 18) else 'stop '}  {ld_stat(a)}  underruns so far {c}"
+            prev_astat_t = t
         elif typ == 4:
             det = f"{a} -> {b}  ({ld_stat(c)})"
         elif typ == 5:
             det = (f".ogg open {a} ms  {'ok' if b else 'FAILED'}  {'fresh' if d else 'switch'}  "
                    f"setup reused {c} times so far  tar seg {e}")
+            if f:
+                det += f"  {f >> 12} Hz {(f >> 10) & 3}ch {f & 1023} kbps"
+        elif typ == 6:
+            win = (t - prev_astat_t) & 0xFFFFFFFF if prev_astat_t is not None else 0
+            frames = e >> 16
+            ms = lambda x: x / (MTIME_HZ / 1000)
+            pct = (lambda x: f"{100 * x / win:.0f}%") if win else (lambda x: "?")
+            det = (f"audio {frames} frames ({frames / 44.1:.0f} ms of sound) in {ms(win):.0f} ms  "
+                   f"decode {ms(b):.0f} ms ({pct(b)})  SD wait {ms(c):.0f} ms over {d >> 16} reads "
+                   f"(max {d & 0xFFFF} ms)  push {ms(a):.0f} ms  longest decode {(f >> 16) & 0xFF} ms  "
+                   f"lowest FIFO {e & 0xFFFF}  underruns {f & 0xFFFF}"
+                   f"{f'  decode errors {(f >> 24) & 15}' if (f >> 24) & 15 else ''}"
+                   f"{f'  EOF hits {f >> 28}' if f >> 28 else ''}")
+            prev_astat_t = t
         else:
             det = " ".join(f"{x:#x}" for x in (a, b, c, d, e, f))
         print(f"#{seq:<6} {el:9.3f}s{dt:>12}  {name:<5} {det}")

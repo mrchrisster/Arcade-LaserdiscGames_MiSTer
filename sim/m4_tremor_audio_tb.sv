@@ -113,7 +113,16 @@ module m4_tremor_audio_tb;
     reg         ddr2_dout_ready = 1'b0;
     reg   [7:0] rd2_rem         = 8'd0;
     reg  [28:0] rd2_addr        = 29'd0;
-    wire        ddr2_busy       = (rd2_rem != 8'd0);
+    // +DDR_RLAT=n: cycles from a read request to its first beat; +DDR_WBUSY=n: busy cycles
+    // after each write. Both 0 by default (ideal memory). Real DDR3 under MPEG-2 load is far
+    // slower than ideal, so use these to judge real-time decode margin.
+    integer     ddr_rlat = 0, ddr_wbusy = 0;
+    integer     rlat_cnt = 0, wb_cnt = 0;
+    initial begin
+        if (!$value$plusargs("DDR_RLAT=%d", ddr_rlat))  ddr_rlat  = 0;
+        if (!$value$plusargs("DDR_WBUSY=%d", ddr_wbusy)) ddr_wbusy = 0;
+    end
+    wire        ddr2_busy       = (rd2_rem != 8'd0) || (rlat_cnt != 0) || (wb_cnt != 0);
 
     integer b2;
     always @(posedge ddr2_clk) begin
@@ -121,16 +130,30 @@ module m4_tremor_audio_tb;
         if (rst_core) begin
             rd2_rem <= 8'd0;
         end else begin
+            if (wb_cnt != 0) wb_cnt <= wb_cnt - 1;
             if (ddr2_we && !ddr2_busy) begin
                 for (b2 = 0; b2 < 8; b2 = b2 + 1)
                     if (ddr2_be[b2]) ram2_mem[ddr2_addr[18:0]][b2*8 +: 8] <= ddr2_din[b2*8 +: 8];
+                wb_cnt <= ddr_wbusy;
             end
-            if (rd2_rem != 8'd0) begin
+            if (rlat_cnt > 1) begin
+                rlat_cnt <= rlat_cnt - 1;
+            end else if (rlat_cnt == 1) begin
+                rlat_cnt        <= 0;
                 ddr2_dout       <= ram2_mem[rd2_addr[18:0]];
                 ddr2_dout_ready <= 1'b1;
                 rd2_addr        <= rd2_addr + 29'd1;
                 rd2_rem         <= rd2_rem - 8'd1;
-            end else if (ddr2_rd) begin
+            end else if (rd2_rem != 8'd0) begin
+                ddr2_dout       <= ram2_mem[rd2_addr[18:0]];
+                ddr2_dout_ready <= 1'b1;
+                rd2_addr        <= rd2_addr + 29'd1;
+                rd2_rem         <= rd2_rem - 8'd1;
+            end else if (ddr2_rd && ddr_rlat > 0 && wb_cnt == 0) begin
+                rlat_cnt <= ddr_rlat;
+                rd2_rem  <= ddr2_burstcnt;
+                rd2_addr <= ddr2_addr;
+            end else if (ddr2_rd && wb_cnt == 0) begin
                 ddr2_dout       <= ram2_mem[ddr2_addr[18:0]];
                 ddr2_dout_ready <= 1'b1;
                 if (ddr2_burstcnt > 8'd1) begin

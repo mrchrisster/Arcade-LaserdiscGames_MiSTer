@@ -36,15 +36,39 @@ static int             g_section  = 0;
 /* Scratch PCM decode buffer (2048 bytes = 512 stereo 16-bit samples) in TCM */
 static int16_t g_pcm_buf[1024];
 
+/* Audio pump profile (40 MHz ticks), read and reset by vorbis_prof_take() */
+static vorbis_prof_t g_prof = { .lvl_min = 0xFFFFU };
+
 static void sd_read_blocks_local(uint32_t slot, uint32_t lba, uint32_t nsec)
 {
     if (nsec == 0U) return;
     if (nsec > 8U)  nsec = 8U;
+    uint32_t t0 = SYS_MTIME_LO;
     SD_LBA = lba;
     SD_CMD = (slot & 3U) | (((nsec - 1U) & 7U) << 2) | (1U << 8);
     while (SD_STATUS & SD_STAT_CPU_BUSY) {
         /* wait */
     }
+    uint32_t dt = SYS_MTIME_LO - t0;
+    g_prof.sd_ticks += dt;
+    g_prof.sd_reads++;
+    if (dt > g_prof.sd_max) g_prof.sd_max = dt;
+}
+
+uint32_t vorbis_stream_info(void)
+{
+    if (!g_open) return 0U;
+    uint32_t k = g_prof.kbps > 1023U ? 1023U : g_prof.kbps;
+    return (g_prof.sr << 12) | ((uint32_t)g_channels << 10) | k;
+}
+
+void vorbis_prof_take(vorbis_prof_t *out)
+{
+    *out = g_prof;
+    uint32_t sr = g_prof.sr, kbps = g_prof.kbps;
+    memset(&g_prof, 0, sizeof(g_prof));
+    g_prof.lvl_min = 0xFFFFU;
+    g_prof.sr = sr; g_prof.kbps = kbps;
 }
 
 static size_t cb_read(void *ptr, size_t size, size_t nmemb, void *datasource)
@@ -171,6 +195,8 @@ int vorbis_open(uint32_t slot, uint32_t base_off, uint32_t size, int fresh)
 
         vorbis_info *vi = ov_info(&g_vf, -1);
         g_channels = (vi && vi->channels == 1) ? 1 : 2;
+        g_prof.sr   = vi ? (uint32_t)vi->rate : 0U;
+        g_prof.kbps = vi ? (uint32_t)(vi->bitrate_nominal / 1000) : 0U;
         g_section  = 0;
 
         if (fresh || attempt) ov_pcm_seek(&g_vf, 0);
@@ -182,6 +208,8 @@ int vorbis_open(uint32_t slot, uint32_t base_off, uint32_t size, int fresh)
     return 0;
 }
 
+static int push_pcm(long n);
+
 /* Push decoded PCM chunk into hardware AUDIO_PCM_FIFO. Returns samples pushed. */
 static int decode_and_push_chunk(void)
 {
@@ -191,10 +219,24 @@ static int decode_and_push_chunk(void)
     uint32_t lvl = AUD_STAT & 0x1FFFU;
     if (lvl > 3584U) return 0;
 
+    if (lvl < g_prof.lvl_min) g_prof.lvl_min = lvl;
     int req_bytes = (g_channels == 1) ? 512 : 1024; /* 256 stereo frames */
+    uint32_t t0 = SYS_MTIME_LO;
     long n = ov_read(&g_vf, (char *)g_pcm_buf, req_bytes, &g_section);
+    uint32_t t1 = SYS_MTIME_LO;
+    g_prof.dec_ticks += t1 - t0;
+    if (t1 - t0 > g_prof.dec_max) g_prof.dec_max = t1 - t0;
+    if (n < 0) g_prof.errs++;
+    if (n == 0) g_prof.eofs++;
     if (n <= 0) return 0;
+    int pushed = push_pcm(n);
+    g_prof.push_ticks += SYS_MTIME_LO - t1;
+    g_prof.frames += (uint32_t)pushed;
+    return pushed;
+}
 
+static int push_pcm(long n)
+{
     if (g_channels == 1) {
         int nsamp = (int)(n >> 1);
         for (int i = 0; i < nsamp; i++) {

@@ -46,7 +46,14 @@ static int      g_cur_tar_seg = -1;
 #define TR_PLAY     3U  /* w2 LD_STAT now  w3 LD_STAT before  w4 audio underruns so far
                          * (PLAYING bit changed)                                                  */
 #define TR_JUMP     4U  /* w2 frame before  w3 frame now  w4 LD_STAT  (non-seek jump > 8 or back) */
-#define TR_AOPEN    5U  /* w2 .ogg open ms  w3 ok  w4 setup-cache hits  w5 fresh  w6 tar seg     */
+#define TR_AOPEN    5U  /* w2 .ogg open ms  w3 ok  w4 setup-cache hits  w5 fresh  w6 tar seg
+                         * w7 rate<<12 | channels<<10 | kbps                                      */
+#define TR_ASTAT    6U  /* audio pump, once a second while the disc plays (40 MHz ticks):
+                         * (window length = w1 minus the previous ASTAT's w1, or the PLAY edge's)
+                         * w2 FIFO-push ticks  w3 ov_read ticks  w4 SD wait ticks
+                         * w5 SD reads<<16 | longest read ms  w6 frames pushed<<16 | lowest FIFO level
+                         * w7 EOF hits<<28 | decode errors<<24 | longest ov_read ms<<16 | underruns
+                         *    (EOF hits and errors clamp at 15)                                     */
 static uint32_t g_aud_underruns = 0;
 static volatile uint32_t *const trace = (volatile uint32_t *)TRACE_BASE;
 static uint32_t g_trace_seq = 0;
@@ -285,7 +292,8 @@ static void activate_tar_segment(const tar_seg_t *seg, int seg_idx, int fresh)
         uint32_t t_ao = SYS_MTIME_LO;
         int ok = vorbis_open(0U, seg->ogg_off, seg->ogg_size, fresh);
         trace_put(TR_AOPEN, (uint32_t)(SYS_MTIME_LO - t_ao) / 40000U, (uint32_t)ok,
-                  (uint32_t)vorbis_setup_cache_hits(), (uint32_t)fresh, (uint32_t)seg_idx, 0U);
+                  (uint32_t)vorbis_setup_cache_hits(), (uint32_t)fresh, (uint32_t)seg_idx,
+                  vorbis_stream_info());
     } else {
         vorbis_close();
     }
@@ -456,6 +464,27 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
               tr_preroll, deferred | ((SYS_MTIME_LO - t_start) & 0x7FFFFFFFU));
 }
 
+/* Emit a TR_ASTAT for the window since the last one (only if the pump did anything). */
+static uint32_t g_astat_t  = 0;
+static uint32_t g_astat_ur = 0;
+static void astat_put(void)
+{
+    vorbis_prof_t p;
+    vorbis_prof_take(&p);
+    uint32_t ur = g_aud_underruns - g_astat_ur;
+    g_astat_ur = g_aud_underruns;
+    g_astat_t  = SYS_MTIME_LO;
+    if (p.frames == 0U && p.dec_ticks == 0U && ur == 0U) return;
+    uint32_t f = p.frames > 0xFFFFU ? 0xFFFFU : p.frames;
+    uint32_t r = p.sd_reads > 0xFFFFU ? 0xFFFFU : p.sd_reads;
+    uint32_t u = ur > 0xFFFFU ? 0xFFFFU : ur;
+    trace_put(TR_ASTAT, p.push_ticks, p.dec_ticks, p.sd_ticks,
+              (r << 16) | ((p.sd_max / 40000U) & 0xFFFFU),
+              (f << 16) | (p.lvl_min & 0xFFFFU),
+              ((p.eofs > 15U ? 15U : p.eofs) << 28) | ((p.errs > 15U ? 15U : p.errs) << 24) |
+              (((p.dec_max / 40000U) & 0xFFU) << 16) | u);
+}
+
 int main(void)
 {
     SYS_DBG_SCRATCH = 0x11110001U;
@@ -501,8 +530,13 @@ int main(void)
                 trace[4] = g_aud_underruns;
             }
         }
-        if ((ld_st ^ prev_st) & LD_STAT_PLAYING)
+        if ((ld_st ^ prev_st) & LD_STAT_PLAYING) {
+            astat_put();   /* close the profile window at every play edge */
             trace_put(TR_PLAY, ld_st, prev_st, g_aud_underruns, 0U, 0U, 0U);
+        } else if ((ld_st & LD_STAT_PLAYING) && vorbis_is_open() &&
+                   (uint32_t)(SYS_MTIME_LO - g_astat_t) >= 40000000U) {
+            astat_put();
+        }
         if (cur_frame < prev_frame || cur_frame > prev_frame + 8U)
             trace_put(TR_JUMP, prev_frame, cur_frame, ld_st, 0U, 0U, 0U);
         prev_st    = ld_st;

@@ -336,7 +336,7 @@ module rv32_subsys #(
     };
 
     // =========================================================================
-    // 5. 8 KB Direct-Mapped D-Cache -> Dedicated DDR3 ram2 (clk_rv = 40 MHz)
+    // 5. 16 KB Direct-Mapped D-Cache (posted writes) -> Dedicated DDR3 ram2 (clk_rv = 40 MHz)
     // =========================================================================
     reg         dcache_inv_all;
     wire        ddr_dph_ready;
