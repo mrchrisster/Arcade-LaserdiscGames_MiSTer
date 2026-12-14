@@ -710,6 +710,12 @@ reg [1:0] ld_player_r = 2'd0;
 // firmware uses its per-game default (Dragon's Lair 150, others 0).
 reg [15:0] leader_ovr_r = 16'd0;
 reg        leader_ovr_v = 1'b0;
+// MRA index 1, byte 5: stop tail (film ticks the picture runs on after PLAY->STOP), Dragon's Lair
+// and Space Ace only. Absent => 4. Cleared at byte 0 like the others.
+reg  [3:0] stop_tail_r  = 4'd0;
+reg        stop_tail_v  = 1'b0;
+wire [3:0] stop_tail_eff = (brd[BRD_DL] & (game_mod == 8'd0 | is_spaceace)) ?
+                           (stop_tail_v ? stop_tail_r : 4'd4) : 4'd0;
 // Segment Tail (status[7:5]) lets the player override that per-config without editing the MRA.
 // The framework owns status[], so the MRA value cannot be pushed into it as a power-on default --
 // instead selection 0 MEANS "use the MRA byte", and 1-6 are explicit overrides of 0-5.  status[]
@@ -726,6 +732,8 @@ always @(posedge CLK_CORE) begin
         if (ioctl_addr == 25'd0) leader_ovr_v       <= 1'b0;
         if (ioctl_addr == 25'd3) leader_ovr_r[7:0]  <= ioctl_dout;
         if (ioctl_addr == 25'd4) begin leader_ovr_r[15:8] <= ioctl_dout; leader_ovr_v <= 1'b1; end
+        if (ioctl_addr == 25'd0) stop_tail_v        <= 1'b0;
+        if (ioctl_addr == 25'd5) begin stop_tail_r <= ioctl_dout[3:0]; stop_tail_v <= 1'b1; end
     end
 end
 // Cliff reads five DIP banks through port 0x62; the OSD already delivers eight bytes.
@@ -952,6 +960,9 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .pause(ldp_0_i.pause), .disc_hold(ldp_0_i.disc_hold), .playing(ldp_0_playing), .disc_moving(ldp_0_moving), .audio_en(ldp_0_aud_en),
     .dbg_seek_frame(ldp_0_seek_f), .dbg_end_frame(ldp_0_end_f), .dbg_flags(ldp_0_flags),
     .post_seek_frames(ldp_0_i.post_seek_frames), .disc_2997(ldp_0_i.disc_2997),
+    // Dragon's Lair / Space Ace stop at a clip's end and expect its last picture on screen
+    // (death scenes close an iris); the MPEG picture trails the disc by ~4 frames.
+    .stop_tail_frames(stop_tail_eff),
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),

@@ -37,6 +37,7 @@ module ldp_transport
     input             pause,            // freeze disc motion + phase
     input             disc_hold,        // video path priming; freezes motion, not the phase
     input      [3:0]  post_seek_frames, // MRA-tunable tail drain length
+    input      [3:0]  stop_tail_frames, // picture keeps running this many film ticks after PLAY->STOP
     input             disc_2997,        // .dlv encode rate: 1 = 29.97 fps, 0 = 23.976
     input      [16:0] park_frame,       // disc's first content frame; 0 = rest at frame 1
 
@@ -61,6 +62,11 @@ module ldp_transport
     reg  [4:0]  play_speed_q4;
     reg  [1:0]  speed_acc;
     reg  [3:0]  seek_tail_cnt;
+    // STOP TAIL: the MPEG picture trails curr_frame by a few frames (decode pipeline), so a
+    // stop at the end of a clip froze it short of the clip's last pictures -- Dragon's Lair
+    // death scenes cut off with the iris half closed. After PLAY->STOP the video keeps
+    // running for stop_tail_frames film ticks while curr_frame (what the game polls) stays put.
+    reg  [3:0]  stop_tail_cnt;
     reg  [16:0] skip_frame;
     reg         skip_land;     // SKIP target lands next cycle, after its search_cmd_o pulse
 
@@ -85,7 +91,8 @@ module ldp_transport
     // PLAY at a non-zero speed, or the post-seek tail drain, which still advances curr_frame.
     // STOP / PARK / SEARCH / still-frame PLAY hold the picture. Unlike `playing` it ignores the
     // audio channel enables and the 1x-speed test, which only decide whether audio is heard.
-    assign disc_moving_o = ((mode == M_PLAY) && (play_speed_q4 != 5'd0)) || (seek_tail_cnt != 4'd0);
+    assign disc_moving_o = ((mode == M_PLAY) && (play_speed_q4 != 5'd0)) || (seek_tail_cnt != 4'd0) ||
+                           (stop_tail_cnt != 4'd0);
 
     // Wall-clock periods scaled from CLK_HZ -- mind the widths, a narrow one truncates silently.
     // The field tick is 59.94 Hz (Daphne ldp.cpp:703); the disc frame advances at the FILM rate.
@@ -158,6 +165,7 @@ module ldp_transport
             audio_en1 <= 1'b1; audio_en2 <= 1'b1;
             play_speed_q4 <= 5'd4; speed_acc <= 2'd0;
             seek_tail_cnt <= 4'd0;
+            stop_tail_cnt <= 4'd0;
             skip_frame <= 17'd0; skip_land <= 1'b0;
             seek_target_o <= 17'd0;
         end else if (!pause) begin     // paused -> hold all state (disc frozen, in sync)
@@ -182,8 +190,11 @@ module ldp_transport
                     mode <= M_STOP;
                     stop_valid <= 1'b0;
                     autostop_done <= 1'b1;
+                    stop_tail_cnt <= stop_tail_frames;
                 end
             end
+            if (film_tick && stop_tail_cnt != 4'd0 && mode != M_PLAY)
+                stop_tail_cnt <= stop_tail_cnt - 4'd1;
 
             // POST-SEEK TAIL DRAIN: keep advancing for post_seek_frames film ticks after a
             // SEARCH so the video/audio pipeline drains on old-segment content. The front-end
@@ -255,6 +266,7 @@ module ldp_transport
                 case (cmd_op)
                     OP_SEARCH: begin
                         search_frame <= cmd_arg; mode <= M_SEARCH;
+                        stop_tail_cnt <= 4'd0;   // the seek flushes the picture anyway
                         stop_valid <= 1'b0;
                         // Only arm the tail when we were actually PLAYING -- hold-frame seeks
                         // arrive from M_STOP/M_SEARCH and must flush instantly (no audio to drain).
@@ -273,7 +285,10 @@ module ldp_transport
                         mode <= M_PLAY; stop_valid <= 1'b0;
                         play_speed_q4 <= cmd_arg[4:0]; speed_acc <= 2'd0;
                     end
-                    OP_STOP:  mode <= M_STOP;
+                    OP_STOP: begin
+                        if (mode == M_PLAY && play_speed_q4 != 5'd0) stop_tail_cnt <= stop_tail_frames;
+                        mode <= M_STOP;
+                    end
                     OP_PARK: begin
                         mode <= M_PARK;
                         stop_valid <= 1'b0; search_frame <= 17'd0; stop_frame <= 17'd0;

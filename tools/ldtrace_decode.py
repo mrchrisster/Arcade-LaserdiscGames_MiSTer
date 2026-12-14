@@ -73,6 +73,8 @@ def main():
             mpeg = f"{(f & 0xFFFF) / 1000:g}" if f & 0xFFFF else "unknown"
             det = (f"pics {a}, leader {b}, fields {(c >> 1) & 1}, dat {'yes' if c & 1 else 'NO (scanned)'}, "
                    f"m2v {d} bytes, disc {disc} fps, m2v {mpeg} fps{seg}, index {c >> 16} ms")
+        elif typ == 2 and c == 0xFFFFFFFE:
+            det = f"-> {a}  (was {ld_stat(b)})  CONTINUED: 0..2 frames past the stop in the same clip, no re-seek"
         elif typ == 2:
             pre_ms = (e & 0x7FFFFFFF) * 1000 / MTIME_HZ
             tot_ms = (f & 0x7FFFFFFF) * 1000 / MTIME_HZ

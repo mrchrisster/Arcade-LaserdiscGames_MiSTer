@@ -31,6 +31,13 @@ static const uint16_t k_mpeg_fpks[16] = {
 static uint32_t g_indexed     = 0;
 static int      g_cur_tar_seg = -1;
 static int      g_singe_pending;   /* a .tar mounted: look for singe/engine.bin */
+/* Where the disc last stopped while the picture was left in place. A SEARCH to 0..2 frames
+ * after it, in the same clip, is only the game stepping past its own stop: the decoder is
+ * already there, so re-seeking would just flash a stale picture (DL dls36: stop 26777, seek
+ * 26778). Cleared by every real seek and mount. */
+static int      g_stop_valid;
+static uint32_t g_stop_frame;
+static int      g_stop_seg;
 
 /* ---- Seek trace -------------------------------------------------------------------------
  * Ring of 32-byte records in DDR3 ram2, readable from the HPS through /dev/mem at physical
@@ -309,6 +316,7 @@ static void handle_video_mount(void)
 
     uint32_t sc0_size = SD_SIZE0_LO;
     g_cur_tar_seg = -1;
+    g_stop_valid  = 0;
     if (sc0_size == 0U) {
         g_indexed = 0;
         return;
@@ -366,6 +374,24 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
     uint32_t tr_pos       = 0xFFFFFFFFU;
     uint32_t tr_skipped_I = 0U;
     uint32_t tr_preroll   = 0U;
+
+    if (g_stop_valid && disc_frame >= g_stop_frame && disc_frame <= g_stop_frame + 2U) {
+        int same = 1;
+        if (tar_is_active()) {
+            int seg_idx = -1;
+            same = tar_find_segment((int32_t)disc_frame, &seg_idx) && seg_idx == g_stop_seg;
+        }
+        if (same) {
+            g_stop_valid = 0;
+            uint32_t deferred = (LD_STAT & LD_STAT_SEEK_PEND) ? 0x80000000U : 0U;
+            if (!deferred) LD_CTRL = LD_CTRL_SET_VRDY;
+            trace_put(TR_SEEK, disc_frame, ld_stat_in, 0xFFFFFFFEU /* no re-seek: continued */, 0U, 0U,
+                      deferred | ((SYS_MTIME_LO - t_start) & 0x7FFFFFFFU));
+            return;
+        }
+    }
+    g_stop_valid = 0;
+
     /* Multi-file .tar segment resolution */
     if (tar_is_active()) {
         int seg_idx = 0;
@@ -532,6 +558,9 @@ static void service(void)
             }
         }
         if ((ld_st ^ prev_st) & LD_STAT_PLAYING) {
+            g_stop_valid = !(ld_st & LD_STAT_PLAYING);
+            g_stop_frame = cur_frame;
+            g_stop_seg   = g_cur_tar_seg;
             astat_put();   /* close the profile window at every play edge */
             trace_put(TR_PLAY, ld_st, prev_st, g_aud_underruns, 0U, 0U, 0U);
         } else if ((ld_st & LD_STAT_PLAYING) && vorbis_is_open() &&
