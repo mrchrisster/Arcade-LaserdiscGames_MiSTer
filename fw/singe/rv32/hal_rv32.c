@@ -29,6 +29,7 @@
 
 static const struct singe_rom_api *rom;
 static void sfx_pump(void);
+static void btn_poll(void);
 static uint32_t log_n, frames, t_next, t_work, cyc_sum, cyc_max, hist[64];
 static int back_is_b;
 static uint32_t t_start;
@@ -108,6 +109,7 @@ static uint8_t *h_overlay_back(void)
         while (((OVL_CTRL >> 2) & 1U) != want) {
             rom->service();
             sfx_pump();
+            btn_poll();
             if ((uint32_t)(SYS_MTIME_LO - t0) > CLK_HZ / 50U) break;   /* 20 ms */
         }
         svc_in_work += SYS_MTIME_LO - t0;
@@ -138,7 +140,7 @@ static void h_wait_frame(void)
         pure_sum += pc - pure_hist[frames & 63U];
         pure_hist[frames & 63U] = pc;
         if (frames) STATS[11] = pure_sum / (frames < 64U ? frames : 64U);
-        if (pc > STATS[12]) STATS[12] = pc;
+        if (frames > 1U && pc > STATS[12]) STATS[12] = pc;   /* not the script load */
     }
     if (frames) {
         cyc_sum += c - hist[frames & 63U];
@@ -157,6 +159,7 @@ static void h_wait_frame(void)
     do {
         rom->service();
         sfx_pump();
+        btn_poll();
     } while ((int32_t)(SYS_MTIME_LO - t_next) < 0);
     t_next += FRAME_CYC;
     if ((int32_t)(SYS_MTIME_LO - t_next) > (int32_t)(4U * FRAME_CYC))
@@ -216,9 +219,15 @@ static int h_pcm_play(const int16_t *s, uint32_t n)
  * SWITCH_BUTTON1 reloads (right mouse button); SWITCH_SERVICE opens the options menu,
  * where "Reload: On Borders" suits a lightgun (aim off screen to reload).              */
 #define SW(n) (1U << (n))
+/* Presses seen while the engine waits (wait_frame, overlay_back): a click shorter than one
+ * pass of the engine's main loop (33 ms or more) would otherwise be missed entirely.
+ * btn_poll() ORs every pressed bit in; h_buttons() reports it once, then clears it. */
+static uint32_t btn_seen;
+static void btn_poll(void) { btn_seen |= SINGE_BTN; }
 static uint32_t h_buttons(void)
 {
-    uint32_t b = SINGE_BTN, j = b & 0xFFFFU, m = (b >> 16) & 7U, s = 0;
+    uint32_t b = SINGE_BTN | btn_seen, j = b & 0xFFFFU, m = (b >> 16) & 7U, s = 0;
+    btn_seen = 0;
     if (j & SW(3))  s |= SW(SINGE_SW_UP);
     if (j & SW(1))  s |= SW(SINGE_SW_LEFT);
     if (j & SW(2))  s |= SW(SINGE_SW_DOWN);
