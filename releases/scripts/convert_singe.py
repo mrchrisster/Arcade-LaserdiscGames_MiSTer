@@ -12,7 +12,8 @@ Output: a staging folder containing singe/ with:
   lua/<name>.singe      scripts verbatim
 
 Font sizes are taken from fontLoad("...ttf", N) calls in the scripts.
-Needs Pillow (with FreeType). Usage:
+Uses Pillow when it is installed; otherwise (e.g. on the MiSTer) the pure-Python
+singe_pure.py next to this script. Usage:
   python convert_singe.py <singe-game-folder> <out-folder> [--entry maddog.singe]
 """
 import argparse
@@ -22,12 +23,22 @@ import struct
 import sys
 import wave
 
-from PIL import Image, ImageFont
+try:
+    from PIL import Image, ImageFont
+except ImportError:
+    Image = ImageFont = None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import singe_pure
 
 OVERLAY = "360x240"
 COLOR_RE = re.compile(r'colorForeground\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)')
 FONT_RE = re.compile(r'fontLoad\s*\(\s*"([^"]+)"\s*,\s*(\d+)\s*\)')
 FIRST, LAST = 0x20, 0x7E
+
+
+def listdir(d):
+    """Folder entries minus macOS "._" resource-fork files, which copies from a Mac leave behind."""
+    return [f for f in os.listdir(d) if not f.startswith("._")]
 
 
 def base(p):
@@ -47,8 +58,38 @@ def script_colors(src, scripts):
     return cols[:64]
 
 
+def convert_sprites_pure(src, out, man, fixed):
+    """convert_sprites without Pillow: same palette layout, median cut in Python."""
+    pngs = sorted(f for f in listdir(src) if f.lower().endswith(".png"))
+    imgs = [(f, singe_pure.read_png(os.path.join(src, f))) for f in pngs]
+    counts = {}
+    for _, (w, h, px) in imgs:
+        for i in range(0, len(px), 4):
+            if px[i + 3] >= 128:
+                c = (px[i], px[i + 1], px[i + 2])
+                counts[c] = counts.get(c, 0) + 1
+    nq = 255 - len(fixed)
+    qpal = singe_pure.median_cut(counts or {(0, 0, 0): 1}, nq)
+    nearest = singe_pure.Nearest(qpal)
+    qpal_flat = [v for c in qpal for v in c] + [0] * (3 * (nq - len(qpal)))
+    pal = [0, 0, 0] + [v for c in fixed for v in c] + qpal_flat
+    with open(os.path.join(out, "pal.bin"), "wb") as fh:
+        fh.write(bytes(pal))
+    base_idx = 1 + len(fixed)
+    os.makedirs(os.path.join(out, "spr"), exist_ok=True)
+    for f, (w, h, px) in imgs:
+        data = bytes(nearest((px[i], px[i + 1], px[i + 2])) + base_idx if px[i + 3] >= 128 else 0
+                     for i in range(0, len(px), 4))
+        name = os.path.splitext(f)[0] + ".spr"
+        with open(os.path.join(out, "spr", name), "wb") as fh:
+            fh.write(b"SPR1" + struct.pack("<HH", w, h) + data)
+        man.append(f"sprite={f}:{name}")
+
+
 def convert_sprites(src, out, man, fixed):
-    pngs = sorted(f for f in os.listdir(src) if f.lower().endswith(".png"))
+    if Image is None:
+        return convert_sprites_pure(src, out, man, fixed)
+    pngs = sorted(f for f in listdir(src) if f.lower().endswith(".png"))
     imgs = [(f, Image.open(os.path.join(src, f)).convert("RGBA")) for f in pngs]
     # One shared palette: index 0 transparent, then the script's text colours
     # exactly, then the sprite colours quantized into what is left.
@@ -86,23 +127,33 @@ def convert_sprites(src, out, man, fixed):
 
 
 # ---------------------------------------------------------------- fonts
+def _glyph_pil(font, ch):
+    mask = font.getmask(ch, mode="1")
+    w, h = mask.size
+    bbox = font.getbbox(ch)  # (x0, y0, x1, y1) relative to origin at top
+    xoff, yoff = (bbox[0], bbox[1]) if bbox else (0, 0)
+    rows = [[1 if mask.getpixel((x, y)) else 0 for x in range(w)] for y in range(h)]
+    return w, h, xoff, yoff, int(round(font.getlength(ch))), rows
+
+
 def convert_font(ttf_path, size, out):
-    font = ImageFont.truetype(ttf_path, size)
-    ascent, descent = font.getmetrics()
+    if ImageFont is None:
+        font = singe_pure.TTFont(ttf_path, size)
+        ascent, descent = font.metrics()
+        glyph = font.glyph
+    else:
+        font = ImageFont.truetype(ttf_path, size)
+        ascent, descent = font.getmetrics()
+        glyph = lambda ch: _glyph_pil(font, ch)
     entries, bitmap = [], bytearray()
     for c in range(FIRST, LAST + 1):
-        ch = chr(c)
-        mask = font.getmask(ch, mode="1")
-        w, h = mask.size
-        bbox = font.getbbox(ch)  # (x0, y0, x1, y1) relative to origin at top
-        xoff, yoff = (bbox[0], bbox[1]) if bbox else (0, 0)
-        adv = int(round(font.getlength(ch)))
+        w, h, xoff, yoff, adv, rows = glyph(chr(c))
         off = len(bitmap)
         rowbytes = (w + 7) // 8
-        for y in range(h):
+        for bits in rows:
             row = bytearray(rowbytes)
-            for x in range(w):
-                if mask.getpixel((x, y)):
+            for x, v in enumerate(bits):
+                if v:
                     row[x >> 3] |= 0x80 >> (x & 7)
             bitmap += row
         clamp = lambda v, lo, hi: max(lo, min(hi, v))
@@ -169,7 +220,7 @@ def to_s16_stereo_44k(path):
 
 
 def convert_sounds(src, out, man):
-    wavs = sorted(f for f in os.listdir(src) if f.lower().endswith(".wav"))
+    wavs = sorted(f for f in listdir(src) if f.lower().endswith(".wav"))
     if not wavs:
         return
     os.makedirs(os.path.join(out, "snd"), exist_ok=True)
@@ -190,7 +241,7 @@ def main():
     ap.add_argument("--entry", help="entry script (default: <folder>.singe)")
     a = ap.parse_args()
     src = a.src
-    scripts = sorted(f for f in os.listdir(src) if f.lower().endswith(".singe"))
+    scripts = sorted(f for f in listdir(src) if f.lower().endswith(".singe"))
     if not scripts:
         sys.exit("no .singe scripts found")
     entry = a.entry or (os.path.basename(os.path.normpath(src)) + ".singe")
@@ -203,7 +254,7 @@ def main():
     convert_fonts(src, out, scripts, man)
     convert_sounds(src, out, man)
     # Scripts plus the config files they read at boot (e.g. maddog.cfg)
-    cfgs = sorted(f for f in os.listdir(src) if f.lower().endswith(".cfg"))
+    cfgs = sorted(f for f in listdir(src) if f.lower().endswith(".cfg"))
     for s in scripts + cfgs:
         with open(os.path.join(src, s), "rb") as fi, open(os.path.join(out, "lua", s), "wb") as fo:
             fo.write(fi.read())

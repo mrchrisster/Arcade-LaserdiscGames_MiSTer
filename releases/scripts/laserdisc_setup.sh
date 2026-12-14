@@ -238,11 +238,10 @@ def singe_convert(folder, entry, work):
         return None, ("Singe games need singe_engine.bin (from the core's releases) next to this script "
                       "or in the games folder")
     if not os.path.isfile(conv):
-        return None, ("Singe games need convert_singe.py next to this script (not released yet)")
+        return None, "Singe games need convert_singe.py and singe_pure.py next to this script"
     import importlib.util
-    if importlib.util.find_spec("PIL") is None:
-        return None, ("Singe games need Python's Pillow to convert their pictures and fonts. Run this "
-                      "script on a PC (pip install pillow) with --sd pointing at the SD card")
+    if importlib.util.find_spec("PIL") is None and not os.path.isfile(os.path.join(here, "singe_pure.py")):
+        return None, "Singe games need singe_pure.py (or Python's Pillow) next to this script"
     r = subprocess.run([sys.executable, conv, folder, work, "--entry", entry],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
     if r.returncode != 0:
