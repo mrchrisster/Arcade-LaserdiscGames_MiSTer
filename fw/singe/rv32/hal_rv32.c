@@ -18,10 +18,10 @@
 #define STATS        ((volatile uint32_t *)0x20F30000UL)
 #define LOGRING      ((volatile char *)0x20F40000UL)
 #define LOG_LINES    256U
-#define OVL_A        ((uint8_t *)0x20E00000UL)
-#define OVL_B        ((uint8_t *)0x20E20000UL)
-#define HEAP_BASE    ((void *)0x20580000UL)
-#define HEAP_SIZE    0x00880000UL
+#define OVL_A        ((uint8_t *)0x20F80000UL)
+#define OVL_B        ((uint8_t *)0x20FA0000UL)
+#define HEAP_BASE    ((void *)0x20500000UL)   /* engine image + newlib sbrk below */
+#define HEAP_SIZE    0x00A00000UL             /* 10 MB, up to the trace area */
 #define CLK_HZ       40000000U
 #define FRAME_CYC    1334668U        /* 40 MHz / 29.97 */
 
@@ -63,7 +63,11 @@ static uint32_t h_read(uint32_t off, void *buf, uint32_t len)
         while (SD_STATUS & SD_STAT_CPU_BUSY) { }
         uint32_t n = nsec * 512U - in;
         if (n > len - done) n = len - done;
-        for (uint32_t i = 0; i < n; i++) d[done + i] = SD_BUF_BASE[in + i];
+        uint32_t i = 0;
+        if (((in | (uint32_t)(uintptr_t)(d + done)) & 3U) == 0U)   /* word copy when both align */
+            for (; i + 4U <= n; i += 4U)
+                *(uint32_t *)(d + done + i) = SD_BUF_W32[(in + i) >> 2];
+        for (; i < n; i++) d[done + i] = SD_BUF_BASE[in + i];
         done += n;
     }
     return len;
@@ -78,10 +82,13 @@ static void h_log(const char *s)
     STATS[8] = ++log_n;
 }
 
-static void h_disc_search(int32_t f) { (void)f; }
-static void h_disc_play(void) { }
-static void h_disc_pause(void) { }
-static void h_disc_stop(void) { }
+/* The disc: transport ops straight onto ldp_top's direct port (game id 12, PLAYER_DIRECT).
+ * A search raises the usual seek event, which rom->service() turns into an MPEG/Ogg seek. */
+static void ldx(uint32_t op, uint32_t arg) { LD_DIRECT = (op << 17) | (arg & 0x1FFFFU); }
+static void h_disc_search(int32_t f) { ldx(LDX_OP_SEARCH, f < 0 ? 0U : (uint32_t)f); }
+static void h_disc_play(void) { ldx(LDX_OP_PLAY, 0U); }
+static void h_disc_pause(void) { ldx(LDX_OP_STOP, 0U); }
+static void h_disc_stop(void) { ldx(LDX_OP_STOP, 0U); }
 static int32_t h_disc_frame(void) { return (int32_t)(LD_STAT & 0x1FFFFU); }
 
 static uint8_t *h_overlay_back(void) { return back_is_b ? OVL_B : OVL_A; }

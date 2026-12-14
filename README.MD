@@ -94,6 +94,8 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 
 Boards for Astron Belt, Cobra Command, GP World, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
 
+**Singe games (American Laser Games), in progress:** Mad Dog McCree, Mad Dog II, Crime Patrol, Crime Patrol 2: Drug Wars, The Last Bounty Hunter, Space Pirates and Who Shot Johnny Rock? run from their Daphne Singe sets. The core's RV32 runs the game's Lua scripts and drives the disc. On `releases/LaserdiscGames_20261214s.rbf`, Who Shot Johnny Rock? runs its attract mode with video and sound. The crosshair, score and text overlay, gun or mouse input and sound effects are not done yet, so none is playable. Their launchers are in [`releases/Not Working`](releases/Not%20Working). The setup script builds the game `.tar` and needs `releases/scripts/singe_engine.bin` next to it.
+
 ---
 
 ## What you need

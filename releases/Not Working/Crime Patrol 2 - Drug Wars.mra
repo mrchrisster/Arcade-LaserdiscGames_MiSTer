@@ -1,0 +1,39 @@
+<misterromdescription>
+    <name>Crime Patrol 2 - Drug Wars</name>
+    <region>US</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version>Singe</version>
+    <alternative></alternative>
+    <platform></platform>
+    <series>American Laser Games</series>
+    <year>1993</year>
+    <manufacturer>American Laser Games</manufacturer>
+    <category>LaserDisc</category>
+
+    <setname same_dir="1">crimep2</setname>
+    <rbf>LaserdiscGames</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>1</players>
+    <joystick></joystick>
+    <special_controls>lightgun</special_controls>
+    <num_buttons>2</num_buttons>
+
+    <!-- Runs the Daphne Singe edition of the game: there is no game ROM. The core's RV32
+         runs the game's Lua scripts (fw/singe/) from the .tar that laserdisc_setup.sh builds,
+         which must hold singe/engine.bin (releases/scripts/singe_engine.bin).
+         Status: the scripts run and drive the disc; the overlay (crosshair, score, text),
+         gun/mouse input and sound effects are not done yet, so the game cannot be played. -->
+    <!-- GAME-ID byte 0: 0C = Singe. -->
+    <rom index="1">
+        <part>0C 00</part>
+    </rom>
+
+    <remark>Crime Patrol 2 - Drug Wars (American Laser Games), Singe edition</remark>
+    <mratimestamp>20261214000000</mratimestamp>
+</misterromdescription>

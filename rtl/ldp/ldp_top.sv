@@ -34,6 +34,10 @@ module ldp_top
     input             reset_n,
 
     input      [3:0]  player_sel,      // see PLAYER_* below
+    // ---- PLAYER_DIRECT: transport ops straight from the RV32 (Singe engine) ----
+    input             dir_act,         // 1-cyc: apply dir_op/dir_arg
+    input      [3:0]  dir_op,          // OP_* from ldp_bus.svh
+    input      [16:0] dir_arg,
     input             pr8210_555,      // PR-8210 blips come from a 555 (BIT_ONE_US_555)
 
     // ---- parallel / serial byte interface (LD-V1000, PR-7820, LDP-1450) ----
@@ -97,12 +101,14 @@ module ldp_top
     localparam [3:0] PLAYER_LDV1000 = 4'd0,
                      PLAYER_PR7820  = 4'd1,
                      PLAYER_PR8210  = 4'd2,
-                     PLAYER_LDP1450 = 4'd3;
+                     PLAYER_LDP1450 = 4'd3,
+                     PLAYER_DIRECT  = 4'd4;   // no player protocol: Singe drives the transport
 
     wire sel_ldv1000 = (player_sel == PLAYER_LDV1000);
     wire sel_pr7820  = (player_sel == PLAYER_PR7820);
     wire sel_pr8210  = (player_sel == PLAYER_PR8210);
     wire sel_ldp1450 = (player_sel == PLAYER_LDP1450);
+    wire sel_direct  = (player_sel == PLAYER_DIRECT);
 
     // ---- shared mechanism ----
     wire [2:0]  mode;
@@ -115,13 +121,16 @@ module ldp_top
     wire [3:0]  op_ldv,  op_pr78,  op_pr82,  op_sony;
     wire [16:0] arg_ldv, arg_pr78, arg_pr82, arg_sony;
 
-    wire        cmd_action = sel_pr7820  ? act_pr78 :
+    wire        cmd_action = sel_direct  ? dir_act  :
+                             sel_pr7820  ? act_pr78 :
                              sel_pr8210  ? act_pr82 :
                              sel_ldp1450 ? act_sony : act_ldv;
-    wire [3:0]  cmd_op     = sel_pr7820  ? op_pr78  :
+    wire [3:0]  cmd_op     = sel_direct  ? dir_op   :
+                             sel_pr7820  ? op_pr78  :
                              sel_pr8210  ? op_pr82  :
                              sel_ldp1450 ? op_sony  : op_ldv;
-    wire [16:0] cmd_arg    = sel_pr7820  ? arg_pr78 :
+    wire [16:0] cmd_arg    = sel_direct  ? dir_arg  :
+                             sel_pr7820  ? arg_pr78 :
                              sel_pr8210  ? arg_pr82 :
                              sel_ldp1450 ? arg_sony : arg_ldv;
 

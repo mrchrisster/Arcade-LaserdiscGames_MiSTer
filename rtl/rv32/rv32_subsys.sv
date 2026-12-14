@@ -92,6 +92,10 @@ module rv32_subsys #(
     input  wire        pause_cpu,
     input  wire        fb_seek_hold,
     input  wire  [7:0] game_mod,
+    // Direct laserdisc transport ops for Singe (clk_core): MMIO LD_DIRECT 0x0410
+    output reg         ldx_act,
+    output reg   [3:0] ldx_op,
+    output reg  [16:0] ldx_arg,
     input  wire  [1:0] ch_en,
 
     output reg         video_ready,
@@ -589,6 +593,20 @@ module rv32_subsys #(
     // =========================================================================
     reg        rv_hdr_wr_tgl, rv_dma_start_tgl, rv_dma_stop_tgl, rv_cdc_flush_tgl;
     reg        rv_clr_seek_tgl, rv_set_vrdy_tgl, rv_clr_vrdy_tgl;
+    reg        rv_ldx_tgl = 1'b0;
+    reg [20:0] rv_ldx_word = 21'd0;
+    reg  [2:0] c_ldx_sync = 3'd0;
+
+    // LD_DIRECT -> clk_core: the word is written one rv cycle before the toggle flips
+    // and is held until the next write, so it is stable when the synced edge arrives.
+    always @(posedge clk_core) begin
+        c_ldx_sync <= {c_ldx_sync[1:0], rv_ldx_tgl};
+        ldx_act    <= c_ldx_sync[2] ^ c_ldx_sync[1];
+        if (c_ldx_sync[2] ^ c_ldx_sync[1]) begin
+            ldx_op  <= rv_ldx_word[20:17];
+            ldx_arg <= rv_ldx_word[16:0];
+        end
+    end
 
     reg        c_hdr_wr_q, c_dma_start_q, c_dma_stop_q, c_cdc_flush_q;
     reg        c_sd_req_q, c_sd_clr_q, c_clr_seek_q, c_set_vrdy_q, c_clr_vrdy_q;
@@ -846,6 +864,10 @@ module rv32_subsys #(
                         end
 
                         // LD_BOARD_IF
+                        16'h0410: begin   // LD_DIRECT: [20:17] op, [16:0] arg (Singe)
+                            rv_ldx_word <= d_hwdata[20:0];
+                            rv_ldx_tgl  <= ~rv_ldx_tgl;
+                        end
                         16'h0404: begin
                             if (d_hwdata[0]) rv_clr_seek_tgl <= ~rv_clr_seek_tgl;
                             if (d_hwdata[1]) rv_set_vrdy_tgl <= ~rv_set_vrdy_tgl;
