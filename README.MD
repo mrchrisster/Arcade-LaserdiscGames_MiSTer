@@ -1,182 +1,193 @@
-<p align="center">
-  <img src="Useful Information/DragonsLair.png" width="800">
-  <img src="Useful Information/SpaceAce.png" width="800">
-</p>
-
 <h1 align="center">Laserdisc Games FPGA Core</h1>
 
 <p align="center">
-  Arcade hardware implementation for MiSTer FPGA
+  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote and more.
+</p>
+
+<p align="center">
+  <b>Setup takes minutes. Copy your Daphne games onto the SD card, run one script, and play.</b>
 </p>
 
 ---
 
-## Overview
+## Get playing in five steps
 
-FPGA implementation of **Dragon's Lair (1983)** and **Space Ace (1983)**, originally developed and released by Cinematronics.
+You do not convert, rename or edit anything. The core plays the same video and audio sets you use with Daphne or Hypseus, and the **setup script** does the rest: it finds your games, checks they will play, packs each into the single file the core needs, and writes a ready-to-play launcher for every game.
 
-This core targets MiSTer FPGA and aims for accurate gameplay behavior, video timing, and sound reproduction.
+| | Step |
+|---|------|
+| **1** | **Core and launchers.** Copy the newest `.rbf` from [`releases/`](releases) to `/_Arcade/cores` and the `.mra` files to `/_Arcade`. |
+| **2** | **ROMs.** Put the ROM `.zip` files for your games in `/games/mame` ([which ones](#what-you-need)). |
+| **3** | **Your games.** Copy each Daphne game into `/games/LaserdiscGames/`, as a folder (any name) or the `.zip` it came in. |
+| **4** | **The script.** Copy [`laserdisc_setup.sh`](releases/scripts/laserdisc_setup.sh) to `/Scripts`. On the MiSTer, open **Scripts** and run **laserdisc_setup**. |
+| **5** | **Play.** Start a game from **Arcade → _Laserdisc Games**. |
+
+Added a game later? Run the script again. Games it has already packed are skipped.
+
+### What the script does for you
+
+```
+Laserdisc Games setup
+=====================
+Scanning: /media/fat/games/LaserdiscGames
+
+Thayer's Quest.zip  (zip)
+    1 clips, 709.5 MB; unpacked
+
+Thayer's Quest/  ->  Thayer's Quest
+    1 clips, 709.5 MB
+    packing Thayer's Quest.tar ...
+    launcher: _Arcade/_Laserdisc Games/Thayer's Quest.mra (quick boot off)
+
+lair_HD/  ->  Dragon's Lair
+    195 clips, 1.0 GB
+    note: 1 clip(s) have no .ogg audio and play silent (normal for the title slates)
+    packing lair_HD.tar ...
+    launcher: _Arcade/_Laserdisc Games/Dragon's Lair.mra (quick boot on)
+```
+
+- **Recognises your games** from the folder name, the framefile and the clip names. Folders or `.zip` files both work.
+- **Checks before it copies.** If a set will not play, for example a 1080p encode, it says so and why, instead of leaving you with a black screen.
+- **Packs each game** into one uncompressed `.tar` ([why](#why-a-tar)). Nothing is converted or re-encoded.
+- **Writes the launchers** into `/_Arcade/_Laserdisc Games/`, built from the official `.mra` files you installed.
+- **Speeds up Dragon's Lair and Space Ace** so the attract mode starts in about 5 seconds instead of about 30 ([quick boot](#quick-boot)).
+- **Leaves everything else alone.** Your ROMs, your Daphne folders and the core are never modified.
+
+### Good to know
+
+- **Free space:** packing makes one extra copy of each game. For a `.zip`, the unpacked files need room too while it works; they are removed afterwards. Use `--delete-source` to get the originals' space back.
+- **Speed:** on the MiSTer, about 4 minutes per GB (a 1.1 GB game took 3 min 42 s). On a PC it is much faster:
+
+```bash
+bash laserdisc_setup.sh --sd /Volumes/MiSTer_Data      # Linux or macOS with Python 3
+```
+
+| Option | What it does |
+|--------|--------------|
+| `--dry-run` | Check everything and report; write nothing. |
+| `--delete-source` | After a game is packed and verified, delete its folder (or `.zip`). Also settable as `DELETE_SOURCE=yes` at the top of the script. |
+| `--no-quick-boot` | Keep the original start-up wait. |
+| `--games DIR` | Scan this folder instead of `games/LaserdiscGames` and `games/Laser`. |
+
+A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and gets a launcher too.
 
 ---
 
-## Core Information
+## Games
 
-| Field        | Value |
-|--------------|--------|
-| Core Name    | LaserdiscGames |
-| Year         | 1983 |
-| Developer    | Cinematronics |
-| Genre        | LaserDisc |
-| Players      | 1–2 alternating |
+| Game | Year | Maker | Status |
+|------|------|-------|--------|
+| Dragon's Lair | 1983 | Cinematronics | tested on hardware, quick boot |
+| Space Ace | 1983 | Cinematronics | tested on hardware, quick boot |
+| Dragon's Lair II: Time Warp | 1991 | Leland | tested on hardware |
+| Thayer's Quest | 1984 | RDI Video Systems | loads and plays video; gameplay not yet checked |
+| Cliff Hanger | 1983 | Stern | not yet tested |
+| Super Don Quix-ote | 1984 | Universal | not yet tested |
+
+Boards for Astron Belt, Cobra Command, GP World, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
+
+---
+
+## What you need
+
+For each game: **the ROM zip(s)** and **a Daphne video set**.
+
+| Game | ROM zips in `/games/mame` |
+|------|---------------------------|
+| Dragon's Lair | `dlair.zip`, `ldv1000.zip` |
+| Space Ace | `spaceace.zip`, `ldv1000.zip` |
+| Dragon's Lair II | `dlair2.zip` |
+| Thayer's Quest | `thayers.zip`, `ldv1000.zip` |
+| Cliff Hanger | `cliffhgr.zip` |
+| Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` |
+
+ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player.
+
+A **Daphne video set** is the folder you already use with Daphne or Hypseus:
+
+- **A framefile** (`.txt`) listing each clip and the disc frame it starts at, for example `151  dl-slates.m2v`. It must be inside the game folder. Some sets ship it separately (for example `lair_HD_FRAMEFILE.txt`, `ace_hd.txt` or `dlcdrom.TXT` in Daphne's `framefile` folder); copy it in.
+- **The video clips** (`.m2v`), every one the framefile lists. One big file or hundreds of clips both work.
+- **The audio** (`.ogg`), one per clip with the same name (`dls00.vob.m2v` → `dls00.vob.ogg`). A clip without one plays silent; that is normal for the title slates.
+- **The index** (`.dat`, optional), as Daphne writes it. Without it the core scans each clip when it loads it, which is slower.
+
+**Video limits.** MPEG-2, at most 720×576, at NTSC rates (23.976 or 29.97 fps). The common "HD" Daphne sets at 720×480 work. 1440×1080 and 1920×1080 sets do not; the script tells you and skips them. A packed game must be under 4 GB.
+
+### If the script skips a game
+
+| It says | What to do |
+|---------|-----------|
+| `video is 1440x1080 ... the core plays up to 720x576` | Use a standard-definition (for example 720×480) Daphne set. |
+| `has .m2v files but no Daphne framefile` | Copy the set's framefile `.txt` into the game folder. |
+| `clip(s) listed in ... are missing` | The folder is incomplete; copy the missing clips. |
+| `could not tell which game this is` | Rename the folder after the game, for example `Space Ace`. |
+| `no ... launcher in _Arcade` | Install the core's `.mra` files first (step 1). |
+| `not enough free space` | Free some space, or run the script on a PC with `--sd`. |
 
 ---
 
 ## Controls
 
-Default MiSTer gamepad mapping:
+Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 
-| Dragon's Lair |
-| Input | Action |
-|-------|--------|
-| D-Pad / Joystick | Move |
-| A | Sword |
-| B | Not Used |
-| X | Not Used |
-| Y | Not Used |
-| Select | Insert Coin |
-| Start | 1 Player Start |
-| Right Shoulder | 2 Player Start |
-| Left Shoulder | Pause |
+| Game | A | B | X | Y | Start | Right shoulder | Left shoulder |
+|------|---|---|---|---|-------|----------------|---------------|
+| Dragon's Lair | Sword | | | | 1 Player Start | 2 Player Start | Pause |
+| Space Ace | Fire / Energize | Cadet level | Captain level | Space Ace level | 1 Player Start | 2 Player Start | Pause |
+| Dragon's Lair II | Sword | | | Service | 1 Player Start | 2 Player Start | Pause |
+| Thayer's Quest | Choice 1 | Choice 2 | Choice 3 | Choice 4 | Items | Drop Item | Pause |
+| Cliff Hanger | Hand | Foot | | | 1 Player Start | 2 Player Start | Pause |
+| Super Don Quix-ote | Action | | | | 1 Player Start | 2 Player Start | Pause |
 
-| Space Ace |
-| Input | Action |
-|-------|--------|
-| D-Pad / Joystick | Move |
-| A | Fire / Energize |
-| B | Cadet Level Select |
-| X | Captian Level Select |
-| Y | Space Ace Level Select |
-| Select | Insert Coin |
-| Start | 1 Player Start |
-| Right Shoulder | 2 Player Start |
-| Left Shoulder | Pause |
+The D-Pad or joystick moves. Thayer's Quest has a full keypad on the real machine: the four buttons above cover the large numbered choice keys, and a USB keyboard gives you the letter and digit keys.
 
 ---
 
-## Features
+## Quick boot
 
-- Arcade-accurate CPU timing
-- LaserDisc Simulated, but not fully accurate
-- MiSTer-compatible .mra provided
-- Verified ROM definitions with checksums
+On the real machine, Dragon's Lair and Space Ace spend about 30 seconds starting up before the attract mode plays. The launchers the script writes shorten two waits in the game's own start-up code, so the attract starts after about **5 seconds**.
 
----
-
-## ROM Requirements
-
-ROM files are **not included**.
-
-To use this arcade core, you must provide legally obtained ROM files.
-
-To simplify setup:
-
-- `.mra` files are provided in the **Releases** section.
-- The `.mra` specifies all required ROM files along with checksums.
-- The ROM `.zip` filename corresponds to the naming convention used by the MAME project.
-
-For setup instructions and environment configuration, refer to:
-
-MiSTer Arcade ROM guide:  
-https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms
+The change is applied as the ROM loads. Your ROM files are never modified, and it is only applied when your ROM is the exact version the launcher expects. Use `--no-quick-boot` if you want the original behaviour.
 
 ---
 
-## Installation
+## Why a `.tar`?
 
-### Quick setup
+A MiSTer core only sees the files the MiSTer hands it through its file slots, and a launcher can name one file per slot. A set like Dragon's Lair HD has 195 clips with three files each, so the script stores them all in one uncompressed `.tar`. The core reads the framefile inside it and jumps straight to each clip. Nothing is compressed or converted, so the video is exactly what Daphne would play.
 
-1. Copy the core `.rbf` to `/_Arcade/cores` and the `.mra` files to `/_Arcade`.
-2. Put the ROM `.zip` files in `/games/mame` (see the table below).
-3. Copy each Daphne game, as you have it, into `/games/LaserdiscGames/`: either its folder (any folder name) or the `.zip` it came in. The script unpacks zips itself.
-4. Copy [`releases/scripts/laserdisc_setup.sh`](releases/scripts/laserdisc_setup.sh) to `/Scripts` and run **laserdisc_setup** from the MiSTer **Scripts** menu.
-5. Play from **Arcade → _Laserdisc Games**.
+Zips as downloaded are compressed, and a compressed file cannot be jumped around in, so the script unpacks them first.
 
-The script:
+---
 
-- finds each game folder or `.zip` and works out which game it is;
-- checks the video will play on the core;
-- packs the folder into one `.tar` next to it (the core reads one file per game; see below why);
-- writes a ready-to-play launcher to `/_Arcade/_Laserdisc Games/`.
+## Manual setup
 
-Run it again whenever you add a game: games that are already packed are skipped. A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and gets a launcher too.
+You do not need the script. Launch the core from the MiSTer Arcade menu and mount media from the OSD:
 
-Packing copies the game once, so you need free space for one extra copy (for a `.zip`, room for the unpacked files as well while it works; those are removed afterwards). On the MiSTer it takes about 4 minutes per GB (measured: a 1.1 GB game took 3 min 42 s), or run it on a PC (Linux or macOS with Python 3) against the SD card:
+- **Load Video (.m2v/.tar)** (`SC0`): a single `.m2v` elementary stream, or an uncompressed POSIX `.tar` with the Daphne framefile as its first `.txt` file.
+- **Load Audio (.ogg)** (`SC1`): the matching Ogg Vorbis stereo track (automatic for `.tar` files).
+- **Load Index (.dat)** (`SC2`, optional): the Daphne `.m2v.dat` I-frame index (without it the in-FPGA RISC-V controller scans the clip when it loads).
+- **Disc offset:** a standalone `.m2v` is assumed to start at disc frame 150 for Dragon's Lair and 0 for every other game. If your framefile gives a different number, put it in the `.mra` as bytes 3–4 of `<rom index="1">`, little-endian. For example `<part>00 03 00 96 00</part>` sets 150 (`0x0096`). A `.tar` reads it from its own framefile.
 
-```bash
-bash laserdisc_setup.sh --sd /Volumes/MiSTer_Data
+To make a launcher that loads a game on start, add a line like this to an `.mra`:
+
+```xml
+<file type="s" index="0" delay="1" root="games" path="LaserdiscGames/Dragons Lair.tar"/>
 ```
 
-Options:
-
-| Option | What it does |
-|--------|--------------|
-| `--dry-run` | Check and report only; nothing is written. |
-| `--delete-source` | Delete each game folder (or `.zip`) after its `.tar` is packed and verified. You can also set `DELETE_SOURCE=yes` at the top of the script. |
-| `--no-quick-boot` | Keep the original ~30 s start-up wait. |
-| `--games DIR` | Scan this folder instead of `games/LaserdiscGames` and `games/Laser`. |
-
-**Quick boot:** Dragon's Lair and Space Ace normally spend about 30 seconds starting up before the attract mode plays. The launchers the script writes shorten two waits in the game's own start-up code, so the attract starts after about 5 seconds. The change is applied as the ROM loads: your ROM files are never modified. It is only applied when your ROM is the exact version the launcher expects.
-
-### What files you need
-
-For each game you need **the ROM zip(s)** and **a Daphne video set**.
-
-| Game | ROM zips in `/games/mame` | Tested with the setup script |
-|------|---------------------------|------------------------------|
-| Dragon's Lair | `dlair.zip`, `ldv1000.zip` | yes |
-| Space Ace | `spaceace.zip`, `ldv1000.zip` | yes |
-| Dragon's Lair II - Time Warp | `dlair2.zip` | yes |
-| Thayer's Quest | `thayers.zip`, `ldv1000.zip` | packs and loads; gameplay not yet checked |
-| Cliff Hanger | `cliffhgr.zip` | not yet |
-| Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` | not yet |
-
-`ldv1000.zip` is the Pioneer LD-V1000 player's own firmware. Without it the core uses a built-in model of the player; the quick-boot timings above were measured with it.
-
-A Daphne video set is the folder you use with Daphne or Hypseus:
-
-- **A framefile** (`.txt`). It lists each clip and the disc frame it starts at, for example `151  dl-slates.m2v`. It must be inside the game folder. Some sets ship it separately in Daphne's framefile folder (for example `lair_HD_FRAMEFILE.txt` or `ace_hd.txt`); copy it in.
-- **The video clips** (`.m2v`), every one the framefile lists. One big file or hundreds of clips both work.
-- **The audio** (`.ogg`), one per clip, same name as the clip (`dls00.vob.m2v` → `dls00.vob.ogg`). A clip without one plays silent; that is normal for the title slates.
-- **The index** (`.dat`, optional), as Daphne writes it (`dls00.vob.dat`). Without it the core scans the clip when it loads it, which is slower.
-
-The video must be standard definition: MPEG-2, at most 720×576, at NTSC rates (23.976 or 29.97 fps). The common "HD" Daphne sets at 720×480 work. 1440×1080 or 1920×1080 sets do not; the script tells you and skips them. A packed game must be under 4 GB.
-
-### Why a `.tar`?
-
-A MiSTer core only sees the files the MiSTer hands it through its file slots, and a launcher can name one file per slot. A set like Dragon's Lair HD has 195 clips with three files each, so the script stores them all in one uncompressed `.tar`. The core reads the framefile inside it and jumps straight to each clip; nothing is compressed or converted.
-
-### Manual setup
-
-You can still mount media by hand. Launch the core from the MiSTer Arcade menu and use the OSD:
-   - **Load Video (.m2v/.tar)** (`SC0`): Single `.m2v` elementary stream, or uncompressed POSIX `.tar` archive with embedded Daphne `.txt` framefile.
-   - **Load Audio (.ogg)** (`SC1`): Matching Ogg Vorbis stereo audio track (automatic for `.tar` archives).
-   - **Load Index (.dat)** (`SC2`, optional): Pre-built Daphne `.m2v.dat` I-frame index (if omitted, the in-FPGA RISC-V controller automatically runs `mpegscan` on mount).
-   - **Disc offset:** a standalone `.m2v` is assumed to start at disc frame 150 for Dragon's Lair and 0 for every other game. If your Daphne framefile (`<game>.txt`) gives a different number, put it in the MRA as bytes 3–4 of `<rom index="1">`, little-endian. For example, `<part>00 03 00 96 00</part>` sets 150 (`0x0096`). A `.tar` reads it from its own framefile.
-
 ---
 
-## Native `.m2v` + `.ogg` Architecture
+## How it works
 
-This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (Ogg Vorbis) files **100% inside the FPGA `.rbf` on stock MiSTer Main**, with zero `.dlv` transcoding required:
+This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (Ogg Vorbis) files **100% inside the FPGA `.rbf` on stock MiSTer Main**, with zero transcoding:
 
-- **Stripped Hardware MPEG-2 Video Decoder** (`rtl/mpeg2/`): Vendored from `owenb321/MiSTer_DVD` (`mpeg2fpga`), running at `81 MHz` compute / `90 MHz` exclusive DDR3 `ram1` / `27 MHz` pixel output, with a 6-bit hardware **Preroll Skip** controller (`preroll_skip_cnt`) for frame-accurate open-GOP seeks.
+- **Stripped Hardware MPEG-2 Video Decoder** (`rtl/mpeg2/`): vendored from `owenb321/MiSTer_DVD` (`mpeg2fpga`), running at `81 MHz` compute / `90 MHz` exclusive DDR3 `ram1` / `27 MHz` pixel output, with a 6-bit hardware **Preroll Skip** controller (`preroll_skip_cnt`) for frame-accurate open-GOP seeks.
 - **RV32IMC Soft-Core Controller** (`rtl/rv32/`, `fw/`): Hazard3 RV32IMC (`40 MHz` phase-aligned `/2` of `CLK_CORE`, single-cycle `MUL`/`MULH`) on dedicated DDR3 `ram2` (`0x3100_0000+`, completely isolated from `ram1`), running:
   - Daphne's `mpegscan` + `.dat` loader + open-GOP safeguard (`skipped_I < 2 && s_frames_to_skip < 3`)
   - Integer **Tremor** (`libvorbisidec` + `libogg`) feeding a 4096-word 44.1 kHz stereo hardware PCM ring buffer mixed with the arcade board audio
-  - Uncompressed POSIX `.tar` (`ustar`) + Daphne `.txt` multi-file framefile parser (Dragon's Lair II)
+  - Uncompressed POSIX `.tar` (`ustar`) + Daphne `.txt` multi-file framefile parser
   - Hardware `m2v_es_streamer` DMA with Sequence Header replay (`hdr_ram`)
 - **All 7 Arcade Boards Enabled**: Dragon's Lair / Space Ace / Thayer's Quest, Cliff Hanger / Goal To Go (TMS9928A overlay), Super Don Quix-ote, Dragon's Lair II (8088 + SDRAM + LDP-1450 text overlay), M.A.C.H. 3 / Cobra Command / Us vs Them, GP World (sprite ROM arbitrated onto `ram2`), and Astron Belt.
 - **OSD Video Timing**: `HDMI 480p` (59.94 Hz), `CRT 480i` (15.734 kHz interlaced), `CRT 240p` (15.734 kHz progressive), and `Film 24Hz` (23.976 Hz exact).
+- LaserDisc is simulated, but not fully accurate.
 
 ### Building from Source
 
@@ -188,7 +199,7 @@ Run `python build_release.py` to rebuild the RV32IMC firmware (`fw/build_fw.py` 
 
 This project contains **no copyrighted game data**.
 
-Users are responsible for obtaining and using ROM files in accordance with applicable laws.
+Users are responsible for obtaining and using ROM files and video in accordance with applicable laws.
 
 Do not request ROM files in issues or discussions.
 
@@ -200,6 +211,4 @@ Do not request ROM files in issues or discussions.
 - MPEG-2 FPGA decoder & `mem_shim_burst`: `owenb321/MiSTer_DVD` / `mpeg2fpga` (BSD license, see `rtl/LICENSE-MPEG2`)
 - Hazard3 RV32IMC soft-core: Luke Wren (Apache-2.0 license, see `rtl/rv32/hazard3/LICENSE`)
 - Tremor (`libvorbisidec`) & `libogg`: Xiph.Org Foundation (BSD license, see `fw/tremor/COPYING`, `fw/ogg/COPYING`)
-- Original arcade games © Cinematronics / respective rights holders
-
----
+- Original arcade games © Cinematronics and the other respective rights holders
