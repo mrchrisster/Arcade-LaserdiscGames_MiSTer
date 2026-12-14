@@ -771,9 +771,9 @@ void singe_main(const struct singe_hal *hal)
     luaL_register(L, "os", oslib);
     luaL_register(L, "io", iolib);
     open_random(L);
-    /* Collect when the heap grows 30% past the live data (Lua's default is 100%), so the
+    /* Collect continuously (pause 100%; Lua's default is 200%), so the
      * games that re-render text sprites every frame stay inside the fixed heap. */
-    lua_gc(L, LUA_GCSETPAUSE, 130);
+    lua_gc(L, LUA_GCSETPAUSE, 100);
     lua_pop(L, 2);
     lua_pushnil(L); lua_setglobal(L, "loadfile");
     lua_pushnil(L); lua_setglobal(L, "require");
