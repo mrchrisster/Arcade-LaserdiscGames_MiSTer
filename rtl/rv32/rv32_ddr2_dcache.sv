@@ -53,8 +53,17 @@ module rv32_ddr2_dcache #(
     input  wire [23:5] ifill_addr,
     output wire        ifill_beat,
     output wire [63:0] ifill_data,
-    output wire        ifill_done
+    output wire        ifill_done,
+
+    // Overlay line fetch (Singe): one OFILL_BEATS-beat read burst from ofill_qaddr, also on
+    // this port. Real-time (one per display line), so it goes ahead of D and I fills, and
+    // new stores wait while it is requested so the write queue drains for it.
+    input  wire        ofill_req,
+    input  wire [20:0] ofill_qaddr,
+    output wire        ofill_beat,
+    output wire        ofill_done
 );
+    localparam [7:0] OFILL_BEATS = 8'd45;   // 360 bytes
 
     // Physical DDR3 ram2 base: byte 0x3100_0000 -> 64-bit word 29'h0620_0000
     // {8'b00110001, addr[23:3]}
@@ -174,19 +183,24 @@ module rv32_ddr2_dcache #(
     reg [31:0] miss_rdata;
     reg        use_miss_rdata;
     reg        fill_is_i;      // current burst fills the I-cache, not this cache
+    reg        fill_is_o;      // current burst is an overlay line fetch
+    reg  [5:0] ofill_cnt;
+    wire       fill_ext = fill_is_i | fill_is_o;
 
     wire tag_hit = val_q && (tag_q == d_tag);
 
     // Zero-wait read hit in S_IDLE, or registered S_DONE completion
-    assign dph_ready = (fill_is_i && !dph_active) || (state == S_DONE) ||
+    assign dph_ready = (fill_ext && !dph_active) || (state == S_DONE) ||
                        ((state == S_IDLE) && (!dph_active || (!d_write && tag_hit) ||
-                                              (d_write && !wq_full)));
-    wire   wq_push   = (state == S_IDLE) && dph_active && d_write && !wq_full;
+                                              (d_write && !wq_full && !ofill_req)));
+    wire   wq_push   = (state == S_IDLE) && dph_active && d_write && !wq_full && !ofill_req;
     // The DDR3 write port: the current write is taken this cycle, or none is presented
     wire   wr_port_free = !ddr2_we || !ddr2_busy;
     assign ifill_beat = (state == S_FILL_WAIT) && fill_is_i && ddr2_dout_ready;
     assign ifill_data = ddr2_dout;
     assign ifill_done = ifill_beat && (fill_beat == 2'd3);
+    assign ofill_beat = (state == S_FILL_WAIT) && fill_is_o && ddr2_dout_ready;
+    assign ofill_done = ofill_beat && (ofill_cnt == OFILL_BEATS[5:0] - 6'd1);
     wire   d_rd_miss  = dph_active && !d_write && !tag_hit;
 
     wire   wq_pop    = !wq_empty && wr_port_free && (state == S_IDLE) && !ddr2_rd;
@@ -210,7 +224,7 @@ module rv32_ddr2_dcache #(
             ram_wr_addr = {d_idx, d_wrd};
             ram_wr_be   = d_hi32 ? {d_be, 4'b0000} : {4'b0000, d_be};
             ram_wr_data = {dph_wdata, dph_wdata};
-        end else if (state == S_FILL_WAIT && ddr2_dout_ready && !fill_is_i) begin
+        end else if (state == S_FILL_WAIT && ddr2_dout_ready && !fill_ext) begin
             ram_wr_en   = 1'b1;
             ram_wr_addr = {d_idx, fill_beat};
             ram_wr_be   = 8'hFF;
@@ -233,6 +247,8 @@ module rv32_ddr2_dcache #(
             miss_rdata     <= 32'd0;
             use_miss_rdata <= 1'b0;
             fill_is_i      <= 1'b0;
+            fill_is_o      <= 1'b0;
+            ofill_cnt      <= 6'd0;
             ddr2_addr      <= 29'd0;
             ddr2_burstcnt  <= 8'd1;
             ddr2_rd        <= 1'b0;
@@ -289,7 +305,15 @@ module rv32_ddr2_dcache #(
 
             case (state)
                 S_IDLE: begin
-                    if (ifill_req && !d_rd_miss && wq_empty && !ddr2_we && !wq_push) begin
+                    if (ofill_req && wq_empty && !ddr2_we) begin
+                        // Overlay line fetch
+                        ddr2_addr     <= {RAM2_BASE_HI, ofill_qaddr};
+                        ddr2_burstcnt <= OFILL_BEATS;
+                        ddr2_rd       <= 1'b1;
+                        ofill_cnt     <= 6'd0;
+                        fill_is_o     <= 1'b1;
+                        state         <= S_FILL_REQ;
+                    end else if (ifill_req && !d_rd_miss && wq_empty && !ddr2_we && !wq_push) begin
                         // I-cache line fill (a pending D read miss goes first)
                         ddr2_addr     <= {RAM2_BASE_HI, ifill_addr, 2'b00};
                         ddr2_burstcnt <= 8'd4;
@@ -321,7 +345,14 @@ module rv32_ddr2_dcache #(
                 end
 
                 S_FILL_WAIT: begin
-                    if (ddr2_dout_ready && fill_is_i) begin
+                    if (ddr2_dout_ready && fill_is_o) begin
+                        if (ofill_done) begin
+                            fill_is_o <= 1'b0;
+                            state     <= S_IDLE;
+                        end else begin
+                            ofill_cnt <= ofill_cnt + 6'd1;
+                        end
+                    end else if (ddr2_dout_ready && fill_is_i) begin
                         if (fill_beat == 2'd3) begin
                             fill_is_i <= 1'b0;
                             state     <= S_IDLE;

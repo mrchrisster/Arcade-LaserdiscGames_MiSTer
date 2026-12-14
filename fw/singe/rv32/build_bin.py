@@ -13,6 +13,7 @@ GCC, OBJCOPY, SIZE = (PREFIX + t + EXE for t in ("gcc", "objcopy", "size"))
 LIB = os.path.join(HERE, "..", "build", "libsinge.a")
 ELF = os.path.join(HERE, "..", "build", "engine.elf")
 BIN = os.path.join(ROOT, "releases", "scripts", "singe_engine.bin")
+PAD_TO = 256 * 1024   # engine.bin is always this size (the ROM loads up to 1 MB; link.ld allows 512 KB)
 FLAGS = ["-march=rv32imc", "-mabi=ilp32", "-Os", "-ffunction-sections", "-fdata-sections", "-Wall"]
 
 def main():
@@ -24,6 +25,12 @@ def main():
            LIB, "-lm", "-lc", "-lgcc", "-o", ELF]
     subprocess.run(cmd, check=True)
     subprocess.run([OBJCOPY, "-O", "binary", "-j", ".text", "-j", ".data", ELF, BIN], check=True)
+    # Pad to a fixed size: the tar member then keeps its size across engine updates, so a
+    # game .tar can be updated by overwriting this one member in place.
+    img = open(BIN, "rb").read()
+    if len(img) > PAD_TO:
+        sys.exit("engine.bin is %d bytes, over the %d-byte slot" % (len(img), PAD_TO))
+    open(BIN, "wb").write(img + b"\0" * (PAD_TO - len(img)))
     subprocess.run([SIZE, ELF], check=True)
     print("[build_bin] wrote %s (%d bytes)" % (BIN, os.path.getsize(BIN)))
 

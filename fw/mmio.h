@@ -74,6 +74,13 @@
 #define LD_SEEK_FRAME       REG32(0x40000408UL)
 #define LD_LEADER_OVR       REG32(0x4000040CUL)  /* MRA disc-offset override: [16]=valid, [15:0]=frame */
 #define LD_LEADER_OVR_VALID (1U << 16)
+#define LD_CLIP_END         REG32(0x40000414UL)  /* last disc frame of the loaded clip (0 = unknown) */
+#define SINGE_MOUSE         REG32(0x40000418UL)  /* wrapping PS/2 delta sums: [27:16] Y (up +), [11:0] X */
+#define SINGE_BTN           REG32(0x4000041CUL)  /* [18:16] mouse M/R/L, [15:0] MiSTer joystick 0 */
+#define OVL_CTRL            REG32(0x40000424UL)  /* w: [0] enable, [1] front buffer (0 = A, 1 = B)
+                                                  * r: [15:8] field counter, [2] buffer shown, [1:0] as written */
+#define OVL_PAL             REG32(0x40000428UL)  /* w: [31:24] palette index, [23:0] RGB */
+#define SINGE_ANALOG        REG32(0x40000420UL)  /* joystick 0 left stick: Y [15:8], X [7:0], -127..127 */
 #define LD_DIRECT           REG32(0x40000410UL)  /* Singe: [20:17] transport op, [16:0] arg */
 #define LDX_OP_SEARCH       1U
 #define LDX_OP_PLAY         2U
@@ -96,6 +103,8 @@
 #define AUD_STAT            REG32(0x40000500UL)
 #define AUD_CTRL            REG32(0x40000504UL)
 #define AUD_DATA            REG32(0x40000508UL)
+#define SFX_DATA            REG32(0x4000050CUL)  /* Singe effects: push one stereo sample, [31:16] R [15:0] L */
+#define SFX_LEVEL           REG32(0x40000510UL)  /* samples queued in the effects FIFO (0..2047) */
 
 #define AUD_STAT_FULL       (1U << 13)
 #define AUD_STAT_PRIMED     (1U << 14)

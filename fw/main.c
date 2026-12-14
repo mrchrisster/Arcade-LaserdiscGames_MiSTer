@@ -272,6 +272,18 @@ static void configure_game_defaults(void)
 }
 
 /* Activate a specific tar segment (video index + audio stream). */
+/* Tell the transport the loaded clip's last disc frame, so its stop tail (the picture
+ * running on after PLAY->STOP) never decodes past the end of the .m2v. */
+static void set_clip_end(void)
+{
+    uint32_t frames = g_uses_fields ? (g_total_pics >> 1) : g_total_pics;
+    uint32_t disc_fpks = g_disc_2997 ? 29970U : 23976U;
+    if (g_mpeg_fpks != 0U && g_mpeg_fpks != disc_fpks)
+        frames = (uint32_t)(((uint64_t)frames * disc_fpks) / g_mpeg_fpks);
+    int32_t end = g_disc_leader + (int32_t)frames - 1;
+    LD_CLIP_END = (frames != 0U && end > 0) ? ((uint32_t)end & 0x1FFFFU) : 0U;
+}
+
 static void activate_tar_segment(const tar_seg_t *seg, int seg_idx, int fresh)
 {
     MPEG_CMD = MPEG_CMD_DMA_STOP;
@@ -293,6 +305,7 @@ static void activate_tar_segment(const tar_seg_t *seg, int seg_idx, int fresh)
         run_mpegscan_at(g_m2v_base, g_m2v_size);
     }
     g_indexed = (g_total_pics > 0U) ? 1U : 0U;
+    set_clip_end();
     uint32_t idx_ms = ((uint32_t)(SYS_MTIME_LO - t_idx) / 40000U) & 0xFFFFU;
     trace_put(TR_MOUNT, g_total_pics, (uint32_t)g_disc_leader,
               (idx_ms << 16) | (g_uses_fields << 1) | dat_ok,
@@ -350,6 +363,7 @@ static void handle_video_mount(void)
     }
 
     g_indexed = (g_total_pics > 0U) ? 1U : 0U;
+    set_clip_end();
     trace_put(TR_MOUNT, g_total_pics, (uint32_t)g_disc_leader, (g_uses_fields << 1) | dat_ok,
               g_m2v_size, 0U, (g_disc_2997 << 31) | g_mpeg_fpks);
     SYS_DBG_SCRATCH = 0x5A000000U | (g_total_pics & 0x00FFFFFFU);

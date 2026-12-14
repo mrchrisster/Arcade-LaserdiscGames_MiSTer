@@ -72,6 +72,7 @@ module ldp_top
     output      [3:0] dbg_flags,
     input       [3:0] post_seek_frames,
     input       [3:0] stop_tail_frames,   // video run-on after PLAY->STOP (see ldp_transport)
+    input      [16:0] clip_end_frame,     // clamps it to the loaded clip's last frame (0 = no clamp)
     input             disc_2997,       // .dlv encode rate -> transport film tick
     input      [16:0] park_frame,      // disc's first content frame; 0 = rest at frame 1
     input             status_rd,       // 1-cyc at the END of a CPU status read
@@ -141,7 +142,7 @@ module ldp_top
         .mode(mode), .curr_frame(curr_frame),
         .search_busy(search_busy), .search_done(search_done), .autostop_done(autostop_done),
         .field_phase(field_phase), .frame_tick(frame_tick), .film_tick(film_tick),
-        .pause(pause), .disc_hold(disc_hold), .post_seek_frames(post_seek_frames), .stop_tail_frames(stop_tail_frames),
+        .pause(pause), .disc_hold(disc_hold), .post_seek_frames(post_seek_frames), .stop_tail_frames(stop_tail_frames), .clip_end_frame(clip_end_frame),
         .disc_2997(disc_2997), .park_frame(park_frame),
         .search_cmd_o(search_cmd_o), .seek_target_o(seek_target_o), .play_end_o(play_end_o), .playing(playing), .disc_moving_o(disc_moving),
         .dbg_seek_frame(dbg_seek_frame),

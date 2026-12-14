@@ -249,6 +249,8 @@ wire  [7:0] ioctl_dout;
 wire  [7:0] ioctl_din;
 
 wire [15:0] joystick_0, joystick_1;
+wire [15:0] joy_analog_0;     // left stick / lightgun as analog: Y [15:8], X [7:0], -127..127
+wire [24:0] ps2_mouse;        // [24] toggles per packet, [7:0] status, [15:8] dX, [23:16] dY
 wire [15:0] joy = joystick_0 | joystick_1;
 
 wire [21:0] gamma_bus;
@@ -301,6 +303,8 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
+	.joystick_l_analog_0(joy_analog_0),
+	.ps2_mouse(ps2_mouse),
 	.ps2_key(ps2_key),
 
 	// SD block-mount slots 0..2 -> rv32_subsys (all CLK_CORE, no CDC)
@@ -683,9 +687,13 @@ wire        sdq_op_g     = sdq_ovl_opaque   & brd[BRD_SDQ];
 wire        m3_op_g      = m3_ovl_opaque    & brd[BRD_MACH3];
 wire        gpw_op_g     = gpw_ovl_opaque   & brd[BRD_GPW];
 wire        ast_op_g     = ast_ovl_opaque   & brd[BRD_AST];
-wire [23:0] ovl_bus_rgb    = d2_lit_g ? 24'hFFFFFF : sdq_op_g ? sdq_ovl_rgb : gpw_op_g ? gpw_ovl_rgb :
+wire [23:0] singe_ovl_rgb;     // Singe overlay plane, scanned by rv32_subsys (singe_overlay.sv)
+wire        singe_ovl_opaque;
+wire        sg_op_g      = singe_ovl_opaque & brd[BRD_SINGE];
+wire [23:0] ovl_bus_rgb    = sg_op_g ? singe_ovl_rgb :
+                             d2_lit_g ? 24'hFFFFFF : sdq_op_g ? sdq_ovl_rgb : gpw_op_g ? gpw_ovl_rgb :
                              ast_op_g ? ast_ovl_rgb : m3_op_g  ? m3_ovl_rgb : ovl_rgb;
-wire        ovl_bus_opaque = d2_lit_g | cliff_op_g | sdq_op_g | m3_op_g | gpw_op_g | ast_op_g;
+wire        ovl_bus_opaque = d2_lit_g | cliff_op_g | sdq_op_g | m3_op_g | gpw_op_g | ast_op_g | sg_op_g;
 
 // DIP switches arrive from the OSD via ioctl index 254.  dsw[7:0] = DSW1 (AY port A),
 // dsw[15:8] = DSW2 (AY port B).
@@ -914,6 +922,31 @@ chip_pool_pkg::ldp_i_t sg_ldp_0_i;
 chip_pool_pkg::ldp_o_t ldp_0_o;
 // Singe: no player protocol; the RV32 puts transport ops on ldp_top's direct port (ldx_*).
 wire        ldx_act;
+wire [16:0] rv_clip_end;   // last disc frame of the loaded clip, from the RV32 (clamps the stop tail)
+
+// ---- Singe gun / mouse / pad input (read by the RV32 Singe engine) ----
+// Raw only: the engine (fw/singe/rv32/hal_rv32.c) turns it into a crosshair position, so
+// sensitivity and mapping can change without an FPGA build.
+//  - mouse: wrapping 12-bit sums of the PS/2 X/Y deltas (Y up-positive, as PS/2 sends it)
+//  - analog: joystick 0 left stick, Y [15:8] X [7:0], -127..127. MiSTer lightguns (GunCon 2,
+//    Sinden, Wiimote...) arrive here as an absolute, calibrated screen position.
+reg [11:0] sg_mx_acc = 12'd0, sg_my_acc = 12'd0;
+reg        sg_mtog = 1'b0;
+always @(posedge CLK_CORE) begin
+    sg_mtog <= ps2_mouse[24];
+    if (sg_mtog != ps2_mouse[24]) begin
+        sg_mx_acc <= sg_mx_acc + {{4{ps2_mouse[4]}}, ps2_mouse[15:8]};
+        sg_my_acc <= sg_my_acc + {{4{ps2_mouse[5]}}, ps2_mouse[23:16]};
+    end
+end
+wire [31:0] singe_pos = {4'd0, sg_my_acc, 4'd0, sg_mx_acc};
+// Pad bits in the core's J1 order, with the keyboard keys every board shares OR'd in:
+// arrows, Ctrl (fire), Left Shift (reload), 9 (options), 5 (coin), 1 / 2 (start), P (pause).
+wire [15:0] singe_pad = joystick_0 |
+    {4'd0, btn_pause, btn_2p_start, btn_1p_start, btn_coin1, btn_service, 1'b0, btn_fire2, btn_fire,
+     btn_up, btn_down, btn_left, btn_right};
+wire [31:0] singe_btn = {13'd0, ps2_mouse[2:0], singe_pad};
+wire [31:0] singe_ana = {16'd0, joy_analog_0};
 wire  [3:0] ldx_op;
 wire [16:0] ldx_arg;
 assign sg_ldp_0_i.player_sel = 4'd4;                       // PLAYER_DIRECT
@@ -962,7 +995,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .post_seek_frames(ldp_0_i.post_seek_frames), .disc_2997(ldp_0_i.disc_2997),
     // Dragon's Lair / Space Ace stop at a clip's end and expect its last picture on screen
     // (death scenes close an iris); the MPEG picture trails the disc by ~4 frames.
-    .stop_tail_frames(stop_tail_eff),
+    .stop_tail_frames(stop_tail_eff), .clip_end_frame(rv_clip_end),
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
@@ -1893,6 +1926,16 @@ rv32_subsys #(
     .pause_cpu                (pause_cpu),
     .fb_seek_hold             (fb_seek_hold),
     .game_mod                 (game_mod),
+    .clip_end                 (rv_clip_end),
+    .singe_pos                (singe_pos),
+    .singe_btn                (singe_btn),
+    .singe_ana                (singe_ana),
+    .ovl_hraw                 (rr_hpos[9:0]),
+    .ovl_ce_pix               (rr_ce_pix),
+    .ovl_sy                   (ovl_sy[7:0]),
+    .ovl_sy_nx                (ovl_sy_nx[7:0]),
+    .singe_ovl_rgb            (singe_ovl_rgb),
+    .singe_ovl_opaque         (singe_ovl_opaque),
     .ldx_act                  (ldx_act),
     .ldx_op                   (ldx_op),
     .ldx_arg                  (ldx_arg),

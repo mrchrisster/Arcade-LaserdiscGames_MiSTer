@@ -23,6 +23,10 @@
     <joystick></joystick>
     <special_controls>lightgun</special_controls>
     <num_buttons>2</num_buttons>
+    <!-- Aim with a mouse, a MiSTer lightgun (GunCon 2, Sinden, Wiimote: they arrive as the
+         left analog stick, absolute) or the D-pad. Button 4 opens the game's options menu;
+         "Reload: On Borders" there lets a lightgun reload by aiming off screen. -->
+    <buttons names="Fire,Reload,-,Options,Coin,Start 1P,Start 2P,Pause" default="A,B,X,Y,Select,Start,R,L"/>
 
     <!-- Runs the Daphne Singe edition of the game: there is no game ROM. The core's RV32
          runs the game's Lua scripts (fw/singe/) from the .tar that laserdisc_setup.sh builds,

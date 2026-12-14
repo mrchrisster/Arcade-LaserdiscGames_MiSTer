@@ -38,6 +38,7 @@ module ldp_transport
     input             disc_hold,        // video path priming; freezes motion, not the phase
     input      [3:0]  post_seek_frames, // MRA-tunable tail drain length
     input      [3:0]  stop_tail_frames, // picture keeps running this many film ticks after PLAY->STOP
+    input      [16:0] clip_end_frame,   // last disc frame of the clip now loaded (0 = unknown: no stop tail)
     input             disc_2997,        // .dlv encode rate: 1 = 29.97 fps, 0 = 23.976
     input      [16:0] park_frame,       // disc's first content frame; 0 = rest at frame 1
 
@@ -67,6 +68,15 @@ module ldp_transport
     // death scenes cut off with the iris half closed. After PLAY->STOP the video keeps
     // running for stop_tail_frames film ticks while curr_frame (what the game polls) stays put.
     reg  [3:0]  stop_tail_cnt;
+    // Only for a stop at the END of a clip (within stop_tail_frames + 2 of its last frame) and
+    // never past that last picture: the ROM often stops just 1-2 frames before it, and running
+    // further decodes past the end of the .m2v. Mid-clip stops (DL's move-decision points,
+    // hundreds of frames from the end) freeze at once, as a real player does -- a run-on there
+    // put the picture ahead of the disc. Unknown clip end (0): no tail.
+    wire [16:0] tail_room = (clip_end_frame > curr_frame) ? (clip_end_frame - curr_frame) : 17'd0;
+    wire [3:0]  stop_tail_now =
+        (clip_end_frame == 17'd0 || tail_room > {13'd0, stop_tail_frames} + 17'd2) ? 4'd0 :
+        (tail_room < {13'd0, stop_tail_frames}) ? tail_room[3:0] : stop_tail_frames;
     reg  [16:0] skip_frame;
     reg         skip_land;     // SKIP target lands next cycle, after its search_cmd_o pulse
 
@@ -190,7 +200,7 @@ module ldp_transport
                     mode <= M_STOP;
                     stop_valid <= 1'b0;
                     autostop_done <= 1'b1;
-                    stop_tail_cnt <= stop_tail_frames;
+                    stop_tail_cnt <= stop_tail_now;
                 end
             end
             if (film_tick && stop_tail_cnt != 4'd0 && mode != M_PLAY)
@@ -286,7 +296,7 @@ module ldp_transport
                         play_speed_q4 <= cmd_arg[4:0]; speed_acc <= 2'd0;
                     end
                     OP_STOP: begin
-                        if (mode == M_PLAY && play_speed_q4 != 5'd0) stop_tail_cnt <= stop_tail_frames;
+                        if (mode == M_PLAY && play_speed_q4 != 5'd0) stop_tail_cnt <= stop_tail_now;
                         mode <= M_STOP;
                     end
                     OP_PARK: begin

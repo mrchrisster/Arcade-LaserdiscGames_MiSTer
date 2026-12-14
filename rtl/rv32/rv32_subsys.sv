@@ -92,6 +92,19 @@ module rv32_subsys #(
     input  wire        pause_cpu,
     input  wire        fb_seek_hold,
     input  wire  [7:0] game_mod,
+    // Singe overlay plane: scanned through the shared board-overlay path (clk_core)
+    input  wire  [9:0] ovl_hraw,
+    input  wire        ovl_ce_pix,
+    input  wire  [7:0] ovl_sy,
+    input  wire  [7:0] ovl_sy_nx,
+    output wire [23:0] singe_ovl_rgb,
+    output wire        singe_ovl_opaque,
+    // Singe gun/mouse input (clk_core; sampled in clk_rv, bits only need to be stable per read)
+    input  wire [31:0] singe_pos,   // MMIO 0x0418: mouse delta sums, [27:16] Y, [11:0] X (wrapping)
+    input  wire [31:0] singe_btn,   // MMIO 0x041C: [18:16] mouse M/R/L, [15:0] MiSTer joystick 0
+    input  wire [31:0] singe_ana,   // MMIO 0x0420: joystick 0 left stick, Y [15:8], X [7:0]
+    // Last disc frame of the loaded clip (clk_core, quasi-static): MMIO LD_CLIP_END 0x0414
+    output reg  [16:0] clip_end,
     // Direct laserdisc transport ops for Singe (clk_core): MMIO LD_DIRECT 0x0410
     output reg         ldx_act,
     output reg   [3:0] ldx_op,
@@ -349,6 +362,9 @@ module rv32_subsys #(
     wire        ic_fill_beat;
     wire [63:0] ic_fill_data;
     wire        ic_fill_done;
+    wire        ov_fill_req;        // Singe overlay line fetch (singe_overlay, section 5c)
+    wire [20:0] ov_fill_qaddr;
+    wire        ov_fill_beat, ov_fill_done;
     wire        ddr_dph_ready;
     wire [31:0] ddr_dph_rdata;
 
@@ -381,7 +397,46 @@ module rv32_subsys #(
         .ifill_addr      (ic_fill_addr),
         .ifill_beat      (ic_fill_beat),
         .ifill_data      (ic_fill_data),
-        .ifill_done      (ic_fill_done)
+        .ifill_done      (ic_fill_done),
+
+        .ofill_req       (ov_fill_req),
+        .ofill_qaddr     (ov_fill_qaddr),
+        .ofill_beat      (ov_fill_beat),
+        .ofill_done      (ov_fill_done)
+    );
+
+    // =========================================================================
+    // 5c. Singe overlay plane (MMIO OVL_CTRL 0x0424, OVL_PAL 0x0428)
+    // =========================================================================
+    reg         ovl_enable, ovl_front;
+    reg         ovl_pal_we;
+    reg   [7:0] ovl_pal_idx;
+    reg  [23:0] ovl_pal_rgb;
+    wire        ovl_shown;
+    wire  [7:0] ovl_field_cnt;
+
+    singe_overlay u_singe_ovl (
+        .clk_rv      (clk_rv),
+        .rst_rv      (rst_rv),
+        .enable      (ovl_enable),
+        .front       (ovl_front),
+        .pal_we      (ovl_pal_we),
+        .pal_idx     (ovl_pal_idx),
+        .pal_rgb     (ovl_pal_rgb),
+        .shown       (ovl_shown),
+        .field_cnt   (ovl_field_cnt),
+        .ofill_req   (ov_fill_req),
+        .ofill_qaddr (ov_fill_qaddr),
+        .ofill_beat  (ov_fill_beat),
+        .ofill_data  (DDRAM2_DOUT),
+        .ofill_done  (ov_fill_done),
+        .clk_core    (clk_core),
+        .hraw        (ovl_hraw),
+        .ce_pix      (ovl_ce_pix),
+        .sy          (ovl_sy),
+        .sy_nx       (ovl_sy_nx),
+        .rgb         (singe_ovl_rgb),
+        .opaque      (singe_ovl_opaque)
     );
 
     assign d_hready = (dph_vld && dph_sel[2]) ? ddr_dph_ready : 1'b1;
@@ -524,9 +579,32 @@ module rv32_subsys #(
         .underrun     (aud_underrun),
         .play_en      (ld_playing && !fb_seek_hold && !pause_cpu),
         .ch_en        (ch_en),
-        .pcm_l        (pcm_l),
-        .pcm_r        (pcm_r)
+        .pcm_l        (disc_pcm_l),
+        .pcm_r        (disc_pcm_r)
     );
+
+    // Singe sound effects (MMIO SFX_DATA 0x050C, level in AUD_STAT2 0x0510): their own
+    // FIFO, which plays over still frames too, summed with the disc audio here.
+    wire signed [15:0] disc_pcm_l, disc_pcm_r, sfx_l, sfx_r;
+    wire        [11:0] sfx_level;
+    reg                sfx_wr;
+    reg         [31:0] sfx_wr_data;
+
+    rv32_sfx_fifo #(.CLK_HZ(CORE_CLK_HZ / 2), .SAMPLE_HZ(44_100)) u_sfx_fifo (
+        .clk     (clk_rv),
+        .reset   (rst_rv),
+        .wr_en   (sfx_wr),
+        .wr_data (sfx_wr_data),
+        .pause   (pause_cpu),
+        .level   (sfx_level),
+        .pcm_l   (sfx_l),
+        .pcm_r   (sfx_r)
+    );
+
+    wire signed [16:0] mix_l = disc_pcm_l + sfx_l;
+    wire signed [16:0] mix_r = disc_pcm_r + sfx_r;
+    assign pcm_l = (mix_l > 17'sd32767) ? 16'sd32767 : (mix_l < -17'sd32768) ? -16'sd32768 : mix_l[15:0];
+    assign pcm_r = (mix_r > 17'sd32767) ? 16'sd32767 : (mix_r < -17'sd32768) ? -16'sd32768 : mix_r[15:0];
 
     // =========================================================================
     // 8. CDC: clk_rv (40 MHz) <-> clk_dec (81 MHz) for MPEG_CTRL
@@ -596,6 +674,11 @@ module rv32_subsys #(
     reg        rv_ldx_tgl = 1'b0;
     reg [20:0] rv_ldx_word = 21'd0;
     reg  [2:0] c_ldx_sync = 3'd0;
+    reg [16:0] rv_clip_end = 17'd0, c_clip_end_s = 17'd0;
+    always @(posedge clk_core) begin
+        c_clip_end_s <= rv_clip_end;   // written seconds before it matters; two stages settle it
+        clip_end     <= c_clip_end_s;
+    end
 
     // LD_DIRECT -> clk_core: the word is written one rv cycle before the toggle flips
     // and is held until the next write, so it is stable when the synced edge arrives.
@@ -763,6 +846,8 @@ module rv32_subsys #(
     always @(posedge clk_rv) begin
         dcache_inv_all <= 1'b0;
         icache_inv_all <= 1'b0;
+        ovl_pal_we     <= 1'b0;
+        sfx_wr         <= 1'b0;
 
         if (rst_rv) begin
             mtime              <= 64'd0;
@@ -804,6 +889,8 @@ module rv32_subsys #(
             rv_aud_wr_data     <= 32'd0;
             rv_aud_flush_tgl   <= 1'b0;
             rv_aud_clr_ur_tgl  <= 1'b0;
+            ovl_enable         <= 1'b0;
+            ovl_front          <= 1'b0;
         end else begin
             mtime <= mtime + 64'd1;
 
@@ -864,6 +951,16 @@ module rv32_subsys #(
                         end
 
                         // LD_BOARD_IF
+                        16'h0414: rv_clip_end <= d_hwdata[16:0];   // LD_CLIP_END
+                        16'h0424: begin                             // OVL_CTRL
+                            ovl_enable <= d_hwdata[0];
+                            ovl_front  <= d_hwdata[1];
+                        end
+                        16'h0428: begin                             // OVL_PAL: [31:24] index, [23:0] RGB
+                            ovl_pal_we  <= 1'b1;
+                            ovl_pal_idx <= d_hwdata[31:24];
+                            ovl_pal_rgb <= d_hwdata[23:0];
+                        end
                         16'h0410: begin   // LD_DIRECT: [20:17] op, [16:0] arg (Singe)
                             rv_ldx_word <= d_hwdata[20:0];
                             rv_ldx_tgl  <= ~rv_ldx_tgl;
@@ -884,6 +981,10 @@ module rv32_subsys #(
                         16'h0508: begin
                             rv_aud_wr_data <= d_hwdata;
                             rv_aud_wr_tgl  <= ~rv_aud_wr_tgl;
+                        end
+                        16'h050C: begin                             // SFX_DATA
+                            sfx_wr      <= 1'b1;
+                            sfx_wr_data <= d_hwdata;
                         end
                         default: ;
                     endcase
@@ -916,8 +1017,13 @@ module rv32_subsys #(
                 16'h0400: mmio_rdata = {game_mod, 3'd0, fb_seek_hold, pause_cpu, ld_playing, seek_pending, ld_curr_frame};
                 16'h0408: mmio_rdata = {15'd0, seek_frame_lat};
                 16'h040C: mmio_rdata = {15'd0, ld_leader_ovr};
+                16'h0418: mmio_rdata = singe_pos;
+                16'h041C: mmio_rdata = singe_btn;
+                16'h0420: mmio_rdata = singe_ana;
+                16'h0424: mmio_rdata = {16'd0, ovl_field_cnt, 5'd0, ovl_shown, ovl_front, ovl_enable};
 
                 16'h0500: mmio_rdata = {16'd0, aud_underrun, aud_primed, aud_full, aud_level};
+                16'h0510: mmio_rdata = {20'd0, sfx_level};
 
                 default:  mmio_rdata = 32'd0;
             endcase

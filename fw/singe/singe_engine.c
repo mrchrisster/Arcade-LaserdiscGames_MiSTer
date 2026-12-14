@@ -267,10 +267,41 @@ static uint8_t *ovl_front;      /* last buffer shown (for scripts that do not cl
 static int ovl_fresh;           /* back buffer prepared (cleared or copied) this update */
 static uint8_t fg_index = 255, bg_index = 0;
 
+/* Dirty rectangles per overlay buffer. On the core the buffers live in DDR behind a
+ * write-through cache, where clearing all 86 KB every update cost over 40% of a frame;
+ * overlayClear now clears only what was drawn into that buffer since its last clear. */
+#define MAXDIRTY 48
+typedef struct { uint8_t *buf; int n, full; int16_t r[MAXDIRTY][4]; } dirty_t;
+static dirty_t dirt[2];
+static dirty_t *dirty_of(uint8_t *b)
+{
+    for (int i = 0; i < 2; i++) if (dirt[i].buf == b) return &dirt[i];
+    for (int i = 0; i < 2; i++) if (!dirt[i].buf) { dirt[i].buf = b; return &dirt[i]; }
+    dirt[0].buf = b; dirt[0].full = 1;   /* a third buffer: forget, clear it all next time */
+    return &dirt[0];
+}
+static void dirty_mark(int x0, int y0, int x1, int y1)   /* half-open */
+{
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > OVW) x1 = OVW;
+    if (y1 > OVH) y1 = OVH;
+    if (x0 >= x1 || y0 >= y1) return;
+    dirty_t *d = dirty_of(ovl);
+    if (d->full) return;
+    if (d->n == MAXDIRTY) { d->full = 1; return; }
+    d->r[d->n][0] = (int16_t)x0; d->r[d->n][1] = (int16_t)y0;
+    d->r[d->n][2] = (int16_t)x1; d->r[d->n][3] = (int16_t)y1;
+    d->n++;
+}
+
 static void ovl_prepare(void)
 {
     if (ovl_fresh) return;
-    if (ovl_front && ovl_front != ovl) memcpy(ovl, ovl_front, OVW * OVH);
+    if (ovl_front && ovl_front != ovl) {
+        memcpy(ovl, ovl_front, OVW * OVH);
+        dirty_of(ovl)->full = 1;
+    }
     ovl_fresh = 1;
 }
 static uint8_t nearest(int r, int g, int b)
@@ -296,6 +327,7 @@ static void blit(const sprite_t *s, int x, int y)
     int x1 = s->w, y1 = s->h;
     if (x + x1 > OVW) x1 = OVW - x;
     if (y + y1 > OVH) y1 = OVH - y;
+    dirty_mark(x + x0, y + y0, x + x1, y + y1);
     for (int r = y0; r < y1; r++) {
         const uint8_t *src = s->px + r * s->w;
         uint8_t *dst = ovl + (y + r) * OVW + x;
@@ -398,7 +430,16 @@ static int l_noop(lua_State *l) { (void)l; return 0; }
 static int l_overlayClear(lua_State *l)
 {
     (void)l;
-    memset(ovl, bg_index, OVW * OVH);
+    dirty_t *d = dirty_of(ovl);
+    if (bg_index != 0 || d->full) {
+        memset(ovl, bg_index, OVW * OVH);
+        d->full = (bg_index != 0);      /* all of it is non-transparent now */
+    } else {
+        for (int i = 0; i < d->n; i++)
+            for (int y = d->r[i][1]; y < d->r[i][3]; y++)
+                memset(ovl + y * OVW + d->r[i][0], 0, (size_t)(d->r[i][2] - d->r[i][0]));
+    }
+    d->n = 0;
     ovl_fresh = 1;
     return 0;
 }
@@ -492,7 +533,9 @@ static int l_fontPrint(lua_State *l)
 {
     if (curfont < 0 || !nums(l, 2) || !lua_isstring(l, 3)) return 0;
     ovl_prepare();
-    text_draw(&fonts[curfont], luaL_checkstring(l, 3), argi(l, 1), argi(l, 2), ovl, OVW, OVH, fg_index);
+    int tx = argi(l, 1), ty = argi(l, 2);
+    int tw = text_draw(&fonts[curfont], luaL_checkstring(l, 3), tx, ty, ovl, OVW, OVH, fg_index);
+    dirty_mark(tx - 8, ty - 8, tx + tw + 8, ty + fonts[curfont].line_h + 8);   /* glyph offsets */
     return 0;
 }
 static int l_fontToSprite(lua_State *l)

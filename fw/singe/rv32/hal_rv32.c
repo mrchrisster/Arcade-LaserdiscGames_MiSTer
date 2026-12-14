@@ -1,12 +1,13 @@
 /*
  * hal_rv32.c — singe_hal for the MiSTer core's RV32, linked into engine.bin.
  *
- * Milestone A: tar access, timing and logging are real; the disc, overlay scan-out,
- * PCM mixing and input are stubs. Statistics go to a block in the trace area so they
+ * Tar access, timing, logging, the disc, the overlay plane, input and sound effects are
+ * all real. Statistics go to a block in the trace area so they
  * can be read from the HPS at physical 0x31F30000 (RV32 0x20F30000):
  *   w0 'SGST'  w1 state (1 loading, 2 running, 0xDEAD returned)  w2 load ms
  *   w3 frames  w4 avg engine cycles/frame (last 64)  w5 max cycles  w6 max since last read
  *   w7 heap high water (bytes, if the engine reports it; else 0)  w8 log lines
+ *   w9 crosshair y<<16 | x  w10 raw SINGE_BTN
  * Log text: ring of 64-byte lines at 0x20F40000 (256 lines), line n at n % 256.
  */
 #include <stdint.h>
@@ -26,6 +27,7 @@
 #define FRAME_CYC    1334668U        /* 40 MHz / 29.97 */
 
 static const struct singe_rom_api *rom;
+static void sfx_pump(void);
 static uint32_t log_n, frames, t_next, t_work, cyc_sum, cyc_max, hist[64];
 static int back_is_b;
 static uint32_t t_start;
@@ -91,9 +93,36 @@ static void h_disc_pause(void) { ldx(LDX_OP_STOP, 0U); }
 static void h_disc_stop(void) { ldx(LDX_OP_STOP, 0U); }
 static int32_t h_disc_frame(void) { return (int32_t)(LD_STAT & 0x1FFFFU); }
 
-static uint8_t *h_overlay_back(void) { return back_is_b ? OVL_B : OVL_A; }
-static void h_overlay_flip(void) { back_is_b = !back_is_b; }
-static void h_set_palette(const uint8_t rgb[768]) { (void)rgb; }
+/* The overlay plane (rtl/rv32/singe_overlay.sv) scans one of the two buffers; a flip takes
+ * effect at the top of the next field. flip only requests it and returns; the next
+ * overlay_back() waits until the hardware has switched, so the engine never draws into the
+ * buffer still on screen. A frame is longer than a field, so that wait is normally already
+ * over (it is timed: no video sync, e.g. mid-seek, must not stall the game). */
+static int flip_pending;
+static uint8_t *h_overlay_back(void)
+{
+    if (flip_pending) {
+        uint32_t want = back_is_b ? 0U : 1U, t0 = SYS_MTIME_LO;
+        while (((OVL_CTRL >> 2) & 1U) != want) {
+            rom->service();
+            sfx_pump();
+            if ((uint32_t)(SYS_MTIME_LO - t0) > CLK_HZ / 50U) break;   /* 20 ms */
+        }
+        flip_pending = 0;
+    }
+    return back_is_b ? OVL_B : OVL_A;
+}
+static void h_overlay_flip(void)
+{
+    OVL_CTRL = 1U | ((back_is_b ? 1U : 0U) << 1);
+    back_is_b = !back_is_b;
+    flip_pending = 1;
+}
+static void h_set_palette(const uint8_t rgb[768])
+{
+    for (uint32_t i = 0; i < 256U; i++)
+        OVL_PAL = (i << 24) | ((uint32_t)rgb[i * 3] << 16) | ((uint32_t)rgb[i * 3 + 1] << 8) | rgb[i * 3 + 2];
+}
 
 static void h_wait_frame(void)
 {
@@ -115,6 +144,7 @@ static void h_wait_frame(void)
     STATS[3] = frames;
     do {
         rom->service();
+        sfx_pump();
     } while ((int32_t)(SYS_MTIME_LO - t_next) < 0);
     t_next += FRAME_CYC;
     if ((int32_t)(SYS_MTIME_LO - t_next) > (int32_t)(4U * FRAME_CYC))
@@ -122,9 +152,125 @@ static void h_wait_frame(void)
     t_work = SYS_MTIME_LO;
 }
 
-static int h_pcm_play(const int16_t *s, uint32_t n) { (void)s; (void)n; return 0; }
-static uint32_t h_buttons(void) { return 0; }
-static void h_mouse(int16_t *x, int16_t *y) { *x = SINGE_OVL_W / 2; *y = SINGE_OVL_H / 2; }
+/* ---- sound effects -----------------------------------------------------------------------
+ * Up to SFX_VOICES one-shots, mixed here and pushed into the core's effects FIFO
+ * (rtl/rv32/rv32_sfx_fifo.sv), which plays over still frames too and is summed with the
+ * disc audio. The FIFO is kept SFX_TARGET samples deep (~32 ms): enough to ride over the
+ * engine's frame work and a Tremor decode chunk, short enough that a shot is heard at once. */
+#define SFX_VOICES 4
+#define SFX_TARGET 1400U
+static struct { const int16_t *p; uint32_t left; } voice[SFX_VOICES];
+
+static void sfx_pump(void)
+{
+    uint32_t lvl = SFX_LEVEL & 0xFFFU;
+    if (lvl >= SFX_TARGET) return;
+    for (uint32_t n = SFX_TARGET - lvl; n; n--) {
+        int32_t l = 0, r = 0, any = 0;
+        for (int v = 0; v < SFX_VOICES; v++) {
+            if (!voice[v].left) continue;
+            l += voice[v].p[0];
+            r += voice[v].p[1];
+            voice[v].p += 2;
+            voice[v].left--;
+            any = 1;
+        }
+        if (!any) return;                       /* nothing playing: let the FIFO drain to silence */
+        if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
+        if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
+        SFX_DATA = ((uint32_t)(uint16_t)r << 16) | (uint16_t)l;
+    }
+}
+
+static int h_pcm_play(const int16_t *s, uint32_t n)
+{
+    int best = -1;
+    for (int v = 0; v < SFX_VOICES; v++)
+        if (!voice[v].left) { best = v; break; }
+    if (best < 0) {                             /* all busy: replace the one nearest its end */
+        best = 0;
+        for (int v = 1; v < SFX_VOICES; v++)
+            if (voice[v].left < voice[best].left) best = v;
+    }
+    voice[best].p = s;
+    voice[best].left = n;
+    sfx_pump();
+    return best;
+}
+/* ---- input ---------------------------------------------------------------------------
+ * MiSTer joystick 0 bits follow the core's J1 list: 0 right, 1 left, 2 down, 3 up,
+ * 4 Button1, 5 Button2, 6 Button3, 7 Button4, 8 Coin, 9 Start 1P, 10 Start 2P, 11 Pause.
+ * In the ALG Singe scripts SWITCH_BUTTON3 fires (Daphne's left mouse button) and
+ * SWITCH_BUTTON1 reloads (right mouse button); SWITCH_SERVICE opens the options menu,
+ * where "Reload: On Borders" suits a lightgun (aim off screen to reload).              */
+#define SW(n) (1U << (n))
+static uint32_t h_buttons(void)
+{
+    uint32_t b = SINGE_BTN, j = b & 0xFFFFU, m = (b >> 16) & 7U, s = 0;
+    if (j & SW(3))  s |= SW(SINGE_SW_UP);
+    if (j & SW(1))  s |= SW(SINGE_SW_LEFT);
+    if (j & SW(2))  s |= SW(SINGE_SW_DOWN);
+    if (j & SW(0))  s |= SW(SINGE_SW_RIGHT);
+    if ((j & SW(4)) || (m & 1U)) s |= SW(SINGE_SW_BUTTON3);   /* fire:   Button1 / mouse left  */
+    if ((j & SW(5)) || (m & 2U)) s |= SW(SINGE_SW_BUTTON1);   /* reload: Button2 / mouse right */
+    if ((j & SW(6)) || (m & 4U)) s |= SW(SINGE_SW_BUTTON2);   /* Button3 / mouse middle        */
+    if (j & SW(7))  s |= SW(SINGE_SW_SERVICE);
+    if (j & SW(8))  s |= SW(SINGE_SW_COIN1);
+    if (j & SW(9))  s |= SW(SINGE_SW_START1);
+    if (j & SW(10)) s |= SW(SINGE_SW_START2);
+    if (j & SW(11)) s |= SW(SINGE_SW_PAUSE);
+    return s;
+}
+
+/* Crosshair position, 24.8 fixed point, from three sources; the one that moved last wins:
+ *  - mouse: relative, MOUSE_Q8/256 pixels per count;
+ *  - left analog stick: ABSOLUTE, -127..127 across the screen. This is how MiSTer delivers
+ *    lightguns (GunCon 2, Sinden, Wiimote...), already calibrated; a gamepad stick works
+ *    the same way (centre = screen centre);
+ *  - D-pad: relative, slow for the first frames of a press, then fast.                  */
+#define MOUSE_Q8   128
+#define PAD_SLOW   (2 << 8)
+#define PAD_FAST   (5 << 8)
+#define PAD_RAMP   6U
+static int32_t  pos_x = (SINGE_OVL_W / 2) << 8, pos_y = (SINGE_OVL_H / 2) << 8;
+static uint32_t in_mouse, in_ana, in_init, pad_held;
+
+static int32_t sext12(uint32_t v) { return ((int32_t)(v << 20)) >> 20; }
+
+static void h_mouse(int16_t *x, int16_t *y)
+{
+    uint32_t m = SINGE_MOUSE, a = SINGE_ANALOG & 0xFFFFU, j = SINGE_BTN & 0xFU;
+    if (!in_init) { in_mouse = m; in_ana = a; in_init = 1U; }
+
+    pos_x += sext12((m & 0xFFFU) - (in_mouse & 0xFFFU)) * MOUSE_Q8;
+    pos_y -= sext12(((m >> 16) & 0xFFFU) - ((in_mouse >> 16) & 0xFFFU)) * MOUSE_Q8;
+    in_mouse = m;
+
+    if (a != in_ana) {
+        in_ana = a;
+        pos_x = (((int32_t)(int8_t)(a & 0xFFU) + 127) * ((SINGE_OVL_W - 1) << 8)) / 254;
+        pos_y = (((int32_t)(int8_t)(a >> 8) + 127) * ((SINGE_OVL_H - 1) << 8)) / 254;
+    }
+
+    if (j) {
+        int32_t step = (pad_held++ < PAD_RAMP) ? PAD_SLOW : PAD_FAST;
+        if (j & SW(0)) pos_x += step;
+        if (j & SW(1)) pos_x -= step;
+        if (j & SW(2)) pos_y += step;
+        if (j & SW(3)) pos_y -= step;
+    } else {
+        pad_held = 0U;
+    }
+
+    if (pos_x < 0) pos_x = 0;
+    if (pos_y < 0) pos_y = 0;
+    if (pos_x > ((SINGE_OVL_W - 1) << 8)) pos_x = (SINGE_OVL_W - 1) << 8;
+    if (pos_y > ((SINGE_OVL_H - 1) << 8)) pos_y = (SINGE_OVL_H - 1) << 8;
+    *x = (int16_t)(pos_x >> 8);
+    *y = (int16_t)(pos_y >> 8);
+    STATS[9]  = ((uint32_t)(pos_y >> 8) << 16) | (uint32_t)(pos_x >> 8);   /* for bring-up */
+    STATS[10] = SINGE_BTN;
+}
 static uint32_t h_millis(void) { return SYS_MTIME_LO / (CLK_HZ / 1000U); }
 
 static const struct singe_hal k_hal = {
@@ -143,6 +289,10 @@ void rv32_main(const struct singe_rom_api *r)
     STATS[0] = 0x54534753U;   /* 'SGST' */
     STATS[1] = 1U;
     if (r->magic != SINGE_ROM_MAGIC) { STATS[1] = 0xBADU; for (;;) { } }
+    memset(OVL_A, 0, SINGE_OVL_W * SINGE_OVL_H);
+    memset(OVL_B, 0, SINGE_OVL_W * SINGE_OVL_H);
+    back_is_b = 1;                 /* A is shown first (all transparent) */
+    OVL_CTRL  = 1U;
     t_start = t_work = SYS_MTIME_LO;
     t_next = t_work + FRAME_CYC;
     h_log("singe: engine start");
