@@ -842,6 +842,21 @@ void singe_main(const struct singe_hal *hal)
     int32_t last_frame = -1;
     for (;;) {
         H->wait_frame();
+        /* Catch up: one update for each frame the playing disc moved past since the last one.
+         * Runs before input is delivered, so shots are tested against the newest frame,
+         * the picture the player is aiming at. */
+        int32_t f = (int32_t)H->disc_frame();
+        if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 &&
+            f > last_frame + 1 && f - last_frame <= 8 && has_fn("onOverlayUpdate")) {
+            for (int32_t g = last_frame + 1; g < f && disc_cmds == last_cmds; g++) {
+                frame_override = g;
+                ovl_fresh = 0;
+                int dummy = 1;
+                if (call_cb("onOverlayUpdate", 0, &dummy)) return;
+            }
+            frame_override = -1;
+            caught_up += (uint32_t)(f - last_frame - 1);
+        }
         uint32_t b = H->buttons(), changed = b ^ prev_buttons;
         prev_buttons = b;
         for (int i = 0; changed && i < SINGE_SW_COUNT; i++) {
@@ -857,19 +872,6 @@ void singe_main(const struct singe_hal *hal)
             if (call_cb("onMouseMoved", 4, NULL)) return;
         }
         pmx = mx; pmy = my;
-        /* Catch up: one update for each frame the playing disc moved past since the last one. */
-        int32_t f = (int32_t)H->disc_frame();
-        if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 &&
-            f > last_frame + 1 && f - last_frame <= 8 && has_fn("onOverlayUpdate")) {
-            for (int32_t g = last_frame + 1; g < f && disc_cmds == last_cmds; g++) {
-                frame_override = g;
-                ovl_fresh = 0;
-                int dummy = 1;
-                if (call_cb("onOverlayUpdate", 0, &dummy)) return;
-            }
-            frame_override = -1;
-            caught_up += (uint32_t)(f - last_frame - 1);
-        }
         ovl_fresh = 0;
         int updated = 1;
         if (has_fn("onOverlayUpdate") && call_cb("onOverlayUpdate", 0, &updated)) return;
