@@ -1,0 +1,492 @@
+#!/bin/bash
+# Laserdisc Games setup for the LaserdiscGames MiSTer core.
+#
+# Drop your Daphne game folders into games/LaserdiscGames on the SD card (or a USB drive),
+# then run this from the MiSTer Scripts menu. For each game it finds, it
+#   1. checks the video will play on the core,
+#   2. packs the folder into one uncompressed .tar next to it (the core reads one file per game),
+#   3. writes a ready-to-play launcher to _Arcade/_Laserdisc Games/.
+# Running it again only does the games that are new or changed.
+#
+# Settings (or pass the matching option, see --help):
+QUICK_BOOT=yes        # yes = Dragon's Lair and Space Ace skip their 30 s start-up wait
+DELETE_SOURCE=no      # yes = delete each game folder after its .tar is packed and checked
+#
+# On a PC (Linux/macOS, Python 3) point it at the SD card instead:
+#   bash laserdisc_setup.sh --sd /Volumes/MiSTer_Data
+
+export LD_QUICK_BOOT="$QUICK_BOOT" LD_DELETE_SOURCE="$DELETE_SOURCE"
+exec python3 -u -c "$(sed -n '/^#__PYTHON__$/,$p' "$0")" "$@"
+exit 1
+
+#__PYTHON__
+import argparse, os, re, shutil, struct, sys, zipfile
+
+# ---- games the core can play: setname -> (title, detection patterns) -------------------------
+# Patterns are matched (case-insensitive) against the folder name, the framefile name and the
+# clip names. Dragon's Lair II is tested before Dragon's Lair so "dl2..." never counts as DL.
+GAMES = [
+    ("dlair2",   "Dragon's Lair II - Time Warp", [r"dl2", r"lair ?2", r"lair ?ii", r"time ?warp"]),
+    ("dlair",    "Dragon's Lair",                [r"^dls\d", r"dl-?slates", r"lair", r"^dle\d"]),
+    ("spaceace", "Space Ace",                    [r"^spa\d", r"space ?ace", r"^ace", r"^sae?\d"]),
+    ("thayers",  "Thayer's Quest",               [r"thayer", r"^tq"]),
+    ("cliffhgr", "Cliff Hanger",                 [r"cliff", r"^ch\d", r"^ch$"]),
+    ("superdq",  "Super Don Quix-ote",           [r"superd", r"^sdq", r"quix"]),
+]
+TITLES = {g[0]: g[1] for g in GAMES}
+
+# Quick boot: shorten the ROM's two start-up waits (both LD A,0F0h / CALL wait). The first is a
+# plain delay (0 = skip). The second lets the laserdisc player get ready; 0 is too short (the
+# player drops the first search digits), 30h (~2.3 s) is enough. Only applied when the launcher
+# uses this exact ROM and the bytes in the user's zip are the expected 0F0h.
+QUICK_BOOT = {
+    "dlair":    {"crc": "f5ea3b9d", "file": "dl_f2_u1.bin", "patches": [(0x121b, 0x00), (0x1235, 0x30)]},
+    "spaceace": {"crc": "427522d0", "file": "sa_a3_u1.bin", "patches": [(0x121b, 0x00), (0x123a, 0x30)]},
+}
+
+# Limits of the core (fw/tar_vldp.c, rtl/mpeg2): MPEG-2 main level, 32-bit offsets.
+MAX_W, MAX_H = 720, 576
+MAX_TAR = 4 * 1024**3 - 1
+MAX_MEMBERS, MAX_SEGS = 1024, 512
+MAX_NAME = 50          # the core keeps 56 chars of a clip name before swapping the extension
+FPS = {1: "23.976", 2: "24", 3: "25", 4: "29.97", 5: "30", 6: "50", 7: "59.94", 8: "60"}
+
+def human(n):
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB":
+            return ("%.1f %s" % (n, u)) if u != "B" else "%d B" % n
+        n /= 1024.0
+
+def say(msg=""):
+    print(msg, flush=True)
+
+# ---- framefile -------------------------------------------------------------------------------
+def parse_framefile(path):
+    """Daphne framefile -> [(frame, clip name)]. The first line may be a folder path."""
+    out = []
+    try:
+        with open(path, "r", errors="replace") as f:
+            for n, line in enumerate(f):
+                t = line.strip().split(None, 1)
+                if len(t) < 2 or not re.fullmatch(r"-?\d+", t[0]):
+                    continue
+                name = re.split(r"[\\/]", t[1].strip())[-1]
+                if name.lower().endswith(".m2v"):
+                    out.append((int(t[0]), name))
+    except OSError:
+        pass
+    return out
+
+def index_files(folder):
+    """lower-case basename -> full path, for every file under the game folder."""
+    idx = {}
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for f in files:
+            if not f.startswith("._"):
+                idx.setdefault(f.lower(), os.path.join(root, f))
+    return idx
+
+def find_framefile(folder, idx):
+    best = None
+    for low, path in idx.items():
+        if not low.endswith(".txt"):
+            continue
+        entries = parse_framefile(path)
+        found = sum(1 for _, n in entries if n.lower() in idx)
+        if found and (best is None or found > best[2]):
+            best = (path, entries, found)
+    return best
+
+# ---- video check -----------------------------------------------------------------------------
+def m2v_info(path):
+    with open(path, "rb") as f:
+        buf = f.read(65536)
+    i = buf.find(b"\x00\x00\x01\xb3")
+    if i < 0 or i + 8 > len(buf):
+        return None
+    b = buf[i + 4:i + 8]
+    return ((b[0] << 4) | (b[1] >> 4), ((b[1] & 0xF) << 8) | b[2], b[3] & 0xF)
+
+# ---- game detection --------------------------------------------------------------------------
+def detect(folder_name, framefile, clips):
+    if folder_name.lower() in TITLES:                 # folder named after the setname wins
+        return folder_name.lower()
+    names = [folder_name.lower(), os.path.basename(framefile).lower()] + [c.lower() for c in clips]
+    scores = {}
+    for key, _, pats in GAMES:
+        s = sum(1 for n in names for p in pats if re.search(p, n))
+        if s:
+            scores[key] = s
+    if not scores:
+        return None
+    if "dlair2" in scores:                            # any dl2 clip means Dragon's Lair II
+        return "dlair2"
+    top = sorted(scores.items(), key=lambda kv: -kv[1])
+    if len(top) > 1 and top[0][1] == top[1][1]:
+        return None
+    return top[0][0]
+
+# ---- tar -------------------------------------------------------------------------------------
+def ustar_header(name, size, mtime):
+    h = bytearray(512)
+    def put(off, length, val):
+        h[off:off + len(val)] = val
+    put(0, 100, name.encode("ascii", "replace")[:99])
+    put(100, 8, b"0000644\0")
+    put(108, 8, b"0000000\0")
+    put(116, 8, b"0000000\0")
+    put(124, 12, ("%011o\0" % size).encode())
+    put(136, 12, ("%011o\0" % int(mtime)).encode())
+    put(148, 8, b"        ")
+    h[156] = ord("0")
+    put(257, 6, b"ustar\0")
+    put(263, 2, b"00")
+    put(265, 32, b"root")
+    put(297, 32, b"root")
+    put(148, 8, ("%06o\0 " % sum(h)).encode())
+    return bytes(h)
+
+def tar_size(members):
+    return sum(512 + (s + 511) // 512 * 512 for _, s, _ in members) + 1024
+
+def write_tar(dest, members, label):
+    tmp = dest + ".part"
+    total = tar_size(members)
+    done, last = 0, -1
+    with open(tmp, "wb") as out:
+        for name, size, src in members:
+            out.write(ustar_header(name, size, os.path.getmtime(src) if isinstance(src, str) else 0))
+            if isinstance(src, bytes):
+                out.write(src)
+                done += len(src)
+            else:
+                with open(src, "rb") as f:
+                    while True:
+                        chunk = f.read(1 << 20)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        done += len(chunk)
+                        pct = done * 100 // total
+                        if pct != last and pct % 5 == 0:
+                            say("    %s: %3d%%  (%s of %s)" % (label, pct, human(done), human(total)))
+                            last = pct
+            pad = (-size) % 512
+            if pad:
+                out.write(b"\0" * pad)
+        out.write(b"\0" * 1024)
+        out.flush()
+        os.fsync(out.fileno())
+    if os.path.getsize(tmp) != total:
+        os.remove(tmp)
+        raise IOError("written size does not match")
+    os.replace(tmp, dest)
+
+def read_tar_framefile(path):
+    """First .txt member of an existing .tar -> (name, entries, member names)."""
+    names, entries, ff = [], [], None
+    with open(path, "rb") as f:
+        while True:
+            h = f.read(512)
+            if len(h) < 512 or h == b"\0" * 512:
+                break
+            name = h[:100].split(b"\0")[0].decode("latin-1")
+            size = int(h[124:136].split(b"\0")[0].strip() or b"0", 8)
+            names.append(os.path.basename(name).lower())
+            if ff is None and name.lower().endswith(".txt"):
+                data = f.read(size)
+                ff = name
+                tmpl = [l.strip().split(None, 1) for l in data.decode("latin-1").splitlines()]
+                entries = [(int(t[0]), re.split(r"[\\/]", t[1])[-1]) for t in tmpl
+                           if len(t) == 2 and re.fullmatch(r"-?\d+", t[0])]
+                f.seek((-size) % 512, 1)
+            else:
+                f.seek((size + 511) // 512 * 512, 1)
+    return ff, entries, names
+
+# ---- launchers -------------------------------------------------------------------------------
+def load_templates(arcade, out_dir):
+    tmpl = {}
+    if not os.path.isdir(arcade):
+        return tmpl
+    for f in sorted(os.listdir(arcade)):
+        p = os.path.join(arcade, f)
+        if not f.lower().endswith(".mra") or os.path.dirname(p) == out_dir:
+            continue
+        try:
+            txt = open(p, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        if "<rbf>LaserdiscGames</rbf>" not in txt:
+            continue
+        m = re.search(r"<setname[^>]*>\s*([^<\s]+)\s*</setname>", txt)
+        if not m:
+            continue
+        # prefer the official launcher over user copies whose names start with "_"
+        if m.group(1) not in tmpl or (tmpl[m.group(1)][0].startswith("_") and not f.startswith("_")):
+            tmpl[m.group(1)] = (f, txt)
+    return tmpl
+
+def rom_bytes_ok(mame_dirs, zipname, member, patches):
+    for d in mame_dirs:
+        z = os.path.join(d, zipname)
+        if not os.path.isfile(z):
+            continue
+        try:
+            with zipfile.ZipFile(z) as zf:
+                for info in zf.infolist():
+                    if os.path.basename(info.filename).lower() == member:
+                        data = zf.read(info)
+                        return all(off < len(data) and data[off] == 0xF0 for off, _ in patches)
+        except (OSError, zipfile.BadZipFile):
+            pass
+    return False
+
+def make_mra(template, title, media_rel, setname, quick, mame_dirs):
+    txt = re.sub(r"[ \t]*<file\b[^>]*type=\"s\"[^>]*/>[ \t]*\r?\n?", "", template)
+    txt = re.sub(r"<name>.*?</name>", "<name>%s</name>" % title.replace("&", "&amp;"), txt, count=1)
+    qb = "off"
+    q = QUICK_BOOT.get(setname)
+    if quick and q:
+        part = re.search(r'<part[^>]*crc="%s"[^>]*/>' % q["crc"], txt, re.I)
+        zm = re.search(r'<rom index="0"[^>]*zip="([^"|]+)', txt)
+        if part and zm and rom_bytes_ok(mame_dirs, zm.group(1).split("|")[0], q["file"], q["patches"]):
+            lines = "".join('\n        <patch offset="0x%04x">%02X</patch>' % p for p in q["patches"])
+            note = "\n        <!-- quick boot, added by laserdisc_setup.sh: shorter start-up waits -->"
+            last_part = list(re.finditer(r'<part[^>]*/>', txt[:txt.find("</rom>", part.start())]))[-1]
+            txt = txt[:last_part.end()] + note + lines + txt[last_part.end():]
+            qb = "on"
+        else:
+            qb = "off (ROM not the expected version)"
+    line = '    <file type="s" index="0" delay="1" root="games" path="%s"/>\n' % media_rel.replace("&", "&amp;")
+    txt = txt.replace("</misterromdescription>", line + "</misterromdescription>")
+    return txt, qb
+
+def safe_filename(s):
+    return re.sub(r'[<>:"/\\|?*]', "-", s).strip()
+
+# ---- main ------------------------------------------------------------------------------------
+def main():
+    env_yes = lambda k: os.environ.get(k, "").lower() in ("1", "yes", "y", "true", "on")
+    ap = argparse.ArgumentParser(description="Pack Daphne laserdisc folders for the LaserdiscGames MiSTer core.")
+    ap.add_argument("--sd", default="/media/fat", help="MiSTer SD card root (default /media/fat)")
+    ap.add_argument("--games", action="append", help="folder to scan (default: games/LaserdiscGames and games/Laser on the SD card and USB drives)")
+    ap.add_argument("--no-quick-boot", action="store_true")
+    ap.add_argument("--quick-boot", action="store_true")
+    ap.add_argument("--delete-source", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="check and report only, write nothing")
+    a = ap.parse_args()
+    quick = (env_yes("LD_QUICK_BOOT") or a.quick_boot or "LD_QUICK_BOOT" not in os.environ) and not a.no_quick_boot
+    delete = env_yes("LD_DELETE_SOURCE") or a.delete_source
+
+    sd = a.sd.rstrip("/")
+    games_root = os.path.join(sd, "games")
+    arcade = os.path.join(sd, "_Arcade")
+    out_dir = os.path.join(arcade, "_Laserdisc Games")
+    bases = [sd] + (["/media/usb%d" % i for i in range(8)] if sd == "/media/fat" else [])
+    scan = a.games or [os.path.join(b, "games", n) for b in bases for n in ("LaserdiscGames", "Laser")]
+    scan = [d for d in scan if os.path.isdir(d)]
+    mame_dirs = [os.path.join(b, "games", "mame") for b in bases]
+
+    say("Laserdisc Games setup")
+    say("=====================")
+    if not scan:
+        say("No games/LaserdiscGames folder found. Create it, put each Daphne game in its own")
+        say("folder inside it, and run this again.")
+        return 1
+    templates = load_templates(arcade, out_dir)
+    say("Scanning: " + ", ".join(scan))
+    say("Quick boot: %s.  Delete source folders: %s.%s" % ("on" if quick else "off", "yes" if delete else "no",
+                                                         "  DRY RUN, nothing is written." if a.dry_run else ""))
+    say()
+
+    found = []      # (setname or None, label, tar path, problems, work)
+    for d in scan:
+        for entry in sorted(os.listdir(d)):
+            p = os.path.join(d, entry)
+            if entry.startswith("."):
+                continue
+            if os.path.isdir(p):
+                idx = index_files(p)
+                ff = find_framefile(p, idx)
+                if not ff:
+                    if any(k.endswith(".m2v") for k in idx):
+                        say("%s/  ->  SKIPPED: has .m2v files but no Daphne framefile (.txt) that lists them." % entry)
+                        say("    Copy the framefile for this set (from your Daphne/Hypseus framefile folder) into it.")
+                        say()
+                    continue
+                found.append(("folder", d, p, idx, ff))
+            elif entry.lower().endswith(".tar"):
+                found.append(("tar", d, p, None, None))
+
+    if not found:
+        say("No games found. Each game needs its own folder with its Daphne framefile (.txt)")
+        say("and the .m2v/.ogg/.dat files it lists.")
+        return 1
+
+    results = []
+    tars_made = set()
+    for kind, d, p, idx, ff in found:
+        if kind != "folder":
+            continue
+        name = os.path.basename(p)
+        ffpath, entries, nfound = ff
+        problems, warnings = [], []
+        clips, seen = [], set()
+        for frame, clip in entries:
+            if clip.lower() in seen:
+                continue
+            seen.add(clip.lower())
+            clips.append((frame, clip))
+        missing = [c for _, c in clips if c.lower() not in idx]
+        if missing:
+            problems.append("%d clip(s) listed in %s are missing, e.g. %s"
+                            % (len(missing), os.path.basename(ffpath), missing[0]))
+        setname = detect(name, ffpath, [c for _, c in clips])
+        rates = set()
+        bad_size = None
+        for _, clip in clips:
+            src = idx.get(clip.lower())
+            if not src:
+                continue
+            info = m2v_info(src)
+            if not info:
+                problems.append("%s is not an MPEG video stream" % clip)
+                break
+            w, h, frc = info
+            rates.add(FPS.get(frc, "?"))
+            if w > MAX_W or h > MAX_H:
+                bad_size = (clip, w, h)
+        if bad_size:
+            problems.append("video is %dx%d (%s); the core plays up to %dx%d. Use a standard-definition "
+                            "(e.g. 720x480) Daphne set" % (bad_size[1], bad_size[2], bad_size[0], MAX_W, MAX_H))
+        if rates - {"23.976", "29.97", "24", "30"}:
+            problems.append("frame rate %s is not supported (NTSC 23.976 or 29.97 only)" % "/".join(sorted(rates)))
+
+        # members: cleaned framefile first, then each clip's .m2v, .ogg and .dat
+        members, lines, n_ogg, n_dat = [], ["."], 0, 0
+        short = any(len(c) > MAX_NAME for _, c in clips)
+        for i, (frame, clip) in enumerate(clips):
+            src = idx.get(clip.lower())
+            if not src:
+                continue
+            stem = clip[:-4]
+            tname = ("seg%03d" % i) if short else stem
+            lines.append("%d\t%s.m2v" % (frame, tname))
+            members.append((tname + ".m2v", os.path.getsize(src), src))
+            for ext, alts in ((".ogg", [stem + ".ogg"]), (".dat", [clip + ".dat", stem + ".dat"])):
+                s = next((idx[x.lower()] for x in alts if x.lower() in idx), None)
+                if s:
+                    members.append((tname + (".m2v.dat" if ext == ".dat" else ext), os.path.getsize(s), s))
+                    if ext == ".ogg": n_ogg += 1
+                    else: n_dat += 1
+        ftxt = ("\n".join(lines) + "\n").encode("ascii", "replace")
+        members.insert(0, (safe_filename(name).replace(" ", "_")[:40] + ".txt", len(ftxt), ftxt))
+        if n_ogg < len(clips) - len(missing):
+            warnings.append("%d clip(s) have no .ogg audio and play silent (normal for the title slates)" % (len(clips) - len(missing) - n_ogg))
+        if len(members) > MAX_MEMBERS or len(clips) > MAX_SEGS:
+            problems.append("too many clips for the core (%d files, max %d)" % (len(members), MAX_MEMBERS))
+        size = tar_size(members)
+        if size > MAX_TAR:
+            problems.append("packed size %s is over the core's 4 GB limit" % human(size))
+        if not setname:
+            problems.append("could not tell which game this is. Rename the folder to one of: "
+                            + ", ".join(TITLES))
+        elif setname not in templates:
+            problems.append("no %s launcher (.mra with setname %s) in _Arcade. Install the core's .mra files first"
+                            % (TITLES[setname], setname))
+        tar = os.path.join(d, name + ".tar")
+        results.append(dict(kind="folder", name=name, src=p, setname=setname, tar=tar, members=members, size=size,
+                            problems=problems, warnings=warnings, clips=len(clips), dat=n_dat))
+        tars_made.add(os.path.abspath(tar))
+
+    for kind, d, p, _, _ in found:
+        if kind != "tar" or os.path.abspath(p) in tars_made:
+            continue
+        name = os.path.splitext(os.path.basename(p))[0]
+        problems = []
+        try:
+            ffn, entries, names = read_tar_framefile(p)
+        except (OSError, ValueError):
+            ffn, entries, names = None, [], []
+        if not ffn:
+            problems.append("no Daphne framefile (.txt) inside; not a laserdisc bundle")
+        setname = detect(name, ffn or "", [c for _, c in entries]) if ffn else None
+        if ffn and not setname:
+            problems.append("could not tell which game this is. Rename it to one of: "
+                            + ", ".join(t + ".tar" for t in TITLES))
+        elif setname and setname not in templates:
+            problems.append("no %s launcher in _Arcade. Install the core's .mra files first" % TITLES[setname])
+        results.append(dict(kind="tar", name=name, src=None, setname=setname, tar=p, members=None,
+                            size=os.path.getsize(p), problems=problems, warnings=[], clips=len(entries), dat=None))
+
+    # launcher names: plain title, or "Title (folder)" when one game has several sets
+    per_game = {}
+    for r in results:
+        if r["setname"] and not r["problems"]:
+            per_game.setdefault(r["setname"], []).append(r)
+    for g, rs in per_game.items():
+        for r in rs:
+            r["title"] = TITLES[g] if len(rs) == 1 else "%s (%s)" % (TITLES[g], r["name"])
+
+    ok = 0
+    for r in results:
+        label = r["name"] + (".tar" if r["kind"] == "tar" else "/")
+        game = TITLES.get(r["setname"], "unknown game")
+        say("%s  ->  %s" % (label, game))
+        if r["kind"] == "folder":
+            say("    %d clips, %s%s" % (r["clips"], human(r["size"]),
+                                     "" if r["dat"] else ", no .dat index (the core builds one on load, slower)"))
+        for w in r["warnings"]:
+            say("    note: " + w)
+        if r["problems"]:
+            for pr in r["problems"]:
+                say("    SKIPPED: " + pr)
+            say()
+            continue
+        if r["kind"] == "folder":
+            if os.path.isfile(r["tar"]) and os.path.getsize(r["tar"]) == r["size"]:
+                say("    %s is already packed" % os.path.basename(r["tar"]))
+            elif a.dry_run:
+                say("    would pack %s" % os.path.basename(r["tar"]))
+            else:
+                free = shutil.disk_usage(os.path.dirname(r["tar"])).free
+                if free < r["size"] + (64 << 20):
+                    say("    SKIPPED: not enough free space (%s needed, %s free)" % (human(r["size"]), human(free)))
+                    say()
+                    continue
+                say("    packing %s ..." % os.path.basename(r["tar"]))
+                try:
+                    write_tar(r["tar"], r["members"], r["name"])
+                except (OSError, IOError) as e:
+                    say("    FAILED: %s" % e)
+                    say()
+                    continue
+            if delete and not a.dry_run and os.path.isfile(r["tar"]) and os.path.getsize(r["tar"]) == r["size"]:
+                shutil.rmtree(r["src"])
+                say("    deleted the source folder")
+        rel = os.path.relpath(r["tar"], games_root)
+        tname, ttxt = templates[r["setname"]]
+        mra, qb = make_mra(ttxt, r["title"], rel, r["setname"], quick, mame_dirs)
+        dest = os.path.join(out_dir, safe_filename(r["title"]) + ".mra")
+        if a.dry_run:
+            say("    would write launcher: _Arcade/_Laserdisc Games/%s (quick boot %s)" % (os.path.basename(dest), qb))
+        else:
+            os.makedirs(out_dir, exist_ok=True)
+            old = open(dest, encoding="utf-8", errors="replace").read() if os.path.isfile(dest) else None
+            if old != mra:
+                with open(dest, "w", encoding="utf-8") as f:
+                    f.write(mra)
+            say("    launcher: _Arcade/_Laserdisc Games/%s (quick boot %s)" % (os.path.basename(dest), qb))
+            if rel.startswith(".."):
+                say("    note: the game is outside %s; if it does not load, move it to games/LaserdiscGames on the SD card" % games_root)
+        ok += 1
+        say()
+
+    say("Done: %d game(s) ready%s." % (ok, "" if a.dry_run else " in _Arcade/_Laserdisc Games"))
+    if ok and not delete and any(r["kind"] == "folder" and not r["problems"] for r in results):
+        say("The original folders were kept. Once a game plays, you can delete its folder to free the space.")
+    return 0
+
+sys.exit(main())

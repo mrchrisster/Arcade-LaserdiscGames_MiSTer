@@ -93,11 +93,71 @@ https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms
 
 ## Installation
 
-1. Copy the core `.rbf` file to your MiSTer `/_Arcade/cores` folder.
-2. Copy the `.mra` file to your MiSTer `/_Arcade` folder.
-3. Place the appropriate ROM `.zip` files in your `/games/mame` directory.
-4. Place your native Daphne `.m2v` + `.ogg` (+ optional `.dat`) files — or an uncompressed POSIX `.tar` containing `<game>.txt` and multi-file `.m2v`/`.ogg` segments (for Dragon's Lair II) — in `/games/LaserdiscGames`.
-5. Launch the core from the MiSTer Arcade menu and mount media via the OSD:
+### Quick setup
+
+1. Copy the core `.rbf` to `/_Arcade/cores` and the `.mra` files to `/_Arcade`.
+2. Put the ROM `.zip` files in `/games/mame` (see the table below).
+3. Copy each Daphne game folder, as it is, into `/games/LaserdiscGames/`. One folder per game, any folder name.
+4. Copy [`releases/scripts/laserdisc_setup.sh`](releases/scripts/laserdisc_setup.sh) to `/Scripts` and run **laserdisc_setup** from the MiSTer **Scripts** menu.
+5. Play from **Arcade → _Laserdisc Games**.
+
+The script:
+
+- finds each game folder and works out which game it is;
+- checks the video will play on the core;
+- packs the folder into one `.tar` next to it (the core reads one file per game; see below why);
+- writes a ready-to-play launcher to `/_Arcade/_Laserdisc Games/`.
+
+Run it again whenever you add a game: games that are already packed are skipped. A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and gets a launcher too.
+
+Packing copies the game once, so you need free space for one extra copy. On the MiSTer it takes about 4 minutes per GB (measured: a 1.1 GB game took 3 min 42 s), or run it on a PC (Linux or macOS with Python 3) against the SD card:
+
+```bash
+bash laserdisc_setup.sh --sd /Volumes/MiSTer_Data
+```
+
+Options:
+
+| Option | What it does |
+|--------|--------------|
+| `--dry-run` | Check and report only; nothing is written. |
+| `--delete-source` | Delete each game folder after its `.tar` is packed and verified. You can also set `DELETE_SOURCE=yes` at the top of the script. |
+| `--no-quick-boot` | Keep the original ~30 s start-up wait. |
+| `--games DIR` | Scan this folder instead of `games/LaserdiscGames` and `games/Laser`. |
+
+**Quick boot:** Dragon's Lair and Space Ace normally spend about 30 seconds starting up before the attract mode plays. The launchers the script writes shorten two waits in the game's own start-up code, so the attract starts after about 5 seconds. The change is applied as the ROM loads: your ROM files are never modified. It is only applied when your ROM is the exact version the launcher expects.
+
+### What files you need
+
+For each game you need **the ROM zip(s)** and **a Daphne video set**.
+
+| Game | ROM zips in `/games/mame` | Tested with the setup script |
+|------|---------------------------|------------------------------|
+| Dragon's Lair | `dlair.zip`, `ldv1000.zip` | yes |
+| Space Ace | `spaceace.zip`, `ldv1000.zip` | yes |
+| Dragon's Lair II - Time Warp | `dlair2.zip` | yes |
+| Thayer's Quest | `thayers.zip`, `ldv1000.zip` | not yet |
+| Cliff Hanger | `cliffhgr.zip` | not yet |
+| Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` | not yet |
+
+`ldv1000.zip` is the Pioneer LD-V1000 player's own firmware. Without it the core uses a built-in model of the player; the quick-boot timings above were measured with it.
+
+A Daphne video set is the folder you use with Daphne or Hypseus:
+
+- **A framefile** (`.txt`). It lists each clip and the disc frame it starts at, for example `151  dl-slates.m2v`. It must be inside the game folder. Some sets ship it separately in Daphne's framefile folder (for example `lair_HD_FRAMEFILE.txt` or `ace_hd.txt`); copy it in.
+- **The video clips** (`.m2v`), every one the framefile lists. One big file or hundreds of clips both work.
+- **The audio** (`.ogg`), one per clip, same name as the clip (`dls00.vob.m2v` → `dls00.vob.ogg`). A clip without one plays silent; that is normal for the title slates.
+- **The index** (`.dat`, optional), as Daphne writes it (`dls00.vob.dat`). Without it the core scans the clip when it loads it, which is slower.
+
+The video must be standard definition: MPEG-2, at most 720×576, at NTSC rates (23.976 or 29.97 fps). The common "HD" Daphne sets at 720×480 work. 1440×1080 or 1920×1080 sets do not; the script tells you and skips them. A packed game must be under 4 GB.
+
+### Why a `.tar`?
+
+A MiSTer core only sees the files the MiSTer hands it through its file slots, and a launcher can name one file per slot. A set like Dragon's Lair HD has 195 clips with three files each, so the script stores them all in one uncompressed `.tar`. The core reads the framefile inside it and jumps straight to each clip; nothing is compressed or converted.
+
+### Manual setup
+
+You can still mount media by hand. Launch the core from the MiSTer Arcade menu and use the OSD:
    - **Load Video (.m2v/.tar)** (`SC0`): Single `.m2v` elementary stream, or uncompressed POSIX `.tar` archive with embedded Daphne `.txt` framefile.
    - **Load Audio (.ogg)** (`SC1`): Matching Ogg Vorbis stereo audio track (automatic for `.tar` archives).
    - **Load Index (.dat)** (`SC2`, optional): Pre-built Daphne `.m2v.dat` I-frame index (if omitted, the in-FPGA RISC-V controller automatically runs `mpegscan` on mount).
