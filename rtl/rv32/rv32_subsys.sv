@@ -123,10 +123,10 @@ module rv32_subsys #(
     wire  [3:0] i_hprot;
     wire        i_hmastlock;
     wire  [7:0] i_hmaster;
-    wire        i_hready = 1'b1;
+    wire        i_hready;
     wire        i_hresp  = 1'b0;
     wire [31:0] i_hwdata;
-    reg  [31:0] i_hrdata;
+    wire [31:0] i_hrdata;
 
     wire [31:0] d_haddr;
     wire        d_hwrite;
@@ -253,8 +253,9 @@ module rv32_subsys #(
 
     wire [13:0] d_rom_addr = d_hready ? d_haddr[15:2] : dph_addr[15:2];
     reg  [31:0] d_rom_q;
+    reg  [31:0] i_rom_q;
     always @(posedge clk_rv) begin
-        i_hrdata <= fw_rom[i_haddr[15:2]];
+        i_rom_q  <= fw_rom[i_haddr[15:2]];
         d_rom_q  <= fw_rom[d_rom_addr];
     end
 
@@ -339,6 +340,11 @@ module rv32_subsys #(
     // 5. 16 KB Direct-Mapped D-Cache (posted writes) -> Dedicated DDR3 ram2 (clk_rv = 40 MHz)
     // =========================================================================
     reg         dcache_inv_all;
+    wire        ic_fill_req;
+    wire [23:5] ic_fill_addr;
+    wire        ic_fill_beat;
+    wire [63:0] ic_fill_data;
+    wire        ic_fill_done;
     wire        ddr_dph_ready;
     wire [31:0] ddr_dph_rdata;
 
@@ -365,10 +371,49 @@ module rv32_subsys #(
         .ddr2_be         (DDRAM2_BE),
         .ddr2_dout       (DDRAM2_DOUT),
         .ddr2_dout_ready (DDRAM2_DOUT_READY),
-        .ddr2_busy       (DDRAM2_BUSY)
+        .ddr2_busy       (DDRAM2_BUSY),
+
+        .ifill_req       (ic_fill_req),
+        .ifill_addr      (ic_fill_addr),
+        .ifill_beat      (ic_fill_beat),
+        .ifill_data      (ic_fill_data),
+        .ifill_done      (ic_fill_done)
     );
 
     assign d_hready = (dph_vld && dph_sel[2]) ? ddr_dph_ready : 1'b1;
+
+    // =========================================================================
+    // 5b. 8 KB I-Cache: instruction fetches from the DDR3 window (0x2xxx_xxxx)
+    // =========================================================================
+    reg         icache_inv_all;
+    wire        i_aph_ddr = i_htrans[1] && (i_haddr[31:28] == 4'h2);
+    reg         iph_ddr;
+    wire        ic_ready;
+    wire [31:0] ic_rdata;
+
+    always @(posedge clk_rv) begin
+        if (rst_rv)        iph_ddr <= 1'b0;
+        else if (i_hready) iph_ddr <= i_aph_ddr;
+    end
+
+    rv32_ddr2_icache #(.IDX_W(8)) u_icache (
+        .clk        (clk_rv),
+        .reset      (rst_rv),
+        .inv_all    (icache_inv_all),
+        .aph_valid  (i_aph_ddr),
+        .aph_addr   (i_haddr[23:0]),
+        .dph_active (iph_ddr),
+        .dph_ready  (ic_ready),
+        .dph_rdata  (ic_rdata),
+        .fill_req   (ic_fill_req),
+        .fill_addr  (ic_fill_addr),
+        .fill_beat  (ic_fill_beat),
+        .fill_data  (ic_fill_data),
+        .fill_done  (ic_fill_done)
+    );
+
+    assign i_hready = iph_ddr ? ic_ready : 1'b1;
+    assign i_hrdata = iph_ddr ? ic_rdata : i_rom_q;
 
     // =========================================================================
     // 6. Dual-Clock 4 KB SD_BUF BRAM (write clk_core, read clk_rv) + SD Arbiter
@@ -699,6 +744,7 @@ module rv32_subsys #(
 
     always @(posedge clk_rv) begin
         dcache_inv_all <= 1'b0;
+        icache_inv_all <= 1'b0;
 
         if (rst_rv) begin
             mtime              <= 64'd0;
@@ -757,7 +803,10 @@ module rv32_subsys #(
                     case (mmio_off)
                         // SYS
                         16'h0008: dbg_scratch    <= d_hwdata;
-                        16'h000C: dcache_inv_all <= d_hwdata[0];
+                        16'h000C: begin
+                            dcache_inv_all <= d_hwdata[0];
+                            icache_inv_all <= d_hwdata[1];
+                        end
 
                         // SD_CTRL
                         16'h0100: begin

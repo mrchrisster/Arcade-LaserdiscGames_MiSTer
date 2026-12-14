@@ -17,7 +17,7 @@
 #define SYS_MTIME_LO        REG32(0x40000000UL)
 #define SYS_MTIME_HI        REG32(0x40000004UL)
 #define SYS_DBG_SCRATCH     REG32(0x40000008UL)
-#define SYS_DCACHE_INV      REG32(0x4000000CUL)
+#define SYS_DCACHE_INV      REG32(0x4000000CUL)  /* bit0: D-cache, bit1: I-cache invalidate */
 
 /* SD_CTRL MMIO (0x4000_0100) */
 #define SD_STATUS           REG32(0x40000100UL)

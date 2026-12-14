@@ -167,6 +167,7 @@ set_global_assignment -name VERILOG_FILE rtl/rv32/hazard3/arith/hazard3_onehot_p
 set_global_assignment -name VERILOG_FILE rtl/rv32/hazard3/arith/hazard3_priority_encode.v
 set_global_assignment -name VERILOG_FILE rtl/rv32/hazard3/arith/hazard3_shift_barrel.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rv32/rv32_ddr2_dcache.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rv32/rv32_ddr2_icache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rv32/rv32_audio_fifo.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rv32/ram2_arbiter.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rv32/rv32_subsys.sv

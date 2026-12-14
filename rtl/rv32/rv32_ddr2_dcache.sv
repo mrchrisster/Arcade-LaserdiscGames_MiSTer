@@ -45,7 +45,15 @@ module rv32_ddr2_dcache #(
     output reg   [7:0] ddr2_be,
     input  wire [63:0] ddr2_dout,
     input  wire        ddr2_dout_ready,
-    input  wire        ddr2_busy
+    input  wire        ddr2_busy,
+
+    // I-cache line fills share this port: requested while ifill_req is high,
+    // started only when the posted-write queue is empty, data beats forwarded.
+    input  wire        ifill_req,
+    input  wire [23:5] ifill_addr,
+    output wire        ifill_beat,
+    output wire [63:0] ifill_data,
+    output wire        ifill_done
 );
 
     // Physical DDR3 ram2 base: byte 0x3100_0000 -> 64-bit word 29'h0620_0000
@@ -165,16 +173,22 @@ module rv32_ddr2_dcache #(
     reg  [1:0] fill_beat;
     reg [31:0] miss_rdata;
     reg        use_miss_rdata;
+    reg        fill_is_i;      // current burst fills the I-cache, not this cache
 
     wire tag_hit = val_q && (tag_q == d_tag);
 
     // Zero-wait read hit in S_IDLE, or registered S_DONE completion
-    assign dph_ready = (state == S_DONE) ||
+    assign dph_ready = (fill_is_i && !dph_active) || (state == S_DONE) ||
                        ((state == S_IDLE) && (!dph_active || (!d_write && tag_hit) ||
                                               (d_write && !wq_full)));
     wire   wq_push   = (state == S_IDLE) && dph_active && d_write && !wq_full;
     // The DDR3 write port: the current write is taken this cycle, or none is presented
     wire   wr_port_free = !ddr2_we || !ddr2_busy;
+    assign ifill_beat = (state == S_FILL_WAIT) && fill_is_i && ddr2_dout_ready;
+    assign ifill_data = ddr2_dout;
+    assign ifill_done = ifill_beat && (fill_beat == 2'd3);
+    wire   d_rd_miss  = dph_active && !d_write && !tag_hit;
+
     wire   wq_pop    = !wq_empty && wr_port_free && (state == S_IDLE) && !ddr2_rd;
 
     assign dph_rdata = use_miss_rdata ? miss_rdata :
@@ -196,7 +210,7 @@ module rv32_ddr2_dcache #(
             ram_wr_addr = {d_idx, d_wrd};
             ram_wr_be   = d_hi32 ? {d_be, 4'b0000} : {4'b0000, d_be};
             ram_wr_data = {dph_wdata, dph_wdata};
-        end else if (state == S_FILL_WAIT && ddr2_dout_ready) begin
+        end else if (state == S_FILL_WAIT && ddr2_dout_ready && !fill_is_i) begin
             ram_wr_en   = 1'b1;
             ram_wr_addr = {d_idx, fill_beat};
             ram_wr_be   = 8'hFF;
@@ -218,6 +232,7 @@ module rv32_ddr2_dcache #(
             fill_beat      <= 2'd0;
             miss_rdata     <= 32'd0;
             use_miss_rdata <= 1'b0;
+            fill_is_i      <= 1'b0;
             ddr2_addr      <= 29'd0;
             ddr2_burstcnt  <= 8'd1;
             ddr2_rd        <= 1'b0;
@@ -274,7 +289,15 @@ module rv32_ddr2_dcache #(
 
             case (state)
                 S_IDLE: begin
-                    if (dph_active) begin
+                    if (ifill_req && !d_rd_miss && wq_empty && !ddr2_we && !wq_push) begin
+                        // I-cache line fill (a pending D read miss goes first)
+                        ddr2_addr     <= {RAM2_BASE_HI, ifill_addr, 2'b00};
+                        ddr2_burstcnt <= 8'd4;
+                        ddr2_rd       <= 1'b1;
+                        fill_beat     <= 2'd0;
+                        fill_is_i     <= 1'b1;
+                        state         <= S_FILL_REQ;
+                    end else if (dph_active) begin
                         if (d_write) begin
                             // Posted above (wq_push); dph_ready is high unless the queue is full
                         end else if (!tag_hit && wq_empty && !ddr2_we) begin
@@ -298,7 +321,14 @@ module rv32_ddr2_dcache #(
                 end
 
                 S_FILL_WAIT: begin
-                    if (ddr2_dout_ready) begin
+                    if (ddr2_dout_ready && fill_is_i) begin
+                        if (fill_beat == 2'd3) begin
+                            fill_is_i <= 1'b0;
+                            state     <= S_IDLE;
+                        end else begin
+                            fill_beat <= fill_beat + 2'd1;
+                        end
+                    end else if (ddr2_dout_ready) begin
                         if (fill_beat == d_wrd) begin
                             miss_rdata <= d_hi32 ? ddr2_dout[63:32] : ddr2_dout[31:0];
                         end

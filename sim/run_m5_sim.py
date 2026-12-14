@@ -82,6 +82,7 @@ def main():
 
     rv32_srcs = [
         os.path.join(ROOT, "rtl", "rv32", "rv32_ddr2_dcache.sv"),
+        os.path.join(ROOT, "rtl", "rv32", "rv32_ddr2_icache.sv"),
         os.path.join(ROOT, "rtl", "rv32", "rv32_audio_fifo.sv"),
         os.path.join(ROOT, "rtl", "rv32", "rv32_subsys.sv"),
     ]
