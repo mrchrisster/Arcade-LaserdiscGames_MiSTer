@@ -97,20 +97,20 @@ https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms
 
 1. Copy the core `.rbf` to `/_Arcade/cores` and the `.mra` files to `/_Arcade`.
 2. Put the ROM `.zip` files in `/games/mame` (see the table below).
-3. Copy each Daphne game folder, as it is, into `/games/LaserdiscGames/`. One folder per game, any folder name.
+3. Copy each Daphne game, as you have it, into `/games/LaserdiscGames/`: either its folder (any folder name) or the `.zip` it came in. The script unpacks zips itself.
 4. Copy [`releases/scripts/laserdisc_setup.sh`](releases/scripts/laserdisc_setup.sh) to `/Scripts` and run **laserdisc_setup** from the MiSTer **Scripts** menu.
 5. Play from **Arcade → _Laserdisc Games**.
 
 The script:
 
-- finds each game folder and works out which game it is;
+- finds each game folder or `.zip` and works out which game it is;
 - checks the video will play on the core;
 - packs the folder into one `.tar` next to it (the core reads one file per game; see below why);
 - writes a ready-to-play launcher to `/_Arcade/_Laserdisc Games/`.
 
 Run it again whenever you add a game: games that are already packed are skipped. A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and gets a launcher too.
 
-Packing copies the game once, so you need free space for one extra copy. On the MiSTer it takes about 4 minutes per GB (measured: a 1.1 GB game took 3 min 42 s), or run it on a PC (Linux or macOS with Python 3) against the SD card:
+Packing copies the game once, so you need free space for one extra copy (for a `.zip`, room for the unpacked files as well while it works; those are removed afterwards). On the MiSTer it takes about 4 minutes per GB (measured: a 1.1 GB game took 3 min 42 s), or run it on a PC (Linux or macOS with Python 3) against the SD card:
 
 ```bash
 bash laserdisc_setup.sh --sd /Volumes/MiSTer_Data
@@ -121,7 +121,7 @@ Options:
 | Option | What it does |
 |--------|--------------|
 | `--dry-run` | Check and report only; nothing is written. |
-| `--delete-source` | Delete each game folder after its `.tar` is packed and verified. You can also set `DELETE_SOURCE=yes` at the top of the script. |
+| `--delete-source` | Delete each game folder (or `.zip`) after its `.tar` is packed and verified. You can also set `DELETE_SOURCE=yes` at the top of the script. |
 | `--no-quick-boot` | Keep the original ~30 s start-up wait. |
 | `--games DIR` | Scan this folder instead of `games/LaserdiscGames` and `games/Laser`. |
 

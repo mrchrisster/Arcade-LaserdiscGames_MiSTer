@@ -20,7 +20,7 @@ exec python3 -u -c "$(sed -n '/^#__PYTHON__$/,$p' "$0")" "$@"
 exit 1
 
 #__PYTHON__
-import argparse, os, re, shutil, struct, sys, zipfile
+import argparse, os, re, shutil, sys, zipfile
 
 # ---- games the core can play: setname -> (title, detection patterns) -------------------------
 # Patterns are matched (case-insensitive) against the folder name, the framefile name and the
@@ -61,21 +61,24 @@ def say(msg=""):
     print(msg, flush=True)
 
 # ---- framefile -------------------------------------------------------------------------------
+def parse_framefile_text(text):
+    out = []
+    for line in text.splitlines():
+        t = line.strip().split(None, 1)
+        if len(t) < 2 or not re.fullmatch(r"-?\d+", t[0]):
+            continue
+        name = re.split(r"[\\/]", t[1].strip())[-1]
+        if name.lower().endswith(".m2v"):
+            out.append((int(t[0]), name))
+    return out
+
 def parse_framefile(path):
     """Daphne framefile -> [(frame, clip name)]. The first line may be a folder path."""
-    out = []
     try:
         with open(path, "r", errors="replace") as f:
-            for n, line in enumerate(f):
-                t = line.strip().split(None, 1)
-                if len(t) < 2 or not re.fullmatch(r"-?\d+", t[0]):
-                    continue
-                name = re.split(r"[\\/]", t[1].strip())[-1]
-                if name.lower().endswith(".m2v"):
-                    out.append((int(t[0]), name))
+            return parse_framefile_text(f.read(1 << 20))
     except OSError:
-        pass
-    return out
+        return []
 
 def index_files(folder):
     """lower-case basename -> full path, for every file under the game folder."""
@@ -107,6 +110,67 @@ def m2v_info(path):
         return None
     b = buf[i + 4:i + 8]
     return ((b[0] << 4) | (b[1] >> 4), ((b[1] & 0xF) << 8) | b[2], b[3] & 0xF)
+
+# ---- zip files -------------------------------------------------------------------------------
+def zip_prepare(zpath, dest, dry):
+    """Look inside a game .zip. Unpack only what the framefile needs into folder `dest`.
+    -> (summary, problems). Checks the video before unpacking anything big."""
+    try:
+        zf = zipfile.ZipFile(zpath)
+    except (OSError, zipfile.BadZipFile) as e:
+        return None, ["cannot read the zip (%s)" % e]
+    with zf:
+        files = {}
+        for i in zf.infolist():
+            b = os.path.basename(i.filename)
+            if i.is_dir() or not b or b.startswith("._") or "__MACOSX" in i.filename:
+                continue
+            files.setdefault(b.lower(), i)
+        best = None
+        for low, i in files.items():
+            if low.endswith(".txt") and i.file_size < (1 << 20):
+                entries = parse_framefile_text(zf.read(i).decode("latin-1"))
+                found = sum(1 for _, n in entries if n.lower() in files)
+                if found and (best is None or found > best[2]):
+                    best = (i, entries, found)
+        if not best:
+            return None, ["no Daphne framefile (.txt) listing the video clips inside the zip"]
+        ffinfo, entries, _ = best
+        need, clips = [ffinfo], []
+        for _, clip in entries:
+            low = clip.lower()
+            if low in files and low not in [c.lower() for c in clips]:
+                clips.append(clip)
+        for clip in clips:
+            stem = clip[:-4].lower()
+            for cand in (clip.lower(), stem + ".ogg", clip.lower() + ".dat", stem + ".dat"):
+                if cand in files and files[cand] not in need:
+                    need.append(files[cand])
+        for clip in clips:                                      # video check, before any unpacking
+            with zf.open(files[clip.lower()]) as f:
+                head = f.read(65536)
+            j = head.find(b"\x00\x00\x01\xb3")
+            if j < 0 or j + 8 > len(head):
+                return None, ["%s is not an MPEG video stream" % clip]
+            w = (head[j + 4] << 4) | (head[j + 5] >> 4)
+            h = ((head[j + 5] & 15) << 8) | head[j + 6]
+            if w > MAX_W or h > MAX_H:
+                return None, ["video is %dx%d (%s); the core plays up to %dx%d. Use a standard-definition "
+                              "(e.g. 720x480) Daphne set" % (w, h, clip, MAX_W, MAX_H)]
+        total = sum(i.file_size for i in need)
+        summary = dict(clips=len(clips), size=total)
+        if dry:
+            return summary, []
+        free = shutil.disk_usage(os.path.dirname(dest)).free
+        if free < 2 * total + (64 << 20):
+            return None, ["not enough free space: unpacking needs %s, plus the same again for the packed game "
+                          "(%s free). Free some space or run this on a PC" % (human(total), human(free))]
+        os.makedirs(dest, exist_ok=True)
+        for n, i in enumerate(need):
+            tgt = os.path.join(dest, os.path.basename(i.filename))
+            with zf.open(i) as src, open(tgt, "wb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+        return summary, []
 
 # ---- game detection --------------------------------------------------------------------------
 def detect(folder_name, framefile, clips):
@@ -301,6 +365,39 @@ def main():
                                                          "  DRY RUN, nothing is written." if a.dry_run else ""))
     say()
 
+    zip_of, zip_dry = {}, []
+    try:
+        for d in scan:
+            for entry in sorted(os.listdir(d)):
+                if not entry.lower().endswith(".zip") or entry.startswith("."):
+                    continue
+                stem = entry[:-4]
+                zp = os.path.join(d, entry)
+                if os.path.exists(os.path.join(d, stem)) or os.path.exists(os.path.join(d, stem + ".tar")):
+                    continue                  # already unpacked or packed
+                say("%s  (zip)" % entry)
+                summ, probs = zip_prepare(zp, os.path.join(d, stem), a.dry_run)
+                if probs:
+                    for pr in probs:
+                        say("    SKIPPED: " + pr)
+                    say()
+                    continue
+                say("    %d clips, %s%s" % (summ["clips"], human(summ["size"]),
+                                           "; would unpack and pack it" if a.dry_run else "; unpacked"))
+                if a.dry_run:
+                    zip_dry.append(zp)
+                    say("    (the game and launcher are worked out after unpacking)")
+                    say()
+                else:
+                    zip_of[os.path.join(d, stem)] = zp
+                    say()
+        main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, zip_of, zip_dry)
+    finally:
+        for tmp in zip_of:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return 0
+
+def main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, zip_of, zip_dry):
     found = []      # (setname or None, label, tar path, problems, work)
     for d in scan:
         for entry in sorted(os.listdir(d)):
@@ -320,6 +417,9 @@ def main():
             elif entry.lower().endswith(".tar"):
                 found.append(("tar", d, p, None, None))
 
+    if not found and zip_dry:
+        say("Dry run done: %d zip(s) checked, nothing written." % len(zip_dry))
+        return 0
     if not found:
         say("No games found. Each game needs its own folder with its Daphne framefile (.txt)")
         say("and the .m2v/.ogg/.dat files it lists.")
@@ -407,9 +507,9 @@ def main():
         name = os.path.splitext(os.path.basename(p))[0]
         problems = []
         try:
-            ffn, entries, names = read_tar_framefile(p)
+            ffn, entries, _names = read_tar_framefile(p)
         except (OSError, ValueError):
-            ffn, entries, names = None, [], []
+            ffn, entries = None, []
         if not ffn:
             problems.append("no Daphne framefile (.txt) inside; not a laserdisc bundle")
         setname = detect(name, ffn or "", [c for _, c in entries]) if ffn else None
@@ -464,8 +564,13 @@ def main():
                     say()
                     continue
             if delete and not a.dry_run and os.path.isfile(r["tar"]) and os.path.getsize(r["tar"]) == r["size"]:
-                shutil.rmtree(r["src"])
-                say("    deleted the source folder")
+                zp = zip_of.get(r["src"])
+                if zp:
+                    os.remove(zp)
+                    say("    deleted the zip")
+                else:
+                    shutil.rmtree(r["src"])
+                    say("    deleted the source folder")
         rel = os.path.relpath(r["tar"], games_root)
         tname, ttxt = templates[r["setname"]]
         mra, qb = make_mra(ttxt, r["title"], rel, r["setname"], quick, mame_dirs)
@@ -485,8 +590,10 @@ def main():
         say()
 
     say("Done: %d game(s) ready%s." % (ok, "" if a.dry_run else " in _Arcade/_Laserdisc Games"))
-    if ok and not delete and any(r["kind"] == "folder" and not r["problems"] for r in results):
+    if ok and not delete and any(r["kind"] == "folder" and not r["problems"] and r["src"] not in zip_of for r in results):
         say("The original folders were kept. Once a game plays, you can delete its folder to free the space.")
+    if zip_of and not delete:
+        say("The zip files were kept; the unpacked copies were removed.")
     return 0
 
 sys.exit(main())
