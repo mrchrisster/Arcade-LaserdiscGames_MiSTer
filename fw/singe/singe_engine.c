@@ -396,6 +396,13 @@ static int nsnd;
  * Disc state as the scripts see it
  * ==========================================================================================*/
 static int disc_paused_flag;
+/* Disc commands issued so far, and the frame discGetFrame reports while the main loop catches up
+ * on frames it missed (-1 = none). The ALG scripts test currentFrame == N exactly; when one update
+ * takes longer than a film frame the disc moves two frames and that test never fires, the clip
+ * plays to its end and the game stalls on black. So the loop runs one update per frame passed. */
+static uint32_t disc_cmds;
+static int32_t frame_override = -1;
+static uint32_t caught_up;     /* frames caught up so far (host harness statistic) */
 
 /* ============================================================================================
  * Lua API (Singe 1)
@@ -410,21 +417,21 @@ static int nums(lua_State *l, int n)
     return 1;
 }
 
-static int l_discSearch(lua_State *l) { if (!nums(l, 1)) return 0; H->disc_search(argi(l, 1)); disc_paused_flag = 1; return 0; }
-static int l_discSkipToFrame(lua_State *l) { if (!nums(l, 1)) return 0; H->disc_search(argi(l, 1)); H->disc_play(); disc_paused_flag = 0; return 0; }
-static int l_discPlay(lua_State *l) { (void)l; H->disc_play(); disc_paused_flag = 0; return 0; }
+static int l_discSearch(lua_State *l) { disc_cmds++; if (!nums(l, 1)) return 0; H->disc_search(argi(l, 1)); disc_paused_flag = 1; return 0; }
+static int l_discSkipToFrame(lua_State *l) { disc_cmds++; if (!nums(l, 1)) return 0; H->disc_search(argi(l, 1)); H->disc_play(); disc_paused_flag = 0; return 0; }
+static int l_discPlay(lua_State *l) { disc_cmds++; (void)l; H->disc_play(); disc_paused_flag = 0; return 0; }
 static int l_discPause(lua_State *l)
 {
     (void)l;
-    if (!disc_paused_flag) { H->disc_pause(); disc_paused_flag = 1; }   /* scripts call this every frame */
+    if (!disc_paused_flag) { H->disc_pause(); disc_paused_flag = 1; disc_cmds++; }   /* scripts call this every frame */
     return 0;
 }
-static int l_discStop(lua_State *l) { (void)l; H->disc_stop(); disc_paused_flag = 1; return 0; }
-static int l_discGetFrame(lua_State *l) { return ret_int(l, H->disc_frame()); }
-static int l_discSkipForward(lua_State *l) { if (!nums(l, 1)) return 0; H->disc_search(H->disc_frame() + argi(l, 1)); H->disc_play(); disc_paused_flag = 0; return 0; }
-static int l_discSkipBackward(lua_State *l) { if (!nums(l, 1)) return 0; H->disc_search(H->disc_frame() - argi(l, 1)); H->disc_play(); disc_paused_flag = 0; return 0; }
-static int l_discStepForward(lua_State *l) { (void)l; H->disc_search(H->disc_frame() + 1); disc_paused_flag = 1; return 0; }
-static int l_discStepBackward(lua_State *l) { (void)l; H->disc_search(H->disc_frame() - 1); disc_paused_flag = 1; return 0; }
+static int l_discStop(lua_State *l) { disc_cmds++; (void)l; H->disc_stop(); disc_paused_flag = 1; return 0; }
+static int l_discGetFrame(lua_State *l) { return ret_int(l, frame_override >= 0 ? frame_override : (int)H->disc_frame()); }
+static int l_discSkipForward(lua_State *l) { disc_cmds++; if (!nums(l, 1)) return 0; H->disc_search(H->disc_frame() + argi(l, 1)); H->disc_play(); disc_paused_flag = 0; return 0; }
+static int l_discSkipBackward(lua_State *l) { disc_cmds++; if (!nums(l, 1)) return 0; H->disc_search(H->disc_frame() - argi(l, 1)); H->disc_play(); disc_paused_flag = 0; return 0; }
+static int l_discStepForward(lua_State *l) { disc_cmds++; (void)l; H->disc_search(H->disc_frame() + 1); disc_paused_flag = 1; return 0; }
+static int l_discStepBackward(lua_State *l) { disc_cmds++; (void)l; H->disc_search(H->disc_frame() - 1); disc_paused_flag = 1; return 0; }
 static int l_noop(lua_State *l) { (void)l; return 0; }
 
 static int l_overlayClear(lua_State *l)
@@ -830,8 +837,9 @@ void singe_main(const struct singe_hal *hal)
     }
     logf_("singe: loaded; heap %lu KB in use", (unsigned long)(heap_used >> 10));
 
-    uint32_t prev_buttons = 0;
+    uint32_t prev_buttons = 0, last_cmds = 0;
     int16_t mx = 0, my = 0, pmx = -1, pmy = -1;
+    int32_t last_frame = -1;
     for (;;) {
         H->wait_frame();
         uint32_t b = H->buttons(), changed = b ^ prev_buttons;
@@ -849,9 +857,24 @@ void singe_main(const struct singe_hal *hal)
             if (call_cb("onMouseMoved", 4, NULL)) return;
         }
         pmx = mx; pmy = my;
+        /* Catch up: one update for each frame the playing disc moved past since the last one. */
+        int32_t f = (int32_t)H->disc_frame();
+        if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 &&
+            f > last_frame + 1 && f - last_frame <= 8 && has_fn("onOverlayUpdate")) {
+            for (int32_t g = last_frame + 1; g < f && disc_cmds == last_cmds; g++) {
+                frame_override = g;
+                ovl_fresh = 0;
+                int dummy = 1;
+                if (call_cb("onOverlayUpdate", 0, &dummy)) return;
+            }
+            frame_override = -1;
+            caught_up += (uint32_t)(f - last_frame - 1);
+        }
         ovl_fresh = 0;
         int updated = 1;
         if (has_fn("onOverlayUpdate") && call_cb("onOverlayUpdate", 0, &updated)) return;
+        last_frame = (int32_t)H->disc_frame();
+        last_cmds = disc_cmds;
         if (updated && ovl_fresh) {
             H->overlay_flip();
             ovl_front = ovl;
@@ -862,3 +885,4 @@ void singe_main(const struct singe_hal *hal)
 
 /* Heap statistics for the host harness. */
 void singe_heap_stats(uint32_t *used, uint32_t *peak) { *used = heap_used; *peak = heap_peak; }
+uint32_t singe_caught_up(void) { return caught_up; }

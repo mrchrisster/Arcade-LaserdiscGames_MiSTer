@@ -18,6 +18,7 @@
 #include "../singe_hal.h"
 
 void singe_heap_stats(uint32_t *used, uint32_t *peak);
+uint32_t singe_caught_up(void);
 
 static FILE *tarf, *logf;
 static const char *outdir;
@@ -126,13 +127,16 @@ static void h_palette(const uint8_t rgb[768]) { memcpy(palette, rgb, 768); }
 static uint32_t cur_buttons;
 static void h_wait(void)
 {
-    if (tick) { if (playing) frame++; }
+    /* SKIP=n: every n-th tick the disc moves two frames, as on hardware when an update runs long */
+    static int skip_every = -1;
+    if (skip_every < 0) skip_every = getenv("SKIP") ? atoi(getenv("SKIP")) : 0;
+    if (tick) { if (playing) frame += (skip_every && tick % skip_every == 0) ? 2 : 1; }
     tick++;
     if (tick >= limit_ticks) {
         uint32_t used, peak;
         singe_heap_stats(&used, &peak);
-        fprintf(logf, "end: %u updates, %u flips, %u sounds, heap %u KB in use, peak %u KB\n",
-                tick, nflips, nsounds, used >> 10, peak >> 10);
+        fprintf(logf, "end: %u updates, %u flips, %u sounds, heap %u KB in use, peak %u KB, %u frames caught up\n",
+                tick, nflips, nsounds, used >> 10, peak >> 10, singe_caught_up());
         fclose(logf);
         printf("done: %u updates, %u flips, heap peak %u KB\n", tick, nflips, peak >> 10);
         exit(0);
