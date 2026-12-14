@@ -13,6 +13,9 @@
   <b>Setup takes minutes. Copy your Daphne games onto the SD card, run one script, and play.</b>
 </p>
 
+> [!WARNING]
+> **720p, 1080p and other HD video is not supported.** The core decodes standard-definition MPEG-2: **720×576 at most**, which is DVD resolution (for example 720×480 for NTSC). That is *not* "720p": a 1280×720 file is over the decoder's limit. Many Daphne "HD" sets are really 720×480 and work fine (Dragon's Lair HD and Space Ace HD in 720×480 are tested). 1440×1080 and 1920×1080 sets do not work. The setup script checks every game and tells you if a set is too big. Look for a 720×480 or 640×480 version of the game.
+
 ---
 
 ## Get playing in five steps
@@ -115,13 +118,13 @@ A **Daphne video set** is the folder you already use with Daphne or Hypseus:
 - **The audio** (`.ogg`), one per clip with the same name (`dls00.vob.m2v` → `dls00.vob.ogg`). A clip without one plays silent; that is normal for the title slates.
 - **The index** (`.dat`, optional), as Daphne writes it. Without it the core scans each clip when it loads it, which is slower.
 
-**Video limits.** MPEG-2, at most 720×576, at NTSC rates (23.976 or 29.97 fps). The common "HD" Daphne sets at 720×480 work. 1440×1080 and 1920×1080 sets do not; the script tells you and skips them. A packed game must be under 4 GB.
+**Video limits.** MPEG-2, **at most 720×576** (not 720p, which is 1280×720 and too big), at NTSC rates (23.976 or 29.97 fps). Sets at 720×480 or 640×480 work, including the common "HD" Daphne sets that are really 720×480. 1280×720, 1440×1080 and 1920×1080 sets do not; the script tells you and skips them. A packed game must be under 4 GB.
 
 ### If the script skips a game
 
 | It says | What to do |
 |---------|-----------|
-| `video is 1440x1080 ... the core plays up to 720x576` | Use a standard-definition (for example 720×480) Daphne set. |
+| `video is 1440x1080 ... the core plays up to 720x576` | Too big (720p and 1080p are not supported). Use a standard-definition Daphne set, for example 720×480. |
 | `has .m2v files but no Daphne framefile` | Copy the set's framefile `.txt` into the game folder. |
 | `clip(s) listed in ... are missing` | The folder is incomplete; copy the missing clips. |
 | `could not tell which game this is` | Rename the folder after the game, for example `Space Ace`. |
