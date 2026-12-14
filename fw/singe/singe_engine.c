@@ -598,21 +598,98 @@ static int l_singeVersion(lua_State *l) { return ret_int(l, 1); }
 static int l_osclock(lua_State *l) { lua_pushnumber(l, (lua_Number)H->millis() / (lua_Number)1000); return 1; }
 static int l_ostime(lua_State *l) { lua_pushnumber(l, (lua_Number)(H->millis() / 1000)); return 1; }
 
-/* io: just enough for scripts that read and write a settings file. Reads come from a
- * member with that basename if the tar has one; writes stay in memory for this session. */
+/* io: just enough for scripts that read and write a settings file (the ALG games keep their
+ * options and high scores in one). Files the script wrote live in a small save area, which the
+ * HAL keeps on the SD card if it can (save_load/save_store); reads look there first, then for a
+ * tar member with that basename.
+ * Save area: "SGS1", u32 total length, then entries of u8 name length, name, u16 data length,
+ * data; then u32 sum of all preceding bytes. */
+#define SAVE_MAX 4096
+static uint8_t save_buf[SAVE_MAX];
+static uint32_t save_len;                    /* 0 = empty */
 static char *io_in, *io_in_pos;
 static char io_out[2048];
 static size_t io_out_len;
+static char io_out_name[64];                 /* basename being written; "" = none */
+
+static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+static uint32_t save_sum(const uint8_t *p, uint32_t n) { uint32_t s = 0; while (n--) s += *p++; return s; }
+
+static void save_init(void)
+{
+    save_len = 0;
+    if (!H->save_load) return;
+    uint32_t n = H->save_load(save_buf, SAVE_MAX);
+    if (n < 12 || n > SAVE_MAX || memcmp(save_buf, "SGS1", 4) || rd32(save_buf + 4) != n ||
+        rd32(save_buf + n - 4) != save_sum(save_buf, n - 4)) {
+        if (n && memcmp(save_buf, "\0\0\0\0", 4)) logf_("singe: save area invalid, ignored");
+        return;
+    }
+    save_len = n;
+    logf_("singe: save area loaded, %lu bytes", (unsigned long)n);
+}
+/* Find a file in the save area: returns its data and sets *len, or NULL. */
+static const uint8_t *save_find(const char *name, uint32_t *len, uint32_t *entry_off, uint32_t *entry_len)
+{
+    if (!save_len) return NULL;
+    size_t nl = strlen(name);
+    uint32_t p = 8, end = save_len - 4;
+    while (p + 3 <= end) {
+        uint32_t k = save_buf[p], d;
+        if (p + 1 + k + 2 > end) break;
+        d = save_buf[p + 1 + k] | save_buf[p + 2 + k] << 8;
+        if (p + 3 + k + d > end) break;
+        if (k == nl && !memcmp(save_buf + p + 1, name, nl)) {
+            *len = d;
+            if (entry_off) *entry_off = p;
+            if (entry_len) *entry_len = 3 + k + d;
+            return save_buf + p + 3 + k;
+        }
+        p += 3 + k + d;
+    }
+    return NULL;
+}
+/* Replace (or add) a file in the save area and hand it to the HAL if it changed. */
+static void save_put(const char *name, const char *data, uint32_t len)
+{
+    uint32_t old_len, off, elen;
+    const uint8_t *old = save_find(name, &old_len, &off, &elen);
+    if (old && old_len == len && !memcmp(old, data, len)) return;      /* unchanged */
+    if (!save_len) { memcpy(save_buf, "SGS1", 4); save_len = 12; }
+    uint32_t body = save_len - 4;                                       /* without the sum */
+    if (old) { memmove(save_buf + off, save_buf + off + elen, body - off - elen); body -= elen; }
+    size_t nl = strlen(name);
+    if (nl > 255 || len > 0xFFFF || body + 3 + nl + len + 4 > SAVE_MAX) {
+        logf_("singe: save area full, %s not kept", name);
+        save_len = body + 4; wr32(save_buf + 4, save_len); wr32(save_buf + body, save_sum(save_buf, body));
+        return;
+    }
+    save_buf[body] = (uint8_t)nl; memcpy(save_buf + body + 1, name, nl);
+    save_buf[body + 1 + nl] = (uint8_t)len; save_buf[body + 2 + nl] = (uint8_t)(len >> 8);
+    memcpy(save_buf + body + 3 + nl, data, len);
+    body += 3 + (uint32_t)nl + len;
+    save_len = body + 4;
+    wr32(save_buf + 4, save_len);
+    wr32(save_buf + body, save_sum(save_buf, body));
+    if (H->save_store) H->save_store(save_buf, save_len);
+    logf_("singe: saved %s (%lu bytes)", name, (unsigned long)len);
+}
+
 static int l_ioinput(lua_State *l)
 {
     const char *path = luaL_optstring(l, 1, "");
+    const char *base = basename_of(path);
     char name[96];
+    uint32_t len;
     if (io_in) { h_free(io_in); io_in = NULL; }
-    snprintf(name, sizeof name, "singe/lua/%s", basename_of(path));
-    io_in = (char *)load_member(name, NULL);
-    if (!io_in && io_out_len) {              /* read back what this session wrote */
-        io_in = h_malloc((uint32_t)io_out_len + 1);
-        if (io_in) { memcpy(io_in, io_out, io_out_len); io_in[io_out_len] = 0; }
+    const uint8_t *saved = save_find(base, &len, NULL, NULL);
+    if (saved) {
+        io_in = h_malloc(len + 1);
+        if (io_in) { memcpy(io_in, saved, len); io_in[len] = 0; }
+    } else {
+        snprintf(name, sizeof name, "singe/lua/%s", base);
+        io_in = (char *)load_member(name, NULL);
     }
     io_in_pos = io_in;
     lua_newtable(l);
@@ -642,7 +719,13 @@ static int l_ioread(lua_State *l)
     io_in_pos += len + (nl ? 1 : 0);
     return 1;
 }
-static int l_iooutput(lua_State *l) { (void)l; io_out_len = 0; lua_newtable(l); return 1; }
+static int l_iooutput(lua_State *l)
+{
+    snprintf(io_out_name, sizeof io_out_name, "%s", basename_of(luaL_optstring(l, 1, "")));
+    io_out_len = 0;
+    lua_newtable(l);
+    return 1;
+}
 static int l_iowrite(lua_State *l)
 {
     int n = lua_gettop(l);
@@ -653,7 +736,12 @@ static int l_iowrite(lua_State *l)
     }
     return 0;
 }
-static int l_ioclose(lua_State *l) { (void)l; return 0; }
+static int l_ioclose(lua_State *l)
+{
+    (void)l;
+    if (io_out_name[0]) { save_put(io_out_name, io_out, (uint32_t)io_out_len); io_out_name[0] = 0; }
+    return 0;
+}
 
 static int l_print(lua_State *l)
 {
@@ -828,6 +916,7 @@ void singe_main(const struct singe_hal *hal)
     lua_pushnil(L); lua_setglobal(L, "loadfile");
     lua_pushnil(L); lua_setglobal(L, "require");
 
+    save_init();
     logf_("singe: running %s (%d manifest entries)", entry_script, nmap);
     lua_pushcfunction(L, l_dofile);
     lua_pushstring(L, entry_script);

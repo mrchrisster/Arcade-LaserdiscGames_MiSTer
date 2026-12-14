@@ -159,6 +159,19 @@ static int h_pcm(const int16_t *s, uint32_t frames) { (void)s; nsounds++; lg("so
 static uint32_t h_buttons(void) { return cur_buttons; }
 static void h_mouse(int16_t *x, int16_t *y) { *x = mx; *y = my; }
 static uint32_t h_millis(void) { return (uint32_t)(tick * 1000.0 / FPS); }
+/* SAVE=path: keep the engine's save area in that file across runs. */
+static uint32_t h_save_load(void *buf, uint32_t max)
+{
+    const char *p = getenv("SAVE"); FILE *f = p ? fopen(p, "rb") : NULL;
+    if (!f) return 0;
+    uint32_t n = (uint32_t)fread(buf, 1, max, f); fclose(f); return n;
+}
+static void h_save_store(const void *buf, uint32_t len)
+{
+    const char *p = getenv("SAVE"); FILE *f = p ? fopen(p, "wb") : NULL;
+    if (!f) return;
+    fwrite(buf, 1, len, f); fclose(f);
+}
 static void h_log(const char *s) { fprintf(logf, "%8.2fs  f%-6d  log: %s\n", tick / FPS, frame, s); }
 
 int main(int argc, char **argv)
@@ -188,6 +201,7 @@ int main(int argc, char **argv)
     hal.overlay_back = h_back; hal.overlay_flip = h_flip; hal.set_palette = h_palette; hal.wait_frame = h_wait;
     hal.pcm_play = h_pcm; hal.buttons = h_buttons; hal.mouse = h_mouse;
     hal.millis = h_millis; hal.log = h_log;
+    hal.save_load = h_save_load; hal.save_store = h_save_store;
     hal.heap_size = 12u << 20;
     hal.heap = malloc(hal.heap_size);
     singe_main(&hal);

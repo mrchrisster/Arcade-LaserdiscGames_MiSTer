@@ -67,6 +67,13 @@ struct singe_hal {
 
     void *heap;                           /* memory for the Lua heap, assets and buffers */
     uint32_t heap_size;
+
+    /* --- saves (optional: leave NULL for none; appended, so older HAL tables still fit) ----- */
+    /* A small persistent area, e.g. the core's NVRAM, for the scripts' settings and high
+     * scores. save_load copies up to max bytes into buf and returns the length (0 = empty);
+     * save_store keeps len bytes, to be written to the SD card. The engine owns the format. */
+    uint32_t (*save_load)(void *buf, uint32_t max);
+    void (*save_store)(const void *buf, uint32_t len);
 };
 
 /* Engine entry point. Returns only on a fatal error (after logging it). */
