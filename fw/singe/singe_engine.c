@@ -620,10 +620,12 @@ static void save_init(void)
 {
     save_len = 0;
     if (!H->save_load) return;
-    uint32_t n = H->save_load(save_buf, SAVE_MAX);
-    if (n < 12 || n > SAVE_MAX || memcmp(save_buf, "SGS1", 4) || rd32(save_buf + 4) != n ||
+    uint32_t got = H->save_load(save_buf, SAVE_MAX), n = got >= 8 ? rd32(save_buf + 4) : 0;
+    /* The HAL may hand back the whole NVRAM: the header says how much of it is ours. */
+    if (got > SAVE_MAX) got = SAVE_MAX;
+    if (n < 12 || n > got || memcmp(save_buf, "SGS1", 4) ||
         rd32(save_buf + n - 4) != save_sum(save_buf, n - 4)) {
-        if (n && memcmp(save_buf, "\0\0\0\0", 4)) logf_("singe: save area invalid, ignored");
+        if (got && memcmp(save_buf, "\0\0\0\0", 4)) logf_("singe: save area invalid, ignored");
         return;
     }
     save_len = n;
