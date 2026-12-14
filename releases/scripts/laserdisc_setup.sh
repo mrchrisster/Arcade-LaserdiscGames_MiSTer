@@ -15,12 +15,12 @@ DELETE_SOURCE=no      # yes = delete each game folder after its .tar is packed a
 # On a PC (Linux/macOS, Python 3) point it at the SD card instead:
 #   bash laserdisc_setup.sh --sd /Volumes/MiSTer_Data
 
-export LD_QUICK_BOOT="$QUICK_BOOT" LD_DELETE_SOURCE="$DELETE_SOURCE"
+export LD_QUICK_BOOT="$QUICK_BOOT" LD_DELETE_SOURCE="$DELETE_SOURCE" LD_SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 exec python3 -u -c "$(sed -n '/^#__PYTHON__$/,$p' "$0")" "$@"
 exit 1
 
 #__PYTHON__
-import argparse, os, re, shutil, sys, zipfile
+import argparse, os, re, shutil, subprocess, sys, tempfile, zipfile
 
 # ---- games the core can play: setname -> (title, detection patterns) -------------------------
 # Patterns are matched (case-insensitive) against the folder name, the framefile name and the
@@ -32,8 +32,18 @@ GAMES = [
     ("thayers",  "Thayer's Quest",               [r"thayer", r"^tq"]),
     ("cliffhgr", "Cliff Hanger",                 [r"cliff", r"^ch\d", r"^ch$"]),
     ("superdq",  "Super Don Quix-ote",           [r"superd", r"^sdq", r"quix"]),
+    # Singe games (American Laser Games, RDG2010's "ALG Collection for SINGE"): Lua scripts
+    # drive the video; the core runs them with its Singe engine.
+    ("maddog2",  "Mad Dog II - The Lost Gold",   [r"mad ?dog ?(2|ii)"]),
+    ("maddog",   "Mad Dog McCree",               [r"mad ?dog(?! ?(2|ii))"]),
+    ("crimep2",  "Crime Patrol 2 - Drug Wars",   [r"drug ?wars", r"crime ?patrol ?(2|ii)"]),
+    ("crimepat", "Crime Patrol",                 [r"crime ?patrol(?! ?(2|ii))"]),
+    ("lastbh",   "The Last Bounty Hunter",       [r"bounty ?hunter", r"^lbh"]),
+    ("spacepir", "Space Pirates",                [r"space ?pirates?"]),
+    ("wsjr",     "Who Shot Johnny Rock?",        [r"johnny ?rock", r"^wsjr"]),
 ]
 TITLES = {g[0]: g[1] for g in GAMES}
+SINGE = {"maddog", "maddog2", "crimepat", "crimep2", "lastbh", "spacepir", "wsjr"}
 
 # Quick boot: shorten the ROM's two start-up waits (both LD A,0F0h / CALL wait). The first is a
 # plain delay (0 = skip). The second lets the laserdisc player get ready; 0 is too short (the
@@ -173,12 +183,16 @@ def zip_prepare(zpath, dest, dry):
         return summary, []
 
 # ---- game detection --------------------------------------------------------------------------
-def detect(folder_name, framefile, clips):
+def detect(folder_name, framefile, clips, singe=None):
+    """singe: None = unknown, True = the folder has .singe scripts, False = it has none.
+    Singe and arcade games are only matched against their own kind (Mad Dog has a "cliff" level)."""
     if folder_name.lower() in TITLES:                 # folder named after the setname wins
         return folder_name.lower()
     names = [folder_name.lower(), os.path.basename(framefile).lower()] + [c.lower() for c in clips]
     scores = {}
     for key, _, pats in GAMES:
+        if singe is not None and (key in SINGE) != singe:
+            continue
         s = sum(1 for n in names for p in pats if re.search(p, n))
         if s:
             scores[key] = s
@@ -186,10 +200,58 @@ def detect(folder_name, framefile, clips):
         return None
     if "dlair2" in scores:                            # any dl2 clip means Dragon's Lair II
         return "dlair2"
+    if "maddog2" in scores:
+        return "maddog2"
+    if "crimep2" in scores:
+        return "crimep2"
     top = sorted(scores.items(), key=lambda kv: -kv[1])
     if len(top) > 1 and top[0][1] == top[1][1]:
         return None
     return top[0][0]
+
+# ---- Singe games ---------------------------------------------------------------------------
+def singe_entry(idx, framefile):
+    """The main .singe script: same name as the framefile, else the one defining onOverlayUpdate."""
+    scripts = sorted(k for k in idx if k.endswith(".singe"))
+    if not scripts:
+        return None
+    stem = os.path.splitext(os.path.basename(framefile))[0].lower()
+    if stem + ".singe" in scripts:
+        return stem + ".singe"
+    for k in scripts:
+        try:
+            with open(idx[k], errors="replace") as f:
+                if "function onOverlayUpdate" in f.read():
+                    return k
+        except OSError:
+            pass
+    return None
+
+def singe_convert(folder, entry, work):
+    """Run convert_singe.py (Pillow, on a PC) to turn the scripts, PNG, TTF and WAV files into the
+    engine's singe/ tree under `work`. Returns (members, problem)."""
+    conv = os.path.join(os.environ.get("LD_SCRIPT_DIR", "."), "convert_singe.py")
+    if not os.path.isfile(conv):
+        return None, ("Singe games need convert_singe.py next to this script (not released yet)")
+    import importlib.util
+    if importlib.util.find_spec("PIL") is None:
+        return None, ("Singe games need Python's Pillow to convert their pictures and fonts. Run this "
+                      "script on a PC (pip install pillow) with --sd pointing at the SD card")
+    r = subprocess.run([sys.executable, conv, folder, work, "--entry", entry],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    if r.returncode != 0:
+        tail = (r.stdout.strip().splitlines() or ["no output"])[-1]
+        return None, "convert_singe.py failed: " + tail
+    members = []
+    order = {"manifest.txt": 0, "pal.bin": 1, "spr": 2, "fnt": 3, "snd": 4, "lua": 5}
+    for root, _, files in os.walk(os.path.join(work, "singe")):
+        for f in files:
+            full = os.path.join(root, f)
+            rel = os.path.relpath(full, work).replace(os.sep, "/")
+            part = rel.split("/")[1]
+            members.append((order.get(part, 9), rel, full))
+    members.sort()
+    return [(rel, os.path.getsize(full), full) for _, rel, full in members], None
 
 # ---- tar -------------------------------------------------------------------------------------
 def ustar_header(name, size, mtime):
@@ -427,6 +489,16 @@ def main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, 
 
     results = []
     tars_made = set()
+    temp_dirs = []
+    try:
+        return _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delete, zip_of,
+                          results, tars_made, temp_dirs)
+    finally:
+        for t in temp_dirs:
+            shutil.rmtree(t, ignore_errors=True)
+
+def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delete, zip_of,
+               results, tars_made, temp_dirs):
     for kind, d, p, idx, ff in found:
         if kind != "folder":
             continue
@@ -443,7 +515,7 @@ def main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, 
         if missing:
             problems.append("%d clip(s) listed in %s are missing, e.g. %s"
                             % (len(missing), os.path.basename(ffpath), missing[0]))
-        setname = detect(name, ffpath, [c for _, c in clips])
+        setname = detect(name, ffpath, [c for _, c in clips], any(k.endswith(".singe") for k in idx))
         rates = set()
         bad_size = None
         for _, clip in clips:
@@ -484,6 +556,19 @@ def main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, 
                     else: n_dat += 1
         ftxt = ("\n".join(lines) + "\n").encode("ascii", "replace")
         members.insert(0, (safe_filename(name).replace(" ", "_")[:40] + ".txt", len(ftxt), ftxt))
+        singe_work = None
+        if setname in SINGE:
+            entry = singe_entry(idx, ffpath)
+            if not entry:
+                problems.append("no main .singe script found (a Singe game needs its .singe files)")
+            elif not problems:
+                singe_work = tempfile.mkdtemp(prefix=".singe-", dir=d)
+                temp_dirs.append(singe_work)
+                smembers, sprob = singe_convert(p, entry, singe_work)
+                if sprob:
+                    problems.append(sprob)
+                else:
+                    members[1:1] = smembers       # right after the framefile, before the clips
         if n_ogg < len(clips) - len(missing):
             warnings.append("%d clip(s) have no .ogg audio and play silent (normal for the title slates)" % (len(clips) - len(missing) - n_ogg))
         if len(members) > MAX_MEMBERS or len(clips) > MAX_SEGS:
@@ -513,7 +598,8 @@ def main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, 
             ffn, entries = None, []
         if not ffn:
             problems.append("no Daphne framefile (.txt) inside; not a laserdisc bundle")
-        setname = detect(name, ffn or "", [c for _, c in entries]) if ffn else None
+        setname = detect(name, ffn or "", [c for _, c in entries],
+                         any(n.endswith(".singe") for n in _names)) if ffn else None
         if ffn and not setname:
             problems.append("could not tell which game this is. Rename it to one of: "
                             + ", ".join(t + ".tar" for t in TITLES))
