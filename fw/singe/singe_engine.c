@@ -439,15 +439,32 @@ static int l_spriteLoad(lua_State *l)
     memmove(d, d + 8, (size_t)w * h);       /* keep the pixels at the start of the block */
     return ret_int(l, sprite_new(l, w, h, d));
 }
+/* fontToSprite sprites are Lua userdata (a sprite_t plus its pixels) that the GC frees: the ALG
+ * scripts re-render their score text into a new sprite every time it changes and drop the old
+ * one, which would otherwise fill the sprite table and the heap within minutes. */
+#define TXTSPR_MT "singe.textsprite"
+static int luaL_testudata_(lua_State *l, int i, const char *mt)
+{
+    if (lua_type(l, i) != LUA_TUSERDATA || !lua_getmetatable(l, i)) return 0;
+    luaL_getmetatable(l, mt);
+    int eq = lua_rawequal(l, -1, -2);
+    lua_pop(l, 2);
+    return eq;
+}
+static int is_sprite(lua_State *l, int i)
+{
+    return lua_isnumber(l, i) || luaL_testudata_(l, i, TXTSPR_MT);
+}
 static const sprite_t *sprite_arg(lua_State *l, int i)
 {
+    if (lua_type(l, i) == LUA_TUSERDATA) return (const sprite_t *)luaL_checkudata(l, i, TXTSPR_MT);
     int id = argi(l, i);
     if (id < 0 || id >= nspr) luaL_error(l, "bad sprite %d", id);
     return &spr[id];
 }
-static int l_spriteDraw(lua_State *l) { if (!nums(l, 3)) return 0; blit(sprite_arg(l, 3), argi(l, 1), argi(l, 2)); return 0; }
-static int l_spriteGetWidth(lua_State *l) { if (!nums(l, 1)) return 0; return ret_int(l, sprite_arg(l, 1)->w); }
-static int l_spriteGetHeight(lua_State *l) { if (!nums(l, 1)) return 0; return ret_int(l, sprite_arg(l, 1)->h); }
+static int l_spriteDraw(lua_State *l) { if (!nums(l, 2) || !is_sprite(l, 3)) return 0; blit(sprite_arg(l, 3), argi(l, 1), argi(l, 2)); return 0; }
+static int l_spriteGetWidth(lua_State *l) { if (!is_sprite(l, 1)) return 0; return ret_int(l, sprite_arg(l, 1)->w); }
+static int l_spriteGetHeight(lua_State *l) { if (!is_sprite(l, 1)) return 0; return ret_int(l, sprite_arg(l, 1)->h); }
 
 static int l_fontLoad(lua_State *l)
 {
@@ -487,11 +504,14 @@ static int l_fontToSprite(lua_State *l)
     int h = f->line_h;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
-    uint8_t *px = h_malloc((uint32_t)w * h);
-    if (!px) return luaL_error(l, "fontToSprite: out of memory");
-    memset(px, 0, (size_t)w * h);
-    text_draw(f, s, 0, 0, px, w, h, fg_index);
-    return ret_int(l, sprite_new(l, w, h, px));
+    /* one userdata holds the header and the pixels, so the GC sees the whole size */
+    sprite_t *t = (sprite_t *)lua_newuserdata(l, sizeof *t + (size_t)w * h);
+    t->w = (uint16_t)w; t->h = (uint16_t)h; t->px = (uint8_t *)(t + 1);
+    memset(t->px, 0, (size_t)w * h);
+    text_draw(f, s, 0, 0, t->px, w, h, fg_index);
+    luaL_newmetatable(l, TXTSPR_MT);
+    lua_setmetatable(l, -2);
+    return 1;
 }
 
 static int l_soundLoad(lua_State *l)
@@ -625,6 +645,61 @@ static int l_dofile(lua_State *l)
     return lua_gettop(l) - top;
 }
 
+/* random: Singe 1 ships lrandom (random.new(seed) -> r; r:value() in [0,1), r:value(n) in
+ * [1,n], r:value(a,b) in [a,b]; r:seed(n)). The ALG scripts use it for easter eggs. The
+ * generator here is xorshift32, not lrandom's Mersenne Twister: only the distribution matters. */
+#define RNG_MT "singe.random"
+static uint32_t rng_next(uint32_t *st)
+{
+    uint32_t x = *st;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    return *st = x;
+}
+static void rng_seed(uint32_t *st, lua_Number n)
+{
+    uint32_t v = (uint32_t)(int32_t)n;
+    *st = v ? v : 0x9E3779B9u;
+}
+static int l_rnd_new(lua_State *l)
+{
+    uint32_t *st = (uint32_t *)lua_newuserdata(l, sizeof *st);
+    rng_seed(st, luaL_optnumber(l, 1, 0));
+    luaL_getmetatable(l, RNG_MT);
+    lua_setmetatable(l, -2);
+    return 1;
+}
+static int l_rnd_seed(lua_State *l)
+{
+    rng_seed((uint32_t *)luaL_checkudata(l, 1, RNG_MT), luaL_optnumber(l, 2, 0));
+    return 0;
+}
+static int l_rnd_value(lua_State *l)
+{
+    uint32_t *st = (uint32_t *)luaL_checkudata(l, 1, RNG_MT);
+    uint32_t r = rng_next(st);
+    if (lua_isnoneornil(l, 2)) {
+        lua_pushnumber(l, (lua_Number)(r >> 8) / (lua_Number)(1u << 24));
+        return 1;
+    }
+    int a = 1, b = (int)luaL_checknumber(l, 2);
+    if (!lua_isnoneornil(l, 3)) { a = b; b = (int)luaL_checknumber(l, 3); }
+    if (b < a) { int t = a; a = b; b = t; }
+    lua_pushnumber(l, (lua_Number)(a + (int)(r % (uint32_t)(b - a + 1))));
+    return 1;
+}
+static void open_random(lua_State *l)
+{
+    static const luaL_Reg m[] = {{"value", l_rnd_value}, {"seed", l_rnd_seed}, {NULL, NULL}};
+    static const luaL_Reg f[] = {{"new", l_rnd_new}, {NULL, NULL}};
+    luaL_newmetatable(l, RNG_MT);
+    lua_pushvalue(l, -1);
+    lua_setfield(l, -2, "__index");
+    luaL_register(l, NULL, m);
+    lua_pop(l, 1);
+    luaL_register(l, "random", f);
+    lua_pop(l, 1);
+}
+
 static const luaL_Reg api[] = {
     {"discSearch", l_discSearch}, {"discSkipToFrame", l_discSkipToFrame}, {"discPlay", l_discPlay},
     {"discPause", l_discPause}, {"discStop", l_discStop}, {"discGetFrame", l_discGetFrame},
@@ -695,6 +770,10 @@ void singe_main(const struct singe_hal *hal)
                                      {"write", l_iowrite}, {"close", l_ioclose}, {NULL, NULL}};
     luaL_register(L, "os", oslib);
     luaL_register(L, "io", iolib);
+    open_random(L);
+    /* Collect when the heap grows 30% past the live data (Lua's default is 100%), so the
+     * games that re-render text sprites every frame stay inside the fixed heap. */
+    lua_gc(L, LUA_GCSETPAUSE, 130);
     lua_pop(L, 2);
     lua_pushnil(L); lua_setglobal(L, "loadfile");
     lua_pushnil(L); lua_setglobal(L, "require");
