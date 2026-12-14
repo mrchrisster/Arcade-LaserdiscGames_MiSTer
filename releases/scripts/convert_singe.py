@@ -25,6 +25,7 @@ import wave
 from PIL import Image, ImageFont
 
 OVERLAY = "360x240"
+COLOR_RE = re.compile(r'colorForeground\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)')
 FONT_RE = re.compile(r'fontLoad\s*\(\s*"([^"]+)"\s*,\s*(\d+)\s*\)')
 FIRST, LAST = 0x20, 0x7E
 
@@ -34,12 +35,23 @@ def base(p):
 
 
 # ---------------------------------------------------------------- sprites
-def convert_sprites(src, out, man):
+def script_colors(src, scripts):
+    """Literal colorForeground(r,g,b) colours, reserved exactly in the palette."""
+    cols = []
+    for s in scripts:
+        with open(os.path.join(src, s), encoding="latin-1") as fh:
+            for r, g, b in COLOR_RE.findall(fh.read()):
+                c = (min(int(r), 255), min(int(g), 255), min(int(b), 255))
+                if c not in cols:
+                    cols.append(c)
+    return cols[:64]
+
+
+def convert_sprites(src, out, man, fixed):
     pngs = sorted(f for f in os.listdir(src) if f.lower().endswith(".png"))
     imgs = [(f, Image.open(os.path.join(src, f)).convert("RGBA")) for f in pngs]
-    if not imgs:
-        return
-    # One shared palette: paste all opaque pixels into a strip and quantize to 255.
+    # One shared palette: index 0 transparent, then the script's text colours
+    # exactly, then the sprite colours quantized into what is left.
     opaque = []
     for _, im in imgs:
         opaque.extend(px[:3] for px in im.getdata() if px[3] >= 128)
@@ -47,22 +59,25 @@ def convert_sprites(src, out, man):
         opaque = [(0, 0, 0)]
     strip = Image.new("RGB", (len(opaque), 1))
     strip.putdata(opaque)
-    q = strip.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    qpal = q.getpalette()[: 255 * 3]
-    qpal += [0] * (255 * 3 - len(qpal))
-    pal = [0, 0, 0] + qpal  # index 0 transparent
+    nq = 255 - len(fixed)
+    q = strip.quantize(colors=nq, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    qpal = q.getpalette()[: nq * 3]
+    qpal += [0] * (nq * 3 - len(qpal))
+    fixed_flat = [v for c in fixed for v in c]
+    pal = [0, 0, 0] + fixed_flat + qpal  # index 0 transparent
     with open(os.path.join(out, "pal.bin"), "wb") as fh:
         fh.write(bytes(pal))
     lut = {}
     palimg = Image.new("P", (1, 1))
     palimg.putpalette(qpal)
+    base_idx = 1 + len(fixed)
     os.makedirs(os.path.join(out, "spr"), exist_ok=True)
     for f, im in imgs:
         w, h = im.size
         rgb = im.convert("RGB").quantize(palette=palimg, dither=Image.Dither.NONE)
         idx = list(rgb.getdata())
         alpha = im.getchannel("A").getdata()
-        data = bytes((i + 1) if a >= 128 else 0 for i, a in zip(idx, alpha))
+        data = bytes((i + base_idx) if a >= 128 else 0 for i, a in zip(idx, alpha))
         name = os.path.splitext(f)[0] + ".spr"
         with open(os.path.join(out, "spr", name), "wb") as fh:
             fh.write(b"SPR1" + struct.pack("<HH", w, h) + data)
@@ -184,10 +199,12 @@ def main():
     out = os.path.join(a.out, "singe")
     os.makedirs(os.path.join(out, "lua"), exist_ok=True)
     man = [f"entry={entry}", f"overlay={OVERLAY}"]
-    convert_sprites(src, out, man)
+    convert_sprites(src, out, man, script_colors(src, scripts))
     convert_fonts(src, out, scripts, man)
     convert_sounds(src, out, man)
-    for s in scripts:
+    # Scripts plus the config files they read at boot (e.g. maddog.cfg)
+    cfgs = sorted(f for f in os.listdir(src) if f.lower().endswith(".cfg"))
+    for s in scripts + cfgs:
         with open(os.path.join(src, s), "rb") as fi, open(os.path.join(out, "lua", s), "wb") as fo:
             fo.write(fi.read())
     with open(os.path.join(out, "manifest.txt"), "w", newline="\n") as fh:
