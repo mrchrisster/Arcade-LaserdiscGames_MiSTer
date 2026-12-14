@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="Useful Information/DragonsLair.png" width="49%">
+  <img src="Useful Information/SpaceAce.png" width="49%">
+</p>
+
 <h1 align="center">Laserdisc Games FPGA Core</h1>
 
 <p align="center">
