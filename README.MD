@@ -136,7 +136,7 @@ For each game you need **the ROM zip(s)** and **a Daphne video set**.
 | Dragon's Lair | `dlair.zip`, `ldv1000.zip` | yes |
 | Space Ace | `spaceace.zip`, `ldv1000.zip` | yes |
 | Dragon's Lair II - Time Warp | `dlair2.zip` | yes |
-| Thayer's Quest | `thayers.zip`, `ldv1000.zip` | not yet |
+| Thayer's Quest | `thayers.zip`, `ldv1000.zip` | packs and loads; gameplay not yet checked |
 | Cliff Hanger | `cliffhgr.zip` | not yet |
 | Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` | not yet |
 
