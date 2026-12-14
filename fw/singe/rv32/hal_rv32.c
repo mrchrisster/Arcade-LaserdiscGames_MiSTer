@@ -8,6 +8,7 @@
  *   w3 frames  w4 avg engine cycles/frame (last 64)  w5 max cycles  w6 max since last read
  *   w7 heap high water (bytes, if the engine reports it; else 0)  w8 log lines
  *   w9 crosshair y<<16 | x  w10 raw SINGE_BTN
+ *   w11 avg / w12 max engine cycles per frame WITHOUT the ROM service run inside them
  * Log text: ring of 64-byte lines at 0x20F40000 (256 lines), line n at n % 256.
  */
 #include <stdint.h>
@@ -99,6 +100,7 @@ static int32_t h_disc_frame(void) { return (int32_t)(LD_STAT & 0x1FFFFU); }
  * buffer still on screen. A frame is longer than a field, so that wait is normally already
  * over (it is timed: no video sync, e.g. mid-seek, must not stall the game). */
 static int flip_pending;
+static uint32_t svc_in_work;    /* cycles of rom->service() run inside engine time (not wait_frame) */
 static uint8_t *h_overlay_back(void)
 {
     if (flip_pending) {
@@ -108,6 +110,7 @@ static uint8_t *h_overlay_back(void)
             sfx_pump();
             if ((uint32_t)(SYS_MTIME_LO - t0) > CLK_HZ / 50U) break;   /* 20 ms */
         }
+        svc_in_work += SYS_MTIME_LO - t0;
         flip_pending = 0;
     }
     return back_is_b ? OVL_B : OVL_A;
@@ -128,6 +131,15 @@ static void h_wait_frame(void)
 {
     uint32_t now = SYS_MTIME_LO;
     uint32_t c = now - t_work;                 /* engine work since the last wait_frame */
+    {   /* the same minus the ROM service run inside it (overlay_back's wait): Lua + drawing */
+        static uint32_t pure_sum, pure_hist[64];
+        uint32_t pc = c - svc_in_work;
+        svc_in_work = 0;
+        pure_sum += pc - pure_hist[frames & 63U];
+        pure_hist[frames & 63U] = pc;
+        if (frames) STATS[11] = pure_sum / (frames < 64U ? frames : 64U);
+        if (pc > STATS[12]) STATS[12] = pc;
+    }
     if (frames) {
         cyc_sum += c - hist[frames & 63U];
         hist[frames & 63U] = c;
