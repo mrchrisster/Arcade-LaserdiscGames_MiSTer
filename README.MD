@@ -88,9 +88,9 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Dragon's Lair | 1983 | Cinematronics | tested on hardware, quick boot |
 | Space Ace | 1983 | Cinematronics | tested on hardware, quick boot |
 | Dragon's Lair II: Time Warp | 1991 | Leland | tested on hardware |
-| Thayer's Quest | 1984 | RDI Video Systems | loads and plays video; gameplay not yet checked |
-| Cliff Hanger | 1983 | Stern | not yet tested |
-| Super Don Quix-ote | 1984 | Universal | not yet tested |
+| Thayer's Quest | 1984 | RDI Video Systems | **not working yet**: loads and plays the intro, then stops on the "Insert additional tokens" screen and cannot start a game |
+| Cliff Hanger | 1983 | Stern | tested on hardware |
+| Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
 
 Boards for Astron Belt, Cobra Command, GP World, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
 
