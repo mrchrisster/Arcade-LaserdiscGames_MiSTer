@@ -522,10 +522,12 @@ int main(void)
 
         /* Trace play-state edges and any frame jump the seek path did not make. */
         uint32_t cur_frame = ld_st & 0x1FFFFU;
-        /* Audio FIFO underruns while the disc plays (sticky flag; count and clear) */
+        /* Audio FIFO underruns while the disc plays (sticky flag; count and clear). Not after the
+         * .ogg has ended: a clip's audio often ends a few tens of ms before the game stops the
+         * disc, and an empty FIFO then is silence, not starvation (it used to count thousands). */
         if ((AUD_STAT & AUD_STAT_UNDERRUN) && vorbis_is_open()) {
             AUD_CTRL = AUD_CTRL_CLR_UR;
-            if (ld_st & LD_STAT_PLAYING) {
+            if ((ld_st & LD_STAT_PLAYING) && !vorbis_at_eof()) {
                 g_aud_underruns++;
                 trace[4] = g_aud_underruns;
             }

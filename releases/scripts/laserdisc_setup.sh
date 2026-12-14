@@ -156,7 +156,7 @@ def zip_prepare(zpath, dest, dry):
             h = ((head[j + 5] & 15) << 8) | head[j + 6]
             if w > MAX_W or h > MAX_H:
                 return None, ["video is %dx%d (%s); the core plays up to %dx%d. Use a standard-definition "
-                              "(e.g. 720x480) Daphne set" % (w, h, clip, MAX_W, MAX_H)]
+                              "(e.g. 720x480) Daphne set, or shrink this one on a PC with convert_hd_set.py" % (w, h, clip, MAX_W, MAX_H)]
         total = sum(i.file_size for i in need)
         summary = dict(clips=len(clips), size=total)
         if dry:
@@ -460,7 +460,8 @@ def main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, 
                 bad_size = (clip, w, h)
         if bad_size:
             problems.append("video is %dx%d (%s); the core plays up to %dx%d. Use a standard-definition "
-                            "(e.g. 720x480) Daphne set" % (bad_size[1], bad_size[2], bad_size[0], MAX_W, MAX_H))
+                            "(e.g. 720x480) Daphne set, or shrink this one on a PC with convert_hd_set.py"
+                            % (bad_size[1], bad_size[2], bad_size[0], MAX_W, MAX_H))
         if rates - {"23.976", "29.97", "24", "30"}:
             problems.append("frame rate %s is not supported (NTSC 23.976 or 29.97 only)" % "/".join(sorted(rates)))
 

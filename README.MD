@@ -14,7 +14,7 @@
 </p>
 
 > [!WARNING]
-> **720p, 1080p and other HD video is not supported.** The core decodes standard-definition MPEG-2: **720×576 at most**, which is DVD resolution (for example 720×480 for NTSC). That is *not* "720p": a 1280×720 file is over the decoder's limit. Many Daphne "HD" sets are really 720×480 and work fine (Dragon's Lair HD and Space Ace HD in 720×480 are tested). 1440×1080 and 1920×1080 sets do not work. The setup script checks every game and tells you if a set is too big. Look for a 720×480 or 640×480 version of the game.
+> **720p, 1080p and other HD video is not supported.** The core decodes standard-definition MPEG-2: **720×576 at most**, which is DVD resolution (for example 720×480 for NTSC). That is *not* "720p": a 1280×720 file is over the decoder's limit. Many Daphne "HD" sets are really 720×480 and work fine (Dragon's Lair HD and Space Ace HD in 720×480 are tested). 1440×1080 and 1920×1080 sets do not work. The setup script checks every game and tells you if a set is too big. Look for a 720×480 or 640×480 version of the game, or shrink an HD set on a PC with the [HD converter](#converting-hd-sets).
 
 ---
 
@@ -118,18 +118,48 @@ A **Daphne video set** is the folder you already use with Daphne or Hypseus:
 - **The audio** (`.ogg`), one per clip with the same name (`dls00.vob.m2v` → `dls00.vob.ogg`). A clip without one plays silent; that is normal for the title slates.
 - **The index** (`.dat`, optional), as Daphne writes it. Without it the core scans each clip when it loads it, which is slower.
 
-**Video limits.** MPEG-2, **at most 720×576** (not 720p, which is 1280×720 and too big), at NTSC rates (23.976 or 29.97 fps). Sets at 720×480 or 640×480 work, including the common "HD" Daphne sets that are really 720×480. 1280×720, 1440×1080 and 1920×1080 sets do not; the script tells you and skips them. A packed game must be under 4 GB.
+**Video limits.** MPEG-2, **at most 720×576** (not 720p, which is 1280×720 and too big), at NTSC rates (23.976 or 29.97 fps). Sets at 720×480 or 640×480 work, including the common "HD" Daphne sets that are really 720×480. 1280×720, 1440×1080 and 1920×1080 sets do not; the script tells you and skips them. You can shrink such a set to 720×480 on a PC first: see [Converting HD sets](#converting-hd-sets). A packed game must be under 4 GB.
 
 ### If the script skips a game
 
 | It says | What to do |
 |---------|-----------|
-| `video is 1440x1080 ... the core plays up to 720x576` | Too big (720p and 1080p are not supported). Use a standard-definition Daphne set, for example 720×480. |
+| `video is 1440x1080 ... the core plays up to 720x576` | Too big (720p and 1080p are not supported). Use a standard-definition Daphne set, for example 720×480, or [convert this one on a PC](#converting-hd-sets). |
 | `has .m2v files but no Daphne framefile` | Copy the set's framefile `.txt` into the game folder. |
 | `clip(s) listed in ... are missing` | The folder is incomplete; copy the missing clips. |
 | `could not tell which game this is` | Rename the folder after the game, for example `Space Ace`. |
 | `no ... launcher in _Arcade` | Install the core's `.mra` files first (step 1). |
 | `not enough free space` | Free some space, or run the script on a PC with `--sd`. |
+
+### Converting HD sets
+
+Have only a 1280×720, 1440×1080 or 1920×1080 set? [`convert_hd_set.py`](releases/scripts/convert_hd_set.py) shrinks it to 720×480 so the core can play it. **It runs on your PC (Windows, macOS or Linux), not on the MiSTer.** It keeps every clip's frame rate and exact frame count, so the set's framefile still lines up. It writes a fresh `.dat` index for each converted clip and copies the framefile and `.ogg` audio unchanged. Clips that are already 720×576 or smaller are copied as they are. Your original folder is not changed.
+
+**1. Install Python 3 and ffmpeg** (once):
+
+| PC | Commands |
+|----|----------|
+| Windows | `winget install Python.Python.3.12` and `winget install Gyan.FFmpeg`, then open a new terminal |
+| macOS | `brew install python ffmpeg` |
+| Linux (Debian/Ubuntu) | `sudo apt install python3 ffmpeg` |
+
+**2. Download the script** into the folder that holds your game set:
+
+```
+curl -LO https://raw.githubusercontent.com/mrchrisster/Arcade-LaserdiscGames_MiSTer/main/releases/scripts/convert_hd_set.py
+```
+
+**3. Convert.** Give it the HD game folder and a name for the new folder (on macOS and Linux, type `python3` instead of `python`):
+
+```
+python convert_hd_set.py "Dragon's Lair HD" "Dragon's Lair SD"
+```
+
+It prints one line per clip; a large set takes a while. If a clip ever comes out with a different frame count, it says so, copies that clip unconverted and ends with an error, so nothing plays out of step.
+
+**4. Copy the new folder** (here `Dragon's Lair SD`) to `games/LaserdiscGames` on the MiSTer's SD card or USB drive, and run the setup script as usual.
+
+Options: `--bitrate` (average video bitrate, default `6M`), `--maxrate` (peak, `8M`), `--size` (`720x480`, at most `720x576`) and `--jobs` (clips encoded at once, `2`).
 
 ---
 

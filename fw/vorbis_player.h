@@ -13,6 +13,9 @@ void vorbis_close(void);
 /* Returns 1 if a valid Ogg Vorbis stream is currently open. */
 int vorbis_is_open(void);
 
+/* Returns 1 once ov_read has reached the end of the open stream (cleared by open and seek). */
+int vorbis_at_eof(void);
+
 /* Seek to the PCM sample corresponding to file frame req_frame (23.976 or 29.97 fps),
  * flush AUDIO_PCM_FIFO, and prime until AUD_STAT_PRIMED (3072 samples) or EOF. */
 void vorbis_seek_and_prime(uint32_t req_frame, uint32_t disc_2997);

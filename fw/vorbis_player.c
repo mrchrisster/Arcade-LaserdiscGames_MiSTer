@@ -32,6 +32,7 @@ static OggVorbis_File  g_vf;
 static int             g_open     = 0;
 static int             g_channels = 2;
 static int             g_section  = 0;
+static int             g_eof      = 0;   /* ov_read hit the end of this .ogg */
 
 /* Scratch PCM decode buffer (2048 bytes = 512 stereo 16-bit samples) in TCM */
 static int16_t g_pcm_buf[1024];
@@ -159,6 +160,11 @@ int vorbis_is_open(void)
     return g_open;
 }
 
+int vorbis_at_eof(void)
+{
+    return g_eof;
+}
+
 /*
  * fresh = 1 (a new mount): wipe the heap and the Tremor setup cache, then open, and decode from
  *   sample 0 once so the decode tables are built before the first gameplay seek.
@@ -198,6 +204,7 @@ int vorbis_open(uint32_t slot, uint32_t base_off, uint32_t size, int fresh)
         g_prof.sr   = vi ? (uint32_t)vi->rate : 0U;
         g_prof.kbps = vi ? (uint32_t)(vi->bitrate_nominal / 1000) : 0U;
         g_section  = 0;
+        g_eof      = 0;
 
         if (fresh || attempt) ov_pcm_seek(&g_vf, 0);
 
@@ -227,7 +234,7 @@ static int decode_and_push_chunk(void)
     g_prof.dec_ticks += t1 - t0;
     if (t1 - t0 > g_prof.dec_max) g_prof.dec_max = t1 - t0;
     if (n < 0) g_prof.errs++;
-    if (n == 0) g_prof.eofs++;
+    if (n == 0) { g_prof.eofs++; g_eof = 1; }
     if (n <= 0) return 0;
     int pushed = push_pcm(n);
     g_prof.push_ticks += SYS_MTIME_LO - t1;
@@ -269,6 +276,7 @@ void vorbis_seek_and_prime(uint32_t req_frame, uint32_t disc_2997)
     ogg_int64_t target_sample = (ogg_int64_t)(disc_2997 ? (num / 100ULL) : (num / 80ULL));
 
     AUD_CTRL = AUD_CTRL_FLUSH | AUD_CTRL_CLR_UR;
+    g_eof = 0;
     ov_pcm_seek(&g_vf, target_sample);
 
     /* Prime AUDIO_PCM_FIFO until AUD_STAT_PRIMED (3072 samples) or EOF */
