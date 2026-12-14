@@ -88,7 +88,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Dragon's Lair | 1983 | Cinematronics | tested on hardware, quick boot |
 | Space Ace | 1983 | Cinematronics | tested on hardware, quick boot |
 | Dragon's Lair II: Time Warp | 1991 | Leland | tested on hardware |
-| Thayer's Quest | 1984 | RDI Video Systems | **not working yet**: loads and plays the intro, then stops on the "Insert additional tokens" screen and cannot start a game |
+| Thayer's Quest | 1984 | RDI Video Systems | works; **needs a keyboard and sound**: the game speaks its prompts (press a key, type your name, answer Yes with F1) while the screen still shows "Insert additional tokens" |
 | Cliff Hanger | 1983 | Stern | tested on hardware |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
 
@@ -176,7 +176,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Cliff Hanger | Hand | Foot | | | 1 Player Start | 2 Player Start | Pause |
 | Super Don Quix-ote | Action | | | | 1 Player Start | 2 Player Start | Pause |
 
-The D-Pad or joystick moves. Thayer's Quest has a full keypad on the real machine: the four buttons above cover the large numbered choice keys, and a USB keyboard gives you the letter and digit keys.
+The D-Pad or joystick moves. Thayer's Quest is played with a **USB keyboard**: the real machine has a full keypad, and the four pad buttons above only cover the numbered choice keys. Keep the sound on: the game asks its questions by voice. After coins, wait for "Press any key to continue", type your name a letter at a time and press Enter, then answer Yes with **F1** (No is **F10**). Keys pressed while it is speaking are ignored.
 
 ---
 
