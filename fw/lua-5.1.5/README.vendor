@@ -1,3 +1,6 @@
 Lua 5.1.5, unmodified, from https://www.lua.org/ftp/lua-5.1.5.tar.gz
 (sha256 2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333). MIT licence: see COPYRIGHT.
 Vendored for the planned Singe engine on the RV32. Only src/ and COPYRIGHT are kept.
+
+One local change: src/luaconf.h gains an #ifdef LUA_FLOAT32 block (number type float,
+"%f"/"%.7g" formats, strtof) for the Singe engine. Without LUA_FLOAT32 it is stock 5.1.5.
