@@ -1005,6 +1005,12 @@ void singe_main(const struct singe_hal *hal)
     int16_t mx = 0, my = 0, pmx = -1, pmy = -1;
     int32_t last_frame = -1;
     uint32_t still_passes = 0;
+    /* The collector does its work in a per-pass slice (below), not inside the updates: with
+     * pause 100 it ran continuously during every update, catch-up included, walking the big
+     * hitbox tables, and that (not the script's instructions, which a profile showed at ~1%
+     * of the CPU) made each Mad Dog Bank update ~20 ms. */
+    lua_gc(L, LUA_GCSTOP, 0);
+    uint32_t gc_ms_logged = 0;
     for (;;) {
         H->wait_frame();
         /* Catch up: one update for each frame the playing disc moved past since the last one.
@@ -1077,14 +1083,26 @@ void singe_main(const struct singe_hal *hal)
         uint32_t t_upd = H->millis();
         if (has_fn("onOverlayUpdate") && call_cb("onOverlayUpdate", 0, &updated)) return;
         frame_override = -1;
+        /* Garbage collection: a ~4 ms slice per pass, in small steps. If memory still runs high
+         * (engine heap past 8 MB of the 10 MB), collect fully at once and say so. */
+        uint32_t t_gc = H->millis();
+        if (heap_used > (8u << 20)) {
+            lua_gc(L, LUA_GCCOLLECT, 0);
+            logf_("singe: heap past 8 MB, full collection took %lu ms (%lu KB in use now)",
+                  (unsigned long)(H->millis() - t_gc), (unsigned long)(heap_used >> 10));
+        } else {
+            while (H->millis() - t_gc < 4u)
+                if (lua_gc(L, LUA_GCSTEP, 16)) break;   /* 1: a cycle just finished */
+        }
+        gc_ms_logged = H->millis() - t_gc;
         {   /* a pass over 100 ms, at most once a second: where its time went */
             static uint32_t slow_logged;
             uint32_t now = H->millis();
             if (now - t_pass > 100u && now - slow_logged > 1000u) {
                 slow_logged = now;
-                logf_("singe: slow pass %lu ms: %lu catch-up updates in %lu ms, update %lu ms, heap %d KB",
+                logf_("singe: slow pass %lu ms: %lu catch-up updates in %lu ms, update %lu ms, gc %lu ms, lua %d KB",
                       (unsigned long)(now - t_pass), (unsigned long)n_caught, (unsigned long)(t_upd - t_pass),
-                      (unsigned long)(now - t_upd), lua_gc(L, LUA_GCCOUNT, 0));
+                      (unsigned long)(t_gc - t_upd), (unsigned long)gc_ms_logged, lua_gc(L, LUA_GCCOUNT, 0));
             }
         }
         last_frame = (disc_cmds == override_cmds) ? f : (int32_t)H->disc_frame();
