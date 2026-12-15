@@ -265,6 +265,11 @@ static uint8_t pal[768];
 static uint8_t *ovl;            /* back buffer for this update */
 static uint8_t *ovl_front;      /* last buffer shown (for scripts that do not clear) */
 static int ovl_fresh;           /* back buffer prepared (cleared or copied) this update */
+/* Set while catch-up runs the updates for frames the disc already passed: only the LAST
+ * update's drawing is ever shown, so the drawing calls of the others are skipped. Without
+ * this, a heavy level (Mad Dog's Bank) spent as long catching up N frames as N frames take,
+ * fell behind again, and starved the audio for seconds. */
+static int drawing_off;
 static uint8_t fg_index = 255, bg_index = 0;
 
 /* Dirty rectangles per overlay buffer. On the core the buffers live in DDR behind a
@@ -443,6 +448,7 @@ static int l_noop(lua_State *l) { (void)l; return 0; }
 static int l_overlayClear(lua_State *l)
 {
     (void)l;
+    if (drawing_off) return 0;
     dirty_t *d = dirty_of(ovl);
     if (bg_index != 0 || d->full) {
         memset(ovl, bg_index, OVW * OVH);
@@ -516,7 +522,13 @@ static const sprite_t *sprite_arg(lua_State *l, int i)
     if (id < 0 || id >= nspr) luaL_error(l, "bad sprite %d", id);
     return &spr[id];
 }
-static int l_spriteDraw(lua_State *l) { if (!nums(l, 2) || !is_sprite(l, 3)) return 0; blit(sprite_arg(l, 3), argi(l, 1), argi(l, 2)); return 0; }
+static int l_spriteDraw(lua_State *l)
+{
+    if (drawing_off || !nums(l, 2) || !is_sprite(l, 3)) return 0;
+    if (H->pump) H->pump();          /* keep the audio fed through a long draw */
+    blit(sprite_arg(l, 3), argi(l, 1), argi(l, 2));
+    return 0;
+}
 static int l_spriteGetWidth(lua_State *l) { if (!is_sprite(l, 1)) return 0; return ret_int(l, sprite_arg(l, 1)->w); }
 static int l_spriteGetHeight(lua_State *l) { if (!is_sprite(l, 1)) return 0; return ret_int(l, sprite_arg(l, 1)->h); }
 
@@ -544,7 +556,8 @@ static int l_fontSelect(lua_State *l)
 }
 static int l_fontPrint(lua_State *l)
 {
-    if (curfont < 0 || !nums(l, 2) || !lua_isstring(l, 3)) return 0;
+    if (drawing_off || curfont < 0 || !nums(l, 2) || !lua_isstring(l, 3)) return 0;
+    if (H->pump) H->pump();
     ovl_prepare();
     int tx = argi(l, 1), ty = argi(l, 2);
     int tw = text_draw(&fonts[curfont], luaL_checkstring(l, 3), tx, ty, ovl, OVW, OVH, fg_index);
@@ -966,6 +979,7 @@ void singe_main(const struct singe_hal *hal)
          * Runs before input is delivered, so shots are tested against the newest frame,
          * the picture the player is aiming at. */
         int32_t f = (int32_t)H->disc_frame();
+        uint32_t t_pass = H->millis(), n_caught = 0;
         /* Up to CATCHUP_MAX frames: a single update can stall for a third of a second on
          * hardware (10 frames seen in Mad Dog's tutorial), and a frame skipped then is a
          * missed exact-frame test. Longer gaps are logged, not caught up. */
@@ -995,7 +1009,10 @@ void singe_main(const struct singe_hal *hal)
                 override_cmds = disc_cmds;
                 ovl_fresh = 0;
                 int dummy = 1;
+                drawing_off = 1;
                 if (call_cb("onOverlayUpdate", 0, &dummy)) return;
+                drawing_off = 0;
+                n_caught++;
             }
             caught_up += (uint32_t)(f - last_frame - 1);
         }
@@ -1025,8 +1042,19 @@ void singe_main(const struct singe_hal *hal)
         pmx = mx; pmy = my;
         ovl_fresh = 0;
         int updated = 1;
+        uint32_t t_upd = H->millis();
         if (has_fn("onOverlayUpdate") && call_cb("onOverlayUpdate", 0, &updated)) return;
         frame_override = -1;
+        {   /* a pass over 100 ms, at most once a second: where its time went */
+            static uint32_t slow_logged;
+            uint32_t now = H->millis();
+            if (now - t_pass > 100u && now - slow_logged > 1000u) {
+                slow_logged = now;
+                logf_("singe: slow pass %lu ms: %lu catch-up updates in %lu ms, update %lu ms, heap %d KB",
+                      (unsigned long)(now - t_pass), (unsigned long)n_caught, (unsigned long)(t_upd - t_pass),
+                      (unsigned long)(now - t_upd), lua_gc(L, LUA_GCCOUNT, 0));
+            }
+        }
         last_frame = (disc_cmds == override_cmds) ? f : (int32_t)H->disc_frame();
         last_cmds = disc_cmds;
         if (updated && ovl_fresh) {
