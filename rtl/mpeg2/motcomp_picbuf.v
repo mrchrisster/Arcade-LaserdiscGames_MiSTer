@@ -492,21 +492,25 @@ module motcomp_picbuf(
    * See bench/dvd/motcomp_picbuf_tb.sv scenario [A]. */
   always @(posedge clk)
     if (~rst) forward_reference_frame <= slot_init[2:0];
+    else if (vbuf_flush) forward_reference_frame <= slot_init[2:0];   // LD-FORK (flush-only seek): off the slot on screen
     else if (clk_en && (state == STATE_UPDATE) && (vld_picture_coding_type != B_TYPE) && ~vld_last_frame) forward_reference_frame <= backward_reference_frame;
     else forward_reference_frame <= forward_reference_frame;
 
   always @(posedge clk)
     if (~rst) backward_reference_frame <= slot_init[5:3];
+    else if (vbuf_flush) backward_reference_frame <= slot_init[5:3];   // LD-FORK (flush-only seek): off the slot on screen
     else if (clk_en && (state == STATE_UPDATE) && (vld_picture_coding_type != B_TYPE) && ~vld_last_frame) backward_reference_frame <= forward_reference_frame;
     else backward_reference_frame <= backward_reference_frame;
 
   always @(posedge clk)
     if (~rst) aux_frame <= slot_init[8:6];
+    else if (vbuf_flush) aux_frame <= slot_init[8:6];   // LD-FORK (flush-only seek): off the slot on screen
     else if (clk_en && (state == STATE_UPDATE) && (vld_picture_coding_type == B_TYPE)) aux_frame <= prev_aux_frame;
     else aux_frame <= aux_frame;
 
   always @(posedge clk)
     if (~rst) prev_aux_frame <= slot_init[11:9];
+    else if (vbuf_flush) prev_aux_frame <= slot_init[11:9];   // LD-FORK (flush-only seek): off the slot on screen
     else if (clk_en && (state == STATE_UPDATE) && (vld_picture_coding_type == B_TYPE)) prev_aux_frame <= aux_frame;
     else prev_aux_frame <= prev_aux_frame;
 

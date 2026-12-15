@@ -578,6 +578,16 @@ module m5_tar_framefile_tb;
                      id, wait_cyc, dbg_scratch);
             $fflush;
 
+            // A seek no longer resets the display, and on this tiny raster its pixel FIFOs hold
+            // most of a frame: the first frame out after video_ready is still the picture held
+            // through the seek. Let that frame (two field captures) go by, as m3_rv32_seek_tb does.
+            repeat (2) begin
+                cap_enable <= 1'b1;
+                wait_cyc = 0;
+                while (!cap_done && wait_cyc < 200000) begin @(posedge dot_clk); wait_cyc = wait_cyc + 1; end
+                cap_enable <= 1'b0;
+                @(posedge dot_clk);
+            end
             cap_enable <= 1'b1;
             wait_cyc = 0;
             while (!cap_done && wait_cyc < 200000) begin

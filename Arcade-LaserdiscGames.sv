@@ -121,24 +121,29 @@ wire cliff_board = is_cliff | is_gtg;
 // running alongside the new one.
 localparam BRD_DL = 0, BRD_CLIFF = 1, BRD_SDQ = 2, BRD_DL2 = 3, BRD_MACH3 = 4, BRD_GPW = 5, BRD_AST = 6,
            BRD_SINGE = 7;
-wire [7:0] brd;
-assign brd[BRD_SINGE] = is_singe;
+wire [7:0] brd_c;   // decoded from game_mod; registered into brd below
+assign brd_c[BRD_SINGE] = is_singe;
 `ifdef ENABLE_ALL_BOARDS
-assign brd[BRD_CLIFF] = cliff_board;
-assign brd[BRD_SDQ]   = is_sdq;
-assign brd[BRD_DL2]   = is_dl2;
-assign brd[BRD_MACH3] = mach3_board;
-assign brd[BRD_GPW]   = is_gpw;
-assign brd[BRD_AST]   = is_astron;
+assign brd_c[BRD_CLIFF] = cliff_board;
+assign brd_c[BRD_SDQ]   = is_sdq;
+assign brd_c[BRD_DL2]   = is_dl2;
+assign brd_c[BRD_MACH3] = mach3_board;
+assign brd_c[BRD_GPW]   = is_gpw;
+assign brd_c[BRD_AST]   = is_astron;
 `else
-assign brd[BRD_CLIFF] = 1'b0;
-assign brd[BRD_SDQ]   = 1'b0;
-assign brd[BRD_DL2]   = 1'b0;
-assign brd[BRD_MACH3] = 1'b0;
-assign brd[BRD_GPW]   = 1'b0;
-assign brd[BRD_AST]   = 1'b0;
+assign brd_c[BRD_CLIFF] = 1'b0;
+assign brd_c[BRD_SDQ]   = 1'b0;
+assign brd_c[BRD_DL2]   = 1'b0;
+assign brd_c[BRD_MACH3] = 1'b0;
+assign brd_c[BRD_GPW]   = 1'b0;
+assign brd_c[BRD_AST]   = 1'b0;
 `endif
-assign brd[BRD_DL]    = ~|brd[7:1];
+assign brd_c[BRD_DL]    = ~|brd_c[7:1];
+
+// Registered: game_mod only changes while a game loads, and every board mux keys on brd.
+// Decoded combinationally it sat at the head of the disc player's frame-counter paths
+// (game_mod -> ldp_0 input mux -> ldp_transport.curr_frame), the CLK_CORE limiter.
+reg  [7:0] brd = 8'h01;   // clocked by CLK_CORE, after its declaration
 
 // ---- shared program ROM ----
 // Every board used to carry its own 64K dpram: four copies, 256 M10K, of which
@@ -332,6 +337,7 @@ localparam [31:0] CORE_CLK_HZ = 32'd80_000_000;   // single source of truth for 
 
 // Deliberately frequency-agnostic: CORE_CLK_HZ is the one place the number appears.
 wire CLK_CORE;                  // the core clock: CORE_CLK_HZ (80 MHz), = DDRAM_CLK = CLK_VIDEO
+always @(posedge CLK_CORE) brd <= brd_c;   // board select, registered (see brd above)
 wire CLK_100M;                  // PLL outclk_1, 100 MHz. Was an unused 10 MHz Kangaroo leftover;
                                 // retargeted for MCL86's CORE_CLK_INT, which the MCL86 datasheet
                                 // says must be 100 MHz for its timing to track a real 8088.

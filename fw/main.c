@@ -473,23 +473,12 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
             tr_skipped_I = skipped_I;
 
             MPEG_CMD = MPEG_CMD_DMA_STOP;
-            /* Seek hold: the soft flush resets the decoder and frame store, which used to
-             * blank the screen until the target picture landed. The display path is spared
-             * instead (MPEG_PAUSE_KEEP) and keeps showing the current picture, which the
-             * decoder then leaves alone. First let the display finish its field and stop
-             * reading (QUIESCE): no display read may be in flight when the frame store
-             * resets. Bounded wait: a display with no video timing must not stall a seek. */
-            MPEG_PAUSE_CTRL = MPEG_PAUSE_QUIESCE | MPEG_PAUSE_KEEP;
-            {
-                uint32_t tq = SYS_MTIME_LO;
-                while (!(MPEG_STAT & MPEG_STAT_DISP_QUIESCED) &&
-                       (uint32_t)(SYS_MTIME_LO - tq) < 1600000U) { }   /* 40 ms */
-            }
-            delay_cycles(100U);                                         /* 2.5 us: reads drain */
-            MPEG_CMD = MPEG_CMD_CDC_FLUSH | MPEG_CMD_SOFT_FLUSH | MPEG_CMD_VBUF_FLUSH |
+            /* Seek without a decoder reset (MiSTer_DVD docs/seek_realign.md): only the bitstream
+             * buffer is flushed. The display keeps the picture on screen and vld.v's two-anchor
+             * realign drops what cannot be decoded cleanly; the preroll counter hides the rest
+             * until the target picture lands. */
+            MPEG_CMD = MPEG_CMD_CDC_FLUSH | MPEG_CMD_VBUF_FLUSH |
                        MPEG_CMD_PREROLL_LOAD | ((s_frames_to_skip & 0x3FU) << MPEG_CMD_PREROLL_SHIFT);
-            delay_cycles(100U);                                         /* reset done everywhere */
-            MPEG_PAUSE_CTRL = 0U;
 
             uint32_t abs_pos  = g_m2v_base + proposed_pos;
             uint32_t max_len  = tar_is_active() ? (g_m2v_size - proposed_pos) : 0U;

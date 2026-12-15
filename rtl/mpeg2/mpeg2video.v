@@ -391,7 +391,16 @@ module mpeg2video #(
   wire       output_top_field_first;
   wire       output_repeat_first_field;
   wire [32:0]output_pts_unused;
-  wire       output_pts_valid_unused;
+  wire       output_pts_valid_unused;   // LD-FORK: = output_fresh, see pic_fresh
+  /* LD-FORK (flush-only seek): a seek only flushes the bitstream buffer, so pictures from
+   * before it (the one in flight, the held I/P anchor) still leave picbuf afterwards. picbuf's
+   * per-slot PTS-valid bit is cleared on every slot by the flush and latched from the vld at
+   * each picture's STATE_UPDATE (MiSTer_DVD docs/dvd_nav.md), so feeding it this bit marks
+   * exactly the post-flush pictures. Set by the vld's own update pulse (the vld is frozen at
+   * each header until picbuf has taken that update), so a pre-flush update still queued in
+   * the mvec FIFO when the flush lands is latched stale, never fresh. */
+  reg        pic_fresh;
+  wire       output_fresh = output_pts_valid_unused;
   wire       output_pts_2nd_unused;
 
   wire       gov_pickup_tick;
@@ -538,21 +547,12 @@ module mpeg2video #(
   always @(posedge dot_clk) dot_keep_s <= {dot_keep_s[0], disp_keep};
   wire       dot_disp_rst = dot_rst | dot_keep_s[1];
 
-  /* The decoder restarts on the four slots of {0,1,2,3,5} that the display is not on
-   * (slot 5 lives in the unused OSD area, mem_codes.v). Captured while disp_keep is high
-   * and the decoder is not yet in reset; held through the reset. */
+  /* LD-FORK (flush-only seek): the decoder works on the four slots of {0,1,2,3,5} that the
+  * display is not on (slot 5 lives in the unused OSD area, mem_codes.v). Tracked while no
+  * flush is under way; picbuf reloads its roles from it on every VBUF flush (and on reset),
+  * so after a seek the decoder never writes the picture held on screen. */
   wire [2:0] disp_slot;
   reg [11:0] slot_init_r;
-  always @(posedge clk)
-    if (~hard_rst) slot_init_r <= {3'd3, 3'd2, 3'd1, 3'd0};
-    else if (disp_keep && sync_rst)
-      case (disp_slot)                            // {prev_aux, aux, backward, forward}
-        3'd0:    slot_init_r <= {3'd5, 3'd3, 3'd2, 3'd1};
-        3'd1:    slot_init_r <= {3'd5, 3'd3, 3'd2, 3'd0};
-        3'd2:    slot_init_r <= {3'd5, 3'd3, 3'd1, 3'd0};
-        3'd3:    slot_init_r <= {3'd5, 3'd2, 3'd1, 3'd0};
-        default: slot_init_r <= {3'd3, 3'd2, 3'd1, 3'd0};   // on slot 5 (or none): the original four
-      endcase
 
   wire       resample_quiesced;   // unused: the display keeps scanning through a seek (see below)
   /* Quiesce = the frame store stops taking display reads (it sees the display address FIFO as
@@ -589,6 +589,20 @@ module mpeg2video #(
   /* Circular video buffer flush */
   wire       flush_vbuf;
   wire       flush_vbuf_eff = flush_vbuf | vbuf_flush;
+  always @(posedge clk)   // LD-FORK (flush-only seek): see pic_fresh
+    if (~sync_rst)               pic_fresh <= 1'b1;
+    else if (flush_vbuf_eff)     pic_fresh <= 1'b0;
+    else if (update_picture_buffers) pic_fresh <= 1'b1;
+  always @(posedge clk)   // LD-FORK (flush-only seek): see slot_init_r
+    if (~hard_rst) slot_init_r <= {3'd3, 3'd2, 3'd1, 3'd0};
+    else if (~flush_vbuf_eff)
+      case (disp_slot)                            // {prev_aux, aux, backward, forward}
+        3'd0:    slot_init_r <= {3'd5, 3'd3, 3'd2, 3'd1};
+        3'd1:    slot_init_r <= {3'd5, 3'd3, 3'd2, 3'd0};
+        3'd2:    slot_init_r <= {3'd5, 3'd3, 3'd1, 3'd0};
+        3'd3:    slot_init_r <= {3'd5, 3'd2, 3'd1, 3'd0};
+        default: slot_init_r <= {3'd3, 3'd2, 3'd1, 3'd0};   // on slot 5 (or none): the original four
+      endcase
   wire       vbuf_rst;
 
   sync_reset sync_vbuf_reset (
@@ -657,7 +671,8 @@ module mpeg2video #(
   getbits_fifo getbits_fifo (
     .clk(clk),
     .clk_en(1'b1),
-    .rst(sync_rst),
+    .rst(vbuf_rst),   // LD-FORK (flush-only seek), as MiSTer_DVD: a flush also empties the bit window, so no
+                      // pre-flush picture header can be parsed (and marked fresh) after it
     .vid_in(vbr_rd_dta),
     .vid_in_rd_en(vbr_rd_en),
     .vid_in_rd_valid(vbr_rd_valid),
@@ -919,7 +934,7 @@ module mpeg2video #(
     .informative_commit(informative_commit),
     .output_informative(output_informative),
     .vld_pic_pts(33'd0),
-    .vld_pic_pts_valid(1'b0),
+    .vld_pic_pts_valid(pic_fresh),   // LD-FORK (flush-only seek): the 'valid' bit carries 'decoded after the last flush'
     .vld_pic_pts_2nd(1'b0),
     .pts_commit(1'b0),
     .vbuf_flush(flush_vbuf_eff),
@@ -1081,12 +1096,16 @@ module mpeg2video #(
   end
 
   wire       recon_drained  = (recon_quiet_cnt == 5'd31);
-  wire       do_picbuf_skip = sync_rst && (preroll_cnt != 6'd0) && output_frame_valid && ~preroll_ack_wait && recon_drained;
+  /* LD-FORK (flush-only seek): a pre-flush picture at picbuf's output during a seek is
+   * consumed here without being counted or shown (stale_out). */
+  wire       stale_out      = preroll_armed && output_frame_valid && ~output_fresh;
+  wire       do_stale_skip  = sync_rst && stale_out && ~preroll_ack_wait && recon_drained;
+  wire       do_picbuf_skip = sync_rst && (preroll_cnt != 6'd0) && output_frame_valid && ~stale_out && ~preroll_ack_wait && recon_drained;
   wire       do_vld_skip    = sync_rst && (preroll_cnt != 6'd0) && vld_realign_drop;
   wire [1:0] preroll_step   = (do_picbuf_skip && do_vld_skip) ? 2'd2 :
                               (do_picbuf_skip || do_vld_skip) ? 2'd1 : 2'd0;
 
-  wire       preroll_skipping      = (preroll_cnt != 6'd0) || preroll_ack_wait;
+  wire       preroll_skipping      = (preroll_cnt != 6'd0) || preroll_ack_wait || stale_out;
   wire       preroll_landing_allow = preroll_armed && ~preroll_skipping && recon_drained;
 
   assign     preroll_active              = (preroll_cnt != 6'd0);
@@ -1111,8 +1130,8 @@ module mpeg2video #(
       preroll_rd       <= 1'b0;
       preroll_ack_wait <= 1'b0;
     end else begin
-      preroll_rd <= do_picbuf_skip;
-      if (do_picbuf_skip)
+      preroll_rd <= do_picbuf_skip || do_stale_skip;
+      if (do_picbuf_skip || do_stale_skip)
         preroll_ack_wait <= 1'b1;
       else if (~output_frame_valid)
         preroll_ack_wait <= 1'b0;
