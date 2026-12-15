@@ -49,6 +49,7 @@
 #define MPEG_DMA_MAX        REG32(0x40000210UL)
 #define MPEG_HDR_LEN        REG32(0x40000214UL)
 #define MPEG_PAUSE_CTRL     REG32(0x40000218UL)
+#define MPEG_DBG_SEEK       REG32(0x4000021CUL)  /* r: decoder state for a preroll timeout (mpeg2video dbg_seek) */
 #define MPEG_HDR_RAM_BASE   0x40000300UL
 
 #define MPEG_STAT_PREROLL_DONE   (1U << 0)

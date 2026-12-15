@@ -1820,6 +1820,7 @@ wire        rv_disp_quiesce_dec, rv_disp_keep_dec, mpeg_disp_quiesced_dec;   // 
 wire  [5:0] rv_preroll_cnt_dec;
 wire        mpeg_preroll_done_dec, mpeg_preroll_active_dec;
 wire  [5:0] mpeg_dbg_preroll_cnt_dec;
+wire [31:0] mpeg_dbg_seek_dec;   // decoder state for a preroll timeout (MMIO 0x21C)
 
 // ---- DDR3 ram2 Arbiter (RV32IMC + GP World Sprite ROM; ram1 stays 100% isolated) ----
 wire        rv_ddr2_clk;
@@ -1934,6 +1935,7 @@ rv32_subsys #(
     .mpeg_busy_dec            (mpeg_busy),
     .mpeg_video_live_dec      (mpeg_video_live),
     .mpeg_dbg_preroll_cnt_dec (mpeg_dbg_preroll_cnt_dec),
+    .mpeg_dbg_seek_dec        (mpeg_dbg_seek_dec),
 
     .ld_curr_frame            (ld_curr_frame_top),
     .ld_seek_target           (ldp_0_seek_tgt),
@@ -2198,6 +2200,7 @@ mpeg2video u_mpeg2video (
     .preroll_active         (mpeg_preroll_active_dec),
     .preroll_done           (mpeg_preroll_done_dec),
     .dbg_preroll_cnt        (mpeg_dbg_preroll_cnt_dec),
+    .dbg_seek               (mpeg_dbg_seek_dec),
     .disp_hfill_en          (hfill_dec),
     .disp_vscale_mode       (vscale_dec),
 

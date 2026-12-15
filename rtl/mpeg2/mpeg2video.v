@@ -84,6 +84,7 @@ module mpeg2video #(
     output           preroll_active,          // 1 while preroll_cnt > 0
     output reg       preroll_done,            // 1 once target picture is decoded & latched into display
     output      [5:0]dbg_preroll_cnt,         // live preroll skip counter tap
+    output      [31:0]dbg_seek,               // LD-FORK (flush-only seek): decoder state for a preroll timeout
     input            disp_hfill_en,           // 15 kHz CRT horizontal stretch (<720 -> 720)
     input       [1:0]disp_vscale_mode,        // 0 = 1:1, 2 = SIF 2x vertical line repeat, 3 = 240p decimate
 
@@ -1099,7 +1100,13 @@ module mpeg2video #(
   /* LD-FORK (flush-only seek): a pre-flush picture at picbuf's output during a seek is
    * consumed here without being counted or shown (stale_out). */
   wire       stale_out      = preroll_armed && output_frame_valid && ~output_fresh;
-  wire       do_stale_skip  = sync_rst && stale_out && ~preroll_ack_wait && recon_drained;
+  /* No recon_drained here, unlike do_picbuf_skip: a flush can leave reconstruction holding work
+   * it only finishes once the vld moves on, and the vld waits (at the next picture header) for
+   * picbuf, which waits for this stale picture to be read -- a deadlock seen on hardware
+   * (preroll timeout with stale_out, ~recon_idle, wait_state). A stale picture is never shown;
+   * its slot can only be reused by a later picture, whose writes come after its own in recon
+   * order, so releasing it before its writes drain is safe. */
+  wire       do_stale_skip  = sync_rst && stale_out && ~preroll_ack_wait;
   wire       do_picbuf_skip = sync_rst && (preroll_cnt != 6'd0) && output_frame_valid && ~stale_out && ~preroll_ack_wait && recon_drained;
   wire       do_vld_skip    = sync_rst && (preroll_cnt != 6'd0) && vld_realign_drop;
   wire [1:0] preroll_step   = (do_picbuf_skip && do_vld_skip) ? 2'd2 :
@@ -1110,6 +1117,14 @@ module mpeg2video #(
 
   assign     preroll_active              = (preroll_cnt != 6'd0);
   assign     dbg_preroll_cnt             = preroll_cnt;
+  /* LD-FORK (flush-only seek): read by the firmware when a preroll times out (MMIO 0x21C). */
+  assign dbg_seek = {pic_fresh, output_fresh, output_frame_valid, preroll_armed,          // 31:28
+                     preroll_ack_wait, recon_drained, stale_out, motcomp_recon_idle,       // 27:24
+                     recon_rd_empty, fwd_rd_addr_empty, bwd_rd_addr_empty, motcomp_busy,   // 23:20
+                     vld_en, wait_state, getbits_valid, vld_err,                           // 19:16
+                     vbr_rd_empty, vbr_wr_full, vbw_wr_full, flush_vbuf_eff,               // 15:12
+                     mvec_wr_almost_full, rld_wr_almost_full, sync_rst, vbuf_rst,          // 11:8
+                     2'd0, preroll_cnt};                                                   // 7:0
   assign     resample_output_frame_valid = output_frame_valid && ~preroll_skipping && (~preroll_armed || recon_drained);
   assign     picbuf_output_frame_rd      = preroll_skipping ? preroll_rd : resample_output_frame_rd;
 

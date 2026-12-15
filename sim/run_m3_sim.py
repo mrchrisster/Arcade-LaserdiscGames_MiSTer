@@ -85,7 +85,7 @@ def main():
     subprocess.run(compile_cmd, check=True)
 
     print(f"[run_m3_sim] Running M3 RV32IMC end-to-end seek simulation (M2V_LEN={m2v_len})...", flush=True)
-    proc = subprocess.Popen([VVP, "-N", vvp_out, f"+M2V_LEN={m2v_len}"],
+    proc = subprocess.Popen([VVP, "-N", vvp_out, f"+M2V_LEN={m2v_len}"] + sys.argv[1:],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     out_lines = []
     for line in proc.stdout:

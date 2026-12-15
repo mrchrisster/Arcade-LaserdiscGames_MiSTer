@@ -65,6 +65,7 @@ static int      g_stop_seg;
                          *    (EOF hits and errors clamp at 15)                                     */
 #define TR_LDOP     9U  /* w2 transport op  w3 arg  w4 curr frame  w5 LD_STAT  w6 actions since last */
 #define TR_HOST    10U  /* w2 byte the game sent the player  w3 curr frame  w4 bytes since last record */
+#define TR_SEEKDBG 11U  /* preroll timeout: w2 frame  w3 MPEG_STAT  w4 MPEG_DBG_SEEK (both at the timeout)  w5/w6 the same after the reset retry  w7 retry time */
 #define TR_SQUELCH  8U  /* w2 LD-V1000 firmware squelch {video, audio[1:0]} now  w3 before  w4 LD_STAT */
 #define TR_SINGE    7U  /* w2 engine.bin size (logged just before jumping to it)                  */
 static uint32_t g_aud_underruns = 0;
@@ -385,6 +386,16 @@ static void handle_audio_mount(void)
     SYS_DBG_SCRATCH = ok ? 0x5B000001U : 0x5B0000EEU;
 }
 
+/* Stream the .m2v into the decoder from byte `pos` of the current file. */
+static void mpeg_dma_from(uint32_t pos)
+{
+    uint32_t abs_pos = g_m2v_base + pos;
+    MPEG_DMA_LBA = abs_pos >> 9;
+    MPEG_DMA_OFF = abs_pos & 0x1FFU;
+    MPEG_DMA_MAX = tar_is_active() ? (g_m2v_size - pos) : 0U;
+    MPEG_CMD     = MPEG_CMD_DMA_START | MPEG_CMD_DMA_INJECT_HDR | MPEG_CMD_DMA_APPEND_END;
+}
+
 static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
 {
     uint32_t t_start      = SYS_MTIME_LO;
@@ -480,12 +491,7 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
             MPEG_CMD = MPEG_CMD_CDC_FLUSH | MPEG_CMD_VBUF_FLUSH |
                        MPEG_CMD_PREROLL_LOAD | ((s_frames_to_skip & 0x3FU) << MPEG_CMD_PREROLL_SHIFT);
 
-            uint32_t abs_pos  = g_m2v_base + proposed_pos;
-            uint32_t max_len  = tar_is_active() ? (g_m2v_size - proposed_pos) : 0U;
-            MPEG_DMA_LBA = abs_pos >> 9;
-            MPEG_DMA_OFF = abs_pos & 0x1FFU;
-            MPEG_DMA_MAX = max_len;
-            MPEG_CMD     = MPEG_CMD_DMA_START | MPEG_CMD_DMA_INJECT_HDR | MPEG_CMD_DMA_APPEND_END;
+            mpeg_dma_from(proposed_pos);
         }
     }
 
@@ -501,6 +507,19 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
             if ((uint32_t)(SYS_MTIME_LO - t0) > 20000000U) { tr_preroll = 0x80000000U; break; }
         }
         tr_preroll |= (SYS_MTIME_LO - t0) & 0x7FFFFFFFU;
+        /* A flush-only seek whose target never landed: trace why (MPEG_DBG_SEEK), then do the
+         * seek again with a full decoder soft reset, which always restarts it cold (one blank
+         * frame instead of a decoder that never shows another picture). */
+        if (tr_preroll & 0x80000000U) {
+            uint32_t st0 = MPEG_STAT, dbg0 = MPEG_DBG_SEEK;
+            MPEG_CMD = MPEG_CMD_DMA_STOP;
+            MPEG_CMD = MPEG_CMD_CDC_FLUSH | MPEG_CMD_SOFT_FLUSH | MPEG_CMD_VBUF_FLUSH |
+                       MPEG_CMD_PREROLL_LOAD | ((s_frames_to_skip & 0x3FU) << MPEG_CMD_PREROLL_SHIFT);
+            mpeg_dma_from(tr_pos);
+            uint32_t t1 = SYS_MTIME_LO;
+            while (!(MPEG_STAT & MPEG_STAT_PREROLL_DONE) && (uint32_t)(SYS_MTIME_LO - t1) <= 20000000U) { }
+            trace_put(TR_SEEKDBG, disc_frame, st0, dbg0, MPEG_STAT, MPEG_DBG_SEEK, SYS_MTIME_LO - t1);
+        }
     }
 
     /* 4. Release fb_seek_hold with video & audio tightly synchronized.

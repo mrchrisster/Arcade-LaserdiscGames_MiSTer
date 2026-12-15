@@ -715,6 +715,8 @@ module m3_rv32_seek_tb;
     // frames, and the firmware subtracts the leader to get the .m2v picture. target_frame below
     // is the .m2v picture; the seek is issued at disc frame target_frame + DL_LEADER.
     localparam [16:0] DL_LEADER = 17'd150;
+    integer play_cyc = 100;
+    initial if (!$value$plusargs("PLAY=%d", play_cyc)) play_cyc = 100;
     task run_rv32_seek(input integer id, input [16:0] target_frame, input [5:0] exp_skip);
         integer wait_cyc;
         reg [3:0] got_code;
@@ -800,10 +802,11 @@ module m3_rv32_seek_tb;
                 end
             end
 
-            // Release fb_seek_hold briefly (simulating gameplay)
+            // Release fb_seek_hold and let the disc play (PLAY_CYC clk_core cycles; +PLAY=<n>):
+            // the next seek then lands while the decoder runs ahead of the display, as in a game.
             @(posedge clk_core);
             fb_seek_hold <= 1'b0;
-            repeat (100) @(posedge clk_core);
+            repeat (play_cyc) @(posedge clk_core);
         end
     endtask
 
@@ -867,6 +870,7 @@ module m3_rv32_seek_tb;
         run_rv32_seek(1, 17'd5,  6'd5); // Open-GOP B-frame (skip<3 step-back!)
         run_rv32_seek(2, 17'd13, 6'd3); // Mid-file LBA=2 + off=170 B-frame
         run_rv32_seek(3, 17'd0,  6'd0); // Frame 0 I-frame (skip=0)
+        if (play_cyc > 100) run_rv32_seek(4, 17'd3, 6'd3); // short backward seek while playing (Mad Dog's wedge)
 
         $display("[M3-SW] frames shown during seeks: %0d, blank after the first landing: %0d", sw_frames, sw_blank);
         if (xz_errors != 0) begin

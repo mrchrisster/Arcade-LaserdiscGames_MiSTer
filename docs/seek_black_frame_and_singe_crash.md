@@ -133,6 +133,38 @@ Office MiSTer:
 - User report on approach A's core at home: no black frames. Approach B has not yet been
   judged by eye on a real display.
 
+### 3.6 Deadlock after a seek into a busy decoder (fixed in `LaserdiscGames_20261215b.rbf`)
+
+**Symptom.** In Mad Dog (home, then office: 2 of 18 seeks), a seek issued while the disc was playing
+never landed (`preroll 500 ms TIMEOUT`), and with `20261215a` no later seek landed either. Audio and
+the engine carried on; the picture froze.
+
+**Diagnosis.** A decoder debug word (`mpeg2video` `dbg_seek`, MMIO `0x21C`, trace record `SEEKDBG`)
+at the timeout showed:
+
+- `stale_out`, `armed`, `out_valid` with the count unchanged: a pre-seek picture waiting to be discarded;
+- `drained = 0`, `recon_idle = 0`, `motcomp_busy`: reconstruction not drained;
+- `wait_state`, `vld_en = 0`: the parser frozen at the next picture header.
+
+That is a deadlock:
+
+1. `do_stale_skip` required `recon_drained`.
+2. Reconstruction held work it only finishes once the parser moves on.
+3. The parser waited for picbuf, which waited for the stale picture to be read.
+
+The reset seek never met it because the reset emptied the pipeline.
+
+**Fix.** `do_stale_skip` no longer waits for `recon_drained`; fresh skips and the landing still do.
+A stale picture is never shown, and its slot is only reused through a picbuf rotation that travels
+the mvec FIFO behind the stale picture's own macroblocks. So the new owner's writes always queue
+behind the stale picture's.
+
+**Safety net.** If a preroll still times out, `vldp_search` traces `SEEKDBG` and redoes the seek with
+the full soft reset: one blank frame instead of a frozen decoder. On the office MiSTer the retry
+landed in 86 ms.
+
+**Result.** Office MiSTer, two Mad Dog tutorial runs: 40 seeks, 0 timeouts, clean picture.
+
 ## 4. Solved: Singe engine crash (looked save-related; was the frame catch-up)
 
 **Symptom.** Mad Dog's Singe engine stopped on the MiSTer with Lua errors such as:

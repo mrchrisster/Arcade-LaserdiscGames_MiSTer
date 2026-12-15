@@ -85,6 +85,7 @@ module rv32_subsys #(
     input  wire        mpeg_busy_dec,
     input  wire        mpeg_video_live_dec,
     input  wire  [5:0] mpeg_dbg_preroll_cnt_dec,
+    input  wire [31:0] mpeg_dbg_seek_dec,        // decoder state for a preroll timeout -> MMIO 0x021C
 
     // ---- Arcade board / LaserDisc transport interface (CLK_CORE) ----
     input  wire [16:0] ld_curr_frame,
@@ -752,6 +753,7 @@ module rv32_subsys #(
     reg       vlive_r1, vlive_r2;
     reg       quies_r1, quies_r2;
     reg [5:0] pcnt_r1,  pcnt_r2;
+    reg [31:0] dseek_r1, dseek_r2;
 
     always @(posedge clk_rv) begin
         if (rst_rv) begin
@@ -761,6 +763,7 @@ module rv32_subsys #(
             vlive_r1 <= 1'b0; vlive_r2 <= 1'b0;
             quies_r1 <= 1'b0; quies_r2 <= 1'b0;
             pcnt_r1  <= 6'd0; pcnt_r2  <= 6'd0;
+            dseek_r1 <= 32'd0; dseek_r2 <= 32'd0;
         end else begin
             pdone_r1 <= mpeg_preroll_done_dec;   pdone_r2 <= pdone_r1;
             pact_r1  <= mpeg_preroll_active_dec; pact_r2  <= pact_r1;
@@ -768,6 +771,7 @@ module rv32_subsys #(
             vlive_r1 <= mpeg_video_live_dec;     vlive_r2 <= vlive_r1;
             quies_r1 <= mpeg_disp_quiesced_dec;  quies_r2 <= quies_r1;
             pcnt_r1  <= mpeg_dbg_preroll_cnt_dec; pcnt_r2 <= pcnt_r1;
+            dseek_r1 <= mpeg_dbg_seek_dec; dseek_r2 <= dseek_r1;   // a debug snapshot: bits may be read mid-change
         end
     end
 
@@ -1125,6 +1129,7 @@ module rv32_subsys #(
                 16'h0124: mmio_rdata = sd_slot_size[2][63:32];
 
                 16'h0200: mmio_rdata = {18'd0, pcnt_r2, 1'b0, quies_r2, dma_eof, vlive_r2, dma_busy, mbusy_r2, pact_r2, pdone_r2};
+                16'h021C: mmio_rdata = dseek_r2;
 
                 16'h0400: mmio_rdata = {game_mod, 3'd0, fb_seek_hold, pause_cpu, ld_playing, seek_pending, ld_curr_frame};
                 16'h0408: mmio_rdata = {15'd0, seek_frame_lat};
