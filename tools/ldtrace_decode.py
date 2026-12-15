@@ -18,7 +18,7 @@ import struct
 import sys
 
 MTIME_HZ = 40_000_000
-TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN", 6: "ASTAT"}
+TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN", 6: "ASTAT", 7: "SINGE", 8: "SQUELCH", 9: "LDOP", 10: "HOST"}
 
 
 def ld_stat(v):
@@ -81,6 +81,15 @@ def main():
             det = (f"-> {a}  (was {ld_stat(b)})  pos {c:#x}  skip {d >> 8} I#{d & 0xFF}  "
                    f"preroll {pre_ms:.0f} ms{' TIMEOUT' if e >> 31 else ''}  total {tot_ms:.0f} ms"
                    f"{'  VRDY deferred (newer seek pending)' if f >> 31 else ''}")
+        elif typ == 9:
+            opn = {0: "NOP", 1: "SEARCH", 2: "PLAY", 3: "PLAY_SPD", 4: "STOP", 5: "PARK", 6: "AUTOSTOP", 7: "STEP_FWD",
+                   8: "STEP_REV", 9: "SCAN_FWD", 10: "SCAN_REV", 11: "AUDIO1", 12: "AUDIO2", 13: "SKIP"}.get(a, str(a))
+            det = f"transport {opn} arg {b}  at frame {c}{'  (+%d more since last)' % (e - 1) if e > 1 else ''}"
+        elif typ == 10:
+            det = f"game -> player byte {a:#04x}  at frame {b}{'  (+%d more since last)' % (c - 1) if c > 1 else ''}"
+        elif typ == 8:
+            nm = lambda v: ("VIDEO-off " if v & 4 else "") + ("audio=%s" % {0: "both", 1: "ch1 only", 2: "ch2 only", 3: "MUTED"}[v & 3])
+            det = f"SQUELCH LD-V1000 firmware: {nm(a)}  (was {nm(b)})  {ld_stat(c)}"
         elif typ == 3:
             det = f"{'start' if a & (1 << 18) else 'stop '}  {ld_stat(a)}  underruns so far {c}"
             prev_astat_t = t

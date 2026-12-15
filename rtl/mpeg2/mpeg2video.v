@@ -72,6 +72,13 @@ module mpeg2video #(
     input            freeze_wd,               // suppress watchdog on still/EOF
     input            vbuf_flush,              // discard circular VBUF + arm open-GOP realign
     input            soft_flush,              // decode-pipeline soft reset (preserves regfile)
+    // LD-FORK (seek hold): around a seek's soft_flush the firmware raises disp_quiesce
+    // (no new display field scan starts; disp_quiesced reports no display read in flight),
+    // then disp_keep, which keeps the display path out of the reset and restarts the
+    // decoder on the four frame slots that are NOT on screen. The picture stays up.
+    input            disp_quiesce,
+    input            disp_keep,
+    output           disp_quiesced,
     input            preroll_load,            // 1-cycle pulse: load preroll_cnt & arm seek landing
     input       [5:0]preroll_cnt_in,          // number of decoded pictures to discard (0..63)
     output           preroll_active,          // 1 while preroll_cnt > 0
@@ -523,14 +530,53 @@ module mpeg2video #(
     .hard_rst(hard_rst)
     );
 
+  /* LD-FORK (seek hold): display-path resets. A seek's soft reset (disp_keep high)
+   * resets the decoder and frame store but leaves resample, disp_hstretch, pixel_queue,
+   * the display reader and the dot-clock side running on the picture on screen. */
+  wire       disp_rst = sync_rst | disp_keep;
+  reg  [1:0] dot_keep_s;
+  always @(posedge dot_clk) dot_keep_s <= {dot_keep_s[0], disp_keep};
+  wire       dot_disp_rst = dot_rst | dot_keep_s[1];
+
+  /* The decoder restarts on the four slots of {0,1,2,3,5} that the display is not on
+   * (slot 5 lives in the unused OSD area, mem_codes.v). Captured while disp_keep is high
+   * and the decoder is not yet in reset; held through the reset. */
+  wire [2:0] disp_slot;
+  reg [11:0] slot_init_r;
+  always @(posedge clk)
+    if (~hard_rst) slot_init_r <= {3'd3, 3'd2, 3'd1, 3'd0};
+    else if (disp_keep && sync_rst)
+      case (disp_slot)                            // {prev_aux, aux, backward, forward}
+        3'd0:    slot_init_r <= {3'd5, 3'd3, 3'd2, 3'd1};
+        3'd1:    slot_init_r <= {3'd5, 3'd3, 3'd2, 3'd0};
+        3'd2:    slot_init_r <= {3'd5, 3'd3, 3'd1, 3'd0};
+        3'd3:    slot_init_r <= {3'd5, 3'd2, 3'd1, 3'd0};
+        default: slot_init_r <= {3'd3, 3'd2, 3'd1, 3'd0};   // on slot 5 (or none): the original four
+      endcase
+
+  wire       resample_quiesced;   // unused: the display keeps scanning through a seek (see below)
+  /* Quiesce = the frame store stops taking display reads (it sees the display address FIFO as
+   * empty); the display keeps scanning from its own FIFOs, which the seek reset spares. Once
+   * every display read already issued has returned (disp_inflight == 0) the frame store can be
+   * reset without dropping any. Usually microseconds, so the display never starves. */
+  reg  [9:0] disp_inflight;
+  reg        disp_quiesce_q;
+  always @(posedge clk)
+    if (~hard_rst) disp_inflight <= 10'd0;
+    else if (~sync_rst & ~disp_keep) disp_inflight <= 10'd0;   // full reset: both ends cleared
+    else disp_inflight <= disp_inflight + {9'd0, disp_rd_addr_valid} - {9'd0, disp_wr_dta_en};
+  always @(posedge clk) disp_quiesce_q <= disp_quiesce;
+  assign     disp_quiesced = disp_quiesce && disp_quiesce_q && (disp_inflight == 10'd0);
+  wire       disp_rd_addr_empty_fs = disp_rd_addr_empty | disp_quiesce;
+
   /* Register synchronizers (clk -> dot_clk) */
   wire  [7:0]dot_matrix_coefficients;
   wire       dot_interlaced;
   wire       dot_pixel_repetition;
 
-  sync_reg #(.width(8)) sync_matrix_coefficients (dot_clk, dot_rst, matrix_coefficients, dot_matrix_coefficients);
-  sync_reg #(.width(1)) sync_interlaced          (dot_clk, dot_rst, interlaced, dot_interlaced);
-  sync_reg #(.width(1)) sync_pixel_repetition    (dot_clk, dot_rst, pixel_repetition, dot_pixel_repetition);
+  sync_reg #(.width(8)) sync_matrix_coefficients (dot_clk, dot_disp_rst, matrix_coefficients, dot_matrix_coefficients);
+  sync_reg #(.width(1)) sync_interlaced          (dot_clk, dot_disp_rst, interlaced, dot_interlaced);
+  sync_reg #(.width(1)) sync_pixel_repetition    (dot_clk, dot_disp_rst, pixel_repetition, dot_pixel_repetition);
 
   /* Vertical sync synchronizer for regfile */
   wire       regfile_v_sync;
@@ -845,6 +891,7 @@ module mpeg2video #(
     .clk(clk),
     .clk_en(1'b1),
     .rst(sync_rst),
+    .slot_init(slot_init_r),
     .busy(motcomp_busy),
     .dbg_ref_stall(),
     .dbg_picbuf_busy(),
@@ -1114,7 +1161,10 @@ module mpeg2video #(
   /* Chroma resampling (still_en/blend_en/bob_en = 0 so exact H lines are emitted) */
   resample resample (
     .clk(clk),
-    .rst(sync_rst),
+    .rst(disp_rst),   // LD-FORK (seek hold): display path survives a seek reset
+    .quiesce(1'b0),            // LD-FORK (seek hold): the display is not stalled; see disp_quiesced
+    .quiesced(resample_quiesced),
+    .disp_slot(disp_slot),
     .output_frame(output_frame),
     .output_frame_valid(resample_output_frame_valid),
     .output_frame_rd(resample_output_frame_rd),
@@ -1185,7 +1235,7 @@ module mpeg2video #(
   disp_hstretch disp_hstretch (
     .clk(clk),
     .clk_en(1'b1),
-    .rst(sync_rst),
+    .rst(disp_rst),   // LD-FORK (seek hold): display path survives a seek reset
     .hcrop_en(disp_hfill_en),
     .hsrc_width(disp_hsrc_w),
     .hdst_width(disp_hdst_w),
@@ -1211,7 +1261,7 @@ module mpeg2video #(
   pixel_queue pixel_queue (
     .clk_in(clk),
     .clk_in_en(1'b1),
-    .rst(sync_rst),
+    .rst(disp_rst),   // LD-FORK (seek hold): display path survives a seek reset
     .y_in(y_hs),
     .u_in(u_hs),
     .v_in(v_hs),
@@ -1290,7 +1340,7 @@ module mpeg2video #(
   mixer mixer (
     .clk(dot_clk),
     .clk_en(dot_ce),
-    .rst(dot_rst),
+    .rst(dot_disp_rst),
     .hard_rst(dot_hard_rst),
     .pixel_repetition(dot_pixel_repetition),
     .y_in(y_pqueue),
@@ -1327,7 +1377,7 @@ module mpeg2video #(
   yuv2rgb yuv2rgb (
     .clk(dot_clk),
     .clk_en(dot_ce),
-    .rst(dot_rst),
+    .rst(dot_disp_rst),
     .hard_rst(dot_hard_rst),
     .matrix_coefficients(dot_matrix_coefficients),
     .y(y_mixer),
@@ -1445,6 +1495,7 @@ module mpeg2video #(
   /* Frame store */
   framestore framestore (
     .rst(sync_rst),
+    .keep_frames(disp_keep),
     .clk(clk),
     .mem_clk(mem_clk),
     .fwd_rd_addr_empty(fwd_rd_addr_empty),
@@ -1474,7 +1525,7 @@ module mpeg2video #(
     .recon_rd_addr(recon_rd_addr),
     .recon_rd_dta(recon_rd_dta),
     .recon_wr_almost_full(recon_wr_almost_full),
-    .disp_rd_addr_empty(disp_rd_addr_empty),
+    .disp_rd_addr_empty(disp_rd_addr_empty_fs),
     .disp_rd_addr_en(disp_rd_addr_en),
     .disp_rd_addr_valid(disp_rd_addr_valid),
     .disp_rd_addr(disp_rd_addr),
@@ -1634,7 +1685,7 @@ module mpeg2video #(
     .fifo_addr_threshold(DISP_ADDR_THRESHOLD),
     .fifo_dta_threshold(DISP_DTA_THRESHOLD))
     disp_reader (
-    .rst(sync_rst),
+    .rst(disp_rst),   // LD-FORK (seek hold): display path survives a seek reset
     .clk(clk),
     .wr_addr_clk_en(1'b1),
     .wr_addr_full(disp_wr_addr_full),

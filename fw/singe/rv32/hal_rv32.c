@@ -223,10 +223,10 @@ static int h_pcm_play(const int16_t *s, uint32_t n)
  * pass of the engine's main loop (33 ms or more) would otherwise be missed entirely.
  * btn_poll() ORs every pressed bit in; h_buttons() reports it once, then clears it. */
 static uint32_t btn_seen;
-static void btn_poll(void) { btn_seen |= SINGE_BTN; }
+static void btn_poll(void) { btn_seen |= SINGE_BTN | SINGE_BTN_LATCH; }
 static uint32_t h_buttons(void)
 {
-    uint32_t b = SINGE_BTN | btn_seen, j = b & 0xFFFFU, m = (b >> 16) & 7U, s = 0;
+    uint32_t b = SINGE_BTN | SINGE_BTN_LATCH | btn_seen, j = b & 0xFFFFU, m = (b >> 16) & 7U, s = 0;
     btn_seen = 0;
     if (j & SW(3))  s |= SW(SINGE_SW_UP);
     if (j & SW(1))  s |= SW(SINGE_SW_LEFT);
@@ -292,6 +292,35 @@ static void h_mouse(int16_t *x, int16_t *y)
     STATS[9]  = ((uint32_t)(pos_y >> 8) << 16) | (uint32_t)(pos_x >> 8);   /* for bring-up */
     STATS[10] = SINGE_BTN;
 }
+/* ---- saves -------------------------------------------------------------------------------
+ * The core's 4 KB save area is MiSTer's arcade NVRAM (MRA <nvram index="4" size="4096"/>):
+ * Main fills it from config/nvram/<setname>.nvm when the game starts and writes it back when
+ * it saves (opening the OSD; save_store also asks for a save at once). The engine owns the
+ * format and treats an all-zero area as empty. */
+#define NV_BYTES 4096U
+static uint32_t h_save_load(void *buf, uint32_t max)
+{
+    uint32_t n = max < NV_BYTES ? max : NV_BYTES;
+    uint8_t *d = buf;
+    for (uint32_t i = 0; i < n; i += 4U) {
+        uint32_t w = SINGE_NVRAM[i >> 2];
+        for (uint32_t k = 0; k < 4U && i + k < n; k++) d[i + k] = (uint8_t)(w >> (8U * k));
+    }
+    return n;
+}
+static void h_save_store(const void *buf, uint32_t len)
+{
+    const uint8_t *s = buf;
+    if (len > NV_BYTES) len = NV_BYTES;
+    for (uint32_t i = 0; i < NV_BYTES; i += 4U) {
+        uint32_t w = 0;
+        for (uint32_t k = 0; k < 4U; k++)
+            if (i + k < len) w |= (uint32_t)s[i + k] << (8U * k);
+        SINGE_NVRAM[i >> 2] = w;
+    }
+    SAVE_REQ = 1U;
+}
+
 static uint32_t h_millis(void) { return SYS_MTIME_LO / (CLK_HZ / 1000U); }
 
 static const struct singe_hal k_hal = {
@@ -300,7 +329,8 @@ static const struct singe_hal k_hal = {
     h_disc_search, h_disc_play, h_disc_pause, h_disc_stop, h_disc_frame,
     h_overlay_back, h_overlay_flip, h_set_palette, h_wait_frame,
     h_pcm_play, h_buttons, h_mouse, h_millis, h_log,
-    HEAP_BASE, HEAP_SIZE
+    HEAP_BASE, HEAP_SIZE,
+    h_save_load, h_save_store
 };
 
 void rv32_main(const struct singe_rom_api *r)

@@ -33,7 +33,12 @@ static void fill(volatile unsigned char *b, unsigned k) {
     }
 }
 
+#define NV ((volatile unsigned *)0x40002000)
 int main(void) {
+    // Save area: the testbench loaded bytes 0..15 = 0x10..0x1F through the ioctl port.
+    if (NV[0] != 0x13121110u || NV[3] != 0x1F1E1D1Cu) { DBG = 0xBAD30000 | (NV[0] & 0xFFFF); for (;;); }
+    NV[1] = 0xCAFEF00Du;                      // the testbench reads this back as an upload
+    NV[1023] = 0x55AA55AAu;
     for (unsigned i = 0; i < 256; i++) OVL_PAL = (i << 24) | ((i * 0x010203u) & 0xFFFFFFu);
     fill(OVL_A, 0);
     OVL_CTRL = 1;

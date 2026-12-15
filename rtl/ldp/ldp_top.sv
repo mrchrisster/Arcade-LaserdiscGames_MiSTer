@@ -91,6 +91,9 @@ module ldp_top
     input             ldv_fw_en,       // sampled while reset_n is low
     input             cmd_oe,          // host is driving the LD bus (else it floats: pull-ups -> FF)
     output            ldv_fw,
+    output      [2:0] ldv_squelch,     // firmware player's {video, audio[1:0]} squelch (trace only, not applied yet)
+    output reg  [31:0] dbg_op,         // trace: {count[7:0], 3'b0, op[3:0], arg[16:0]} of the last transport action
+    output reg  [31:0] dbg_host,       // trace: {count[7:0], 16'd0, byte[7:0]} of the last non-FF byte the game sent
     input             ioctl_download,
     input      [7:0]  ioctl_index,
     input      [24:0] ioctl_addr,
@@ -136,6 +139,16 @@ module ldp_top
                              sel_pr8210  ? arg_pr82 :
                              sel_ldp1450 ? arg_sony : arg_ldv;
 
+    // Trace taps for the RV32 (rv32_subsys MMIO 0x438 / 0x43C -> fw TR_LDOP / TR_HOST)
+    always @(posedge clk) begin
+        if (!reset_n) begin
+            dbg_op <= 32'd0; dbg_host <= 32'd0;
+        end else begin
+            if (cmd_action) dbg_op <= {dbg_op[31:24] + 8'd1, 3'd0, cmd_op, cmd_arg};
+            if (cmd_stb && cmd_byte != 8'hFF) dbg_host <= {dbg_host[31:24] + 8'd1, 16'd0, cmd_byte};
+        end
+    end
+
     ldp_transport #(.CLK_HZ(CLK_HZ)) u_transport (
         .clk(clk), .reset_n(reset_n),
         .cmd_action(cmd_action), .cmd_op(cmd_op), .cmd_arg(cmd_arg),
@@ -154,6 +167,9 @@ module ldp_top
     wire        fw_ready;
     always @(posedge clk) if (!reset_n) fw_req <= ldv_fw_en;
     wire        use_fw = sel_ldv1000 & fw_req & fw_ready;
+    wire        vsq_fw;
+    wire  [1:0] asq_fw;
+    assign      ldv_squelch = use_fw ? {vsq_fw, asq_fw} : 3'b000;
     assign      ldv_fw = use_fw;
 
     wire [7:0]  status_ldv, status_hle, status_fw;
@@ -195,7 +211,7 @@ module ldp_top
         .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
         .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr), .cmd_oe(cmd_oe),
         .z80_i(z80_i), .z80_o(z80_o), .z80_rst_n(z80_rst_n), .fw_ready(fw_ready),
-        .video_squelch(), .audio_squelch(),
+        .video_squelch(vsq_fw), .audio_squelch(asq_fw),
         .dbg_track(), .dbg_ctl_rd(), .dbg_ctl_val(), .dbg_disp_we(), .dbg_disp_sel(), .dbg_disp_dat(),
         .dbg_fieldnum(), .dbg_class(), .dbg_irq(), .dbg_ppi0_pa(), .dbg_ppi0_pc(), .dbg_ppi1_pb(),
         .dbg_ppi1_pc(), .dbg_counter(), .dbg_fetch()

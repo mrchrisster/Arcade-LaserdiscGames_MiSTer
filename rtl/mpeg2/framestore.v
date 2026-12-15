@@ -126,7 +126,7 @@
 `define CHECK 1
 `endif
 
-module framestore(rst, clk, mem_clk,
+module framestore(rst, clk, mem_clk, keep_frames,
                   fwd_rd_addr_empty, fwd_rd_addr_en, fwd_rd_addr_valid, fwd_rd_addr, fwd_wr_dta_full, fwd_wr_dta_almost_full, fwd_wr_dta_en, fwd_wr_dta_ack, fwd_wr_dta, fwd_rd_dta_almost_empty,
                   bwd_rd_addr_empty, bwd_rd_addr_en, bwd_rd_addr_valid, bwd_rd_addr, bwd_wr_dta_full, bwd_wr_dta_almost_full, bwd_wr_dta_en, bwd_wr_dta_ack, bwd_wr_dta, bwd_rd_dta_almost_empty,
                   recon_rd_empty, recon_rd_almost_empty, recon_rd_en, recon_rd_valid, recon_rd_addr, recon_rd_dta, recon_wr_almost_full,
@@ -143,6 +143,7 @@ module framestore(rst, clk, mem_clk,
                   );
 
   input            rst;
+  input            keep_frames;      // LD-FORK (seek hold): to framestore_request
   input            clk;
   input            mem_clk;
   /* motion compensation: reading forward reference frame */
@@ -288,6 +289,7 @@ module framestore(rst, clk, mem_clk,
   /* send read/write requests to memory controller */
   framestore_request framestore_request (
     .rst(rst), 
+    .keep_frames(keep_frames),
     .clk(clk), 
     .fwd_rd_addr_empty(fwd_rd_addr_empty), 
     .fwd_rd_addr_en(fwd_rd_addr_en), 

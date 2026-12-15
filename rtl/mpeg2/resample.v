@@ -31,7 +31,7 @@
 `endif
 
 module resample(
-  clk, rst, 
+  clk, rst, quiesce, quiesced, disp_slot,
   output_frame, output_frame_valid, output_frame_rd,
   progressive_sequence, progressive_frame, top_field_first, repeat_first_field, mb_width, mb_height, horizontal_size, vertical_size, resample_wr_overflow,
   informative,                    // DVD-FORK (film evidence gate): this displayed picture carried real evidence
@@ -112,6 +112,9 @@ module resample(
   output    [15:0] pickup_cnt;
   output             video_live;                 // DVD-FORK (av_sync STC reference): sticky "first frame displayed"
   input              pickup_hold;                 // DVD-FORK (STD mux-lead hold): defer the FIRST display pickup
+  input              quiesce;                     // LD-FORK (seek hold): see resample_addrgen
+  output             quiesced;
+  output       [2:0] disp_slot;
   input              pause;                        // DVD-FORK (gamepad transport): freeze the displayed frame while paused
   input              step_req;                     // DVD-FORK (frame step B18): one-cycle request, clk_dec
   output             pickup_tick;                 // DVD-FORK (PTS scheduling): one pulse per pickup, to disp_sched
@@ -163,6 +166,9 @@ module resample(
     .clk(clk), 
     .clk_en(1'b1),
     .rst(rst), 
+    .quiesce(quiesce),
+    .quiesced(quiesced),
+    .disp_slot(disp_slot),
     .output_frame(output_frame), 
     .output_frame_valid(output_frame_valid), 
     .output_frame_rd(output_frame_rd),

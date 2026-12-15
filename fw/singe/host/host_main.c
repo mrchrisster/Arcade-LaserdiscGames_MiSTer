@@ -144,6 +144,9 @@ static void h_wait(void)
     /* scripted input */
     uint32_t t = tick - attract_ticks;
     cur_buttons = 0;
+    /* SERVICE_AT=seconds: hold the service (options) switch for 3 updates at that time. */
+    const char *sv = getenv("SERVICE_AT");
+    if (sv) { uint32_t st = (uint32_t)(atof(sv) * FPS); if (tick >= st && tick < st + 3) cur_buttons |= 1u << SINGE_SW_SERVICE; }
     if (tick >= attract_ticks) {
         if (t < 3) cur_buttons |= 1u << SINGE_SW_COIN1;
         else if (t >= 30 && t < 33) cur_buttons |= 1u << SINGE_SW_START1;

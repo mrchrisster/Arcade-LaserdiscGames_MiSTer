@@ -33,6 +33,9 @@
          which must hold singe/engine.bin (releases/scripts/singe_engine.bin).
          Status: the scripts run and drive the disc; the overlay (crosshair, score, text),
          gun/mouse input and sound effects are not done yet, so the game cannot be played. -->
+    <!-- Options and high scores: MiSTer keeps them in config/nvram/<setname>.nvm. -->
+    <nvram index="4" size="4096"/>
+
     <!-- GAME-ID byte 0: 0C = Singe. -->
     <rom index="1">
         <part>0C 00</part>

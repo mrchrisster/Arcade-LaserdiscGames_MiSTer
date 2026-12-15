@@ -68,7 +68,7 @@ module m6_icache_tb;
         .mpeg_fw_pause_dec(), .mpeg_preroll_done_dec(1'b0), .mpeg_preroll_active_dec(1'b0),
         .mpeg_busy_dec(1'b0), .mpeg_video_live_dec(1'b0), .mpeg_dbg_preroll_cnt_dec(6'd0),
         .ld_curr_frame(17'd0), .ld_seek_target(17'd0), .ld_leader_ovr(17'd0), .fb_seek_edge(1'b0),
-        .ld_playing(1'b0), .pause_cpu(1'b0), .fb_seek_hold(1'b0), .game_mod(8'd0), .ch_en(2'b11),
+        .ld_playing(1'b0), .pause_cpu(1'b0), .fb_seek_hold(1'b0), .game_mod(8'd0), .ld_squelch(3'b000), .ld_dbg_op(32'd0), .ld_dbg_host(32'd0), .ch_en(2'b11),
         .video_ready(), .disc_2997(), .disc_leader(), .aud_primed(), .pcm_l(), .pcm_r(),
         .dbg_scratch(dbg_scratch));
 

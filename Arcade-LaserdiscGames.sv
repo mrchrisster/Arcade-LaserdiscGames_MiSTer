@@ -291,6 +291,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.ioctl_download(ioctl_download),
 	.ioctl_upload(ioctl_upload),
 	.ioctl_upload_req(ioctl_upload_req),
+	.ioctl_upload_index(8'd4),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
@@ -979,6 +980,8 @@ chip_pool_pkg::z80_i_t z80_1_i;
 chip_pool_pkg::z80_o_t z80_1_o;
 wire                   z80_1_rst_n;
 wire                   ldp_0_ldv_fw;
+wire             [2:0] ldp_0_squelch;    // LD-V1000 firmware {video, audio[1:0]} squelch, to the RV32 trace
+wire            [31:0] ldp_0_dbg_op, ldp_0_dbg_host;   // transport action / game command byte taps, to the RV32 trace
 
 ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LDV_VSYNC_GATE(1'b1),
           .LDV_LIVE_CMD(1'b1), .LDV_SEEK_FAST(10'd340)) ldp_0
@@ -999,7 +1002,8 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
-    .ldv_fw_en(~status[27]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_fw(ldp_0_ldv_fw),
+    .ldv_fw_en(~status[27]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
+    .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
     .z80_i(z80_1_i), .z80_o(z80_1_o), .z80_rst_n(z80_1_rst_n)
@@ -1745,8 +1749,11 @@ assign skill_level       = brd[BRD_DL] ? skill_dl      : 2'd0;
 
 // Dragon's Lair / Space Ace / Thayer's Quest do not persist high scores, so there is no hiscore
 // module.  It was the sole driver of ioctl_din and ioctl_upload_req -- tied off to keep hps_io happy.
-assign ioctl_din        = 8'd0;
-assign ioctl_upload_req = 1'b0;
+// The Singe save area (rv32_subsys, ioctl index 4) is the only upload source.
+wire [7:0] nv_ioctl_din;
+wire       nv_upload_req;
+assign ioctl_din        = nv_ioctl_din;
+assign ioctl_upload_req = nv_upload_req & brd[BRD_SINGE];
 
 `ifdef MISTER_FB
 assign FB_EN     = 1'b0;
@@ -1803,6 +1810,7 @@ wire        rv_cdc_flush, rv_auto_linear;
 wire        strm_busy, strm_eof;
 
 wire        rv_soft_flush_dec, rv_vbuf_flush_dec, rv_preroll_load_dec, rv_fw_pause_dec;
+wire        rv_disp_quiesce_dec, rv_disp_keep_dec, mpeg_disp_quiesced_dec;   // seek hold
 wire  [5:0] rv_preroll_cnt_dec;
 wire        mpeg_preroll_done_dec, mpeg_preroll_active_dec;
 wire  [5:0] mpeg_dbg_preroll_cnt_dec;
@@ -1912,6 +1920,9 @@ rv32_subsys #(
     .mpeg_preroll_load_dec    (rv_preroll_load_dec),
     .mpeg_preroll_cnt_dec     (rv_preroll_cnt_dec),
     .mpeg_fw_pause_dec        (rv_fw_pause_dec),
+    .mpeg_disp_quiesce_dec    (rv_disp_quiesce_dec),
+    .mpeg_disp_keep_dec       (rv_disp_keep_dec),
+    .mpeg_disp_quiesced_dec   (mpeg_disp_quiesced_dec),
     .mpeg_preroll_done_dec    (mpeg_preroll_done_dec),
     .mpeg_preroll_active_dec  (mpeg_preroll_active_dec),
     .mpeg_busy_dec            (mpeg_busy),
@@ -1930,6 +1941,17 @@ rv32_subsys #(
     .singe_pos                (singe_pos),
     .singe_btn                (singe_btn),
     .singe_ana                (singe_ana),
+    .ld_squelch               (ldp_0_squelch),
+    .ld_dbg_op                (ldp_0_dbg_op),
+    .ld_dbg_host              (ldp_0_dbg_host),
+    .nv_ioctl_download        (ioctl_download),
+    .nv_ioctl_upload          (ioctl_upload),
+    .nv_ioctl_index           (ioctl_index),
+    .nv_ioctl_addr            (ioctl_addr),
+    .nv_ioctl_dout            (ioctl_dout),
+    .nv_ioctl_wr              (ioctl_wr),
+    .nv_ioctl_din             (nv_ioctl_din),
+    .nv_upload_req            (nv_upload_req),
     .ovl_hraw                 (rr_hpos[9:0]),
     .ovl_ce_pix               (rr_ce_pix),
     .ovl_sy                   (ovl_sy[7:0]),
@@ -2162,6 +2184,9 @@ mpeg2video u_mpeg2video (
     .freeze_wd              (1'b0),
     .vbuf_flush             (rv_vbuf_flush_dec),
     .soft_flush             (rv_soft_flush_dec),
+    .disp_quiesce           (rv_disp_quiesce_dec),
+    .disp_keep              (rv_disp_keep_dec),
+    .disp_quiesced          (mpeg_disp_quiesced_dec),
     .preroll_load           (rv_preroll_load_dec),
     .preroll_cnt_in         (rv_preroll_cnt_dec),
     .preroll_active         (mpeg_preroll_active_dec),

@@ -1101,6 +1101,9 @@ parameter dta_width=64;                        // dta_in, dta_out width
         {3'd3, COMP_CR }: base_address_9 <= FRAME_3_CR; 
         {3'd3, COMP_CB }: base_address_9 <= FRAME_3_CB; 
         {3'd4, COMP_Y  }: base_address_9 <= OSD; 
+        {3'd5, COMP_Y  }: base_address_9 <= FRAME_5_Y;    // LD-FORK (seek hold): fifth slot
+        {3'd5, COMP_CR }: base_address_9 <= FRAME_5_CR;
+        {3'd5, COMP_CB }: base_address_9 <= FRAME_5_CB;
         default           base_address_9 <= ADDR_ERR;
       endcase
     else base_address_9 <= base_address_9;

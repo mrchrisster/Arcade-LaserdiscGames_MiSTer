@@ -31,7 +31,7 @@
 `endif
 
 module motcomp(
-  clk, clk_en, rst, busy,
+  clk, clk_en, rst, busy, slot_init,
   picture_coding_type, picture_structure, motion_type, dct_type,
   macroblock_address, macroblock_motion_forward, macroblock_motion_backward, macroblock_intra,
   mb_width, mb_height, horizontal_size, vertical_size, chroma_format,
@@ -104,6 +104,7 @@ module motcomp(
   input              vld_pic_pts_2nd;
   input              pts_commit;
   input              vbuf_flush;          // DVD-FORK FIX (2026-09-18): to picbuf, via addrgen
+  input        [11:0]slot_init;           // LD-FORK (seek hold): to picbuf, via addrgen
   output       [32:0]output_pts;        // DVD-FORK (PTS association): the tag of the picture at picbuf's output
   output             output_pts_valid;
   output             output_pts_2nd;
@@ -385,6 +386,7 @@ module motcomp(
     .clk(clk),
     .clk_en(clk_en), 
     .rst(rst),
+    .slot_init(slot_init),
 
     .mvec_rd_en(mvec_rd_en),
     .mvec_rd_valid(mvec_rd_valid),

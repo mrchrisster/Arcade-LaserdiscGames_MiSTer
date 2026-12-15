@@ -31,7 +31,7 @@
 `endif
 
 module motcomp_picbuf(
-  clk, clk_en, rst,
+  clk, clk_en, rst, slot_init,
   source_select, 
   progressive_sequence, progressive_frame, top_field_first, repeat_first_field, last_frame,
   pic_informative, informative_commit,       // DVD-FORK (film evidence gate): per-picture evidence verdict
@@ -97,6 +97,11 @@ module motcomp_picbuf(
    * next header until the rotation), so nothing stale can be re-latched after
    * this clear. A level, highest priority after reset, not clk_en-gated. */
   input              vbuf_flush;
+  /* LD-FORK (seek hold): the four frame slots the decoder starts on after a reset,
+   * {prev_aux, aux, backward, forward}. The roles only ever rotate among these four,
+   * so a slot left out (the picture held on screen through a seek) is never written.
+   * {3'd3, 3'd2, 3'd1, 3'd0} is the original allocation. */
+  input        [11:0]slot_init;
   output reg   [32:0]output_pts;
   output reg         output_pts_valid;
   output reg         output_pts_2nd;
@@ -486,22 +491,22 @@ module motcomp_picbuf(
    * from nothing, so only slot ALLOCATION matters here, never slot contents.
    * See bench/dvd/motcomp_picbuf_tb.sv scenario [A]. */
   always @(posedge clk)
-    if (~rst) forward_reference_frame <= 3'd0;
+    if (~rst) forward_reference_frame <= slot_init[2:0];
     else if (clk_en && (state == STATE_UPDATE) && (vld_picture_coding_type != B_TYPE) && ~vld_last_frame) forward_reference_frame <= backward_reference_frame;
     else forward_reference_frame <= forward_reference_frame;
 
   always @(posedge clk)
-    if (~rst) backward_reference_frame <= 3'd1;
+    if (~rst) backward_reference_frame <= slot_init[5:3];
     else if (clk_en && (state == STATE_UPDATE) && (vld_picture_coding_type != B_TYPE) && ~vld_last_frame) backward_reference_frame <= forward_reference_frame;
     else backward_reference_frame <= backward_reference_frame;
 
   always @(posedge clk)
-    if (~rst) aux_frame <= 3'd2;
+    if (~rst) aux_frame <= slot_init[8:6];
     else if (clk_en && (state == STATE_UPDATE) && (vld_picture_coding_type == B_TYPE)) aux_frame <= prev_aux_frame;
     else aux_frame <= aux_frame;
 
   always @(posedge clk)
-    if (~rst) prev_aux_frame <= 3'd3;
+    if (~rst) prev_aux_frame <= slot_init[11:9];
     else if (clk_en && (state == STATE_UPDATE) && (vld_picture_coding_type == B_TYPE)) prev_aux_frame <= aux_frame;
     else prev_aux_frame <= prev_aux_frame;
 

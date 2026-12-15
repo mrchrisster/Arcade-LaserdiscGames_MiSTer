@@ -239,6 +239,9 @@ module m4_tremor_audio_tb;
         .mpeg_preroll_load_dec    (),
         .mpeg_preroll_cnt_dec     (),
         .mpeg_fw_pause_dec        (),
+        .mpeg_disp_quiesce_dec    (),
+        .mpeg_disp_keep_dec       (),
+        .mpeg_disp_quiesced_dec   (1'b1),
         .mpeg_preroll_done_dec    (1'b1),
         .mpeg_preroll_active_dec  (1'b0),
         .mpeg_busy_dec            (1'b0),
@@ -252,7 +255,7 @@ module m4_tremor_audio_tb;
         .ld_playing               (ld_playing),
         .pause_cpu                (1'b0),
         .fb_seek_hold             (fb_seek_hold),
-        .game_mod                 (8'd0),
+        .game_mod                 (8'd0), .ld_squelch(3'b000), .ld_dbg_op(32'd0), .ld_dbg_host(32'd0),
         .ch_en                    (2'b11),
 
         .video_ready              (video_ready),

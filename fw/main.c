@@ -63,6 +63,9 @@ static int      g_stop_seg;
                          * w5 SD reads<<16 | longest read ms  w6 frames pushed<<16 | lowest FIFO level
                          * w7 EOF hits<<28 | decode errors<<24 | longest ov_read ms<<16 | underruns
                          *    (EOF hits and errors clamp at 15)                                     */
+#define TR_LDOP     9U  /* w2 transport op  w3 arg  w4 curr frame  w5 LD_STAT  w6 actions since last */
+#define TR_HOST    10U  /* w2 byte the game sent the player  w3 curr frame  w4 bytes since last record */
+#define TR_SQUELCH  8U  /* w2 LD-V1000 firmware squelch {video, audio[1:0]} now  w3 before  w4 LD_STAT */
 #define TR_SINGE    7U  /* w2 engine.bin size (logged just before jumping to it)                  */
 static uint32_t g_aud_underruns = 0;
 static volatile uint32_t *const trace = (volatile uint32_t *)TRACE_BASE;
@@ -470,9 +473,23 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
             tr_skipped_I = skipped_I;
 
             MPEG_CMD = MPEG_CMD_DMA_STOP;
+            /* Seek hold: the soft flush resets the decoder and frame store, which used to
+             * blank the screen until the target picture landed. The display path is spared
+             * instead (MPEG_PAUSE_KEEP) and keeps showing the current picture, which the
+             * decoder then leaves alone. First let the display finish its field and stop
+             * reading (QUIESCE): no display read may be in flight when the frame store
+             * resets. Bounded wait: a display with no video timing must not stall a seek. */
+            MPEG_PAUSE_CTRL = MPEG_PAUSE_QUIESCE | MPEG_PAUSE_KEEP;
+            {
+                uint32_t tq = SYS_MTIME_LO;
+                while (!(MPEG_STAT & MPEG_STAT_DISP_QUIESCED) &&
+                       (uint32_t)(SYS_MTIME_LO - tq) < 1600000U) { }   /* 40 ms */
+            }
+            delay_cycles(100U);                                         /* 2.5 us: reads drain */
             MPEG_CMD = MPEG_CMD_CDC_FLUSH | MPEG_CMD_SOFT_FLUSH | MPEG_CMD_VBUF_FLUSH |
                        MPEG_CMD_PREROLL_LOAD | ((s_frames_to_skip & 0x3FU) << MPEG_CMD_PREROLL_SHIFT);
-            delay_cycles(20U);
+            delay_cycles(100U);                                         /* reset done everywhere */
+            MPEG_PAUSE_CTRL = 0U;
 
             uint32_t abs_pos  = g_m2v_base + proposed_pos;
             uint32_t max_len  = tar_is_active() ? (g_m2v_size - proposed_pos) : 0U;
@@ -580,6 +597,28 @@ static void service(void)
         } else if ((ld_st & LD_STAT_PLAYING) && vorbis_is_open() &&
                    (uint32_t)(SYS_MTIME_LO - g_astat_t) >= 40000000U) {
             astat_put();
+        }
+        {
+            static uint32_t prev_op_cnt, prev_host_cnt;
+            uint32_t op = LD_DBG_OP, host = LD_DBG_HOST;
+            if ((op >> 24) != prev_op_cnt) {
+                trace_put(TR_LDOP, (op >> 17) & 0xFU, op & 0x1FFFFU, ld_st & 0x1FFFFU, ld_st,
+                          ((op >> 24) - prev_op_cnt) & 0xFFU, 0U);
+                prev_op_cnt = op >> 24;
+            }
+            if ((host >> 24) != prev_host_cnt) {
+                trace_put(TR_HOST, host & 0xFFU, ld_st & 0x1FFFFU, ((host >> 24) - prev_host_cnt) & 0xFFU,
+                          0U, 0U, 0U);
+                prev_host_cnt = host >> 24;
+            }
+        }
+        {
+            static uint32_t prev_sq;
+            uint32_t sq = LD_SQUELCH & 7U;
+            if (sq != prev_sq) {
+                trace_put(TR_SQUELCH, sq, prev_sq, ld_st, 0U, 0U, 0U);
+                prev_sq = sq;
+            }
         }
         if (cur_frame < prev_frame || cur_frame > prev_frame + 8U)
             trace_put(TR_JUMP, prev_frame, cur_frame, ld_st, 0U, 0U, 0U);

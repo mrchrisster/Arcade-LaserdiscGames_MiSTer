@@ -861,16 +861,33 @@ static const luaL_Reg api[] = {
 /* ============================================================================================
  * Main loop
  * ==========================================================================================*/
+/* Error handler for callbacks: logs where in the scripts the error happened, innermost call
+ * first (a message such as "attempt to call a nil value" names no function). */
+static int err_where(lua_State *l)
+{
+    lua_Debug ar;
+    for (int lvl = 0, n = 0; n < 6 && lua_getstack(l, lvl, &ar); lvl++) {
+        if (!lua_getinfo(l, "Sln", &ar) || ar.currentline <= 0) continue;
+        const char *src = ar.short_src, *slash = strrchr(src, '/');
+        logf_("  at %s:%d %s", slash ? slash + 1 : src, ar.currentline, ar.name ? ar.name : "");
+        n++;
+    }
+    return 1;   /* the message, unchanged */
+}
+
 static int call_cb(const char *fn, int nargs, int *result)
 {
     /* the function and its arguments are already pushed: fn below them */
-    if (lua_pcall(L, nargs, 1, 0)) {
+    int base = lua_gettop(L) - nargs;          /* the function's slot */
+    lua_pushcfunction(L, err_where);
+    lua_insert(L, base);                       /* handler below the function */
+    if (lua_pcall(L, nargs, 1, base)) {
         logf_("singe: error in %s: %s", fn, lua_tostring(L, -1));
-        lua_pop(L, 1);
+        lua_pop(L, 2);                         /* message, handler */
         return -1;
     }
     if (result) *result = lua_isnumber(L, -1) ? (int)lua_tonumber(L, -1) : 1;
-    lua_pop(L, 1);
+    lua_pop(L, 2);                             /* result, handler */
     return 0;
 }
 static int has_fn(const char *fn)

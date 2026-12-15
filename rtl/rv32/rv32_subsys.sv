@@ -77,6 +77,9 @@ module rv32_subsys #(
     output wire        mpeg_preroll_load_dec,
     output wire  [5:0] mpeg_preroll_cnt_dec,
     output wire        mpeg_fw_pause_dec,
+    output wire        mpeg_disp_quiesce_dec,   // LD-FORK (seek hold): MPEG_PAUSE_CTRL[2]
+    output wire        mpeg_disp_keep_dec,      // LD-FORK (seek hold): MPEG_PAUSE_CTRL[3]
+    input  wire        mpeg_disp_quiesced_dec,  // -> MPEG_STAT[6]
     input  wire        mpeg_preroll_done_dec,
     input  wire        mpeg_preroll_active_dec,
     input  wire        mpeg_busy_dec,
@@ -92,6 +95,16 @@ module rv32_subsys #(
     input  wire        pause_cpu,
     input  wire        fb_seek_hold,
     input  wire  [7:0] game_mod,
+    // Singe save area (MiSTer arcade NVRAM, MRA <nvram index="4" size="4096"/>), clk_core side:
+    // Main loads config/nvram/<setname>.nvm here at start and uploads it when it saves.
+    input  wire        nv_ioctl_download,
+    input  wire        nv_ioctl_upload,
+    input  wire  [7:0] nv_ioctl_index,
+    input  wire [24:0] nv_ioctl_addr,
+    input  wire  [7:0] nv_ioctl_dout,
+    input  wire        nv_ioctl_wr,
+    output wire  [7:0] nv_ioctl_din,
+    output reg         nv_upload_req,   // to hps_io ioctl_upload_req: ask Main to save now
     // Singe overlay plane: scanned through the shared board-overlay path (clk_core)
     input  wire  [9:0] ovl_hraw,
     input  wire        ovl_ce_pix,
@@ -103,6 +116,9 @@ module rv32_subsys #(
     input  wire [31:0] singe_pos,   // MMIO 0x0418: mouse delta sums, [27:16] Y, [11:0] X (wrapping)
     input  wire [31:0] singe_btn,   // MMIO 0x041C: [18:16] mouse M/R/L, [15:0] MiSTer joystick 0
     input  wire [31:0] singe_ana,   // MMIO 0x0420: joystick 0 left stick, Y [15:8], X [7:0]
+    input  wire  [2:0] ld_squelch,  // MMIO 0x0434: LD-V1000 firmware {video, audio[1:0]} squelch (clk_core level)
+    input  wire [31:0] ld_dbg_op,   // MMIO 0x0438: last transport action {cnt, op, arg} (trace)
+    input  wire [31:0] ld_dbg_host, // MMIO 0x043C: last non-FF game command byte {cnt, byte} (trace)
     // Last disc frame of the loaded clip (clk_core, quasi-static): MMIO LD_CLIP_END 0x0414
     output reg  [16:0] clip_end,
     // Direct laserdisc transport ops for Singe (clk_core): MMIO LD_DIRECT 0x0410
@@ -522,6 +538,84 @@ module rv32_subsys #(
         end
     end
 
+    // =========================================================================
+    // 6b. Singe save area: 4 KB, ioctl index 4 on clk_core, RV32 window 0x4000_2000 (clk_rv)
+    // =========================================================================
+    reg [7:0] nv_b0 [0:1023];
+    reg [7:0] nv_b1 [0:1023];
+    reg [7:0] nv_b2 [0:1023];
+    reg [7:0] nv_b3 [0:1023];
+    wire       nv_sel   = (nv_ioctl_index == 8'd4);
+    wire       nv_dl_we = nv_ioctl_download && nv_ioctl_wr && nv_sel;
+    wire [9:0] nv_a_w   = nv_ioctl_addr[11:2];
+    reg  [7:0] nv_qa0, nv_qa1, nv_qa2, nv_qa3;
+    reg  [1:0] nv_a_lane;
+    always @(posedge clk_core) begin
+        if (nv_dl_we && nv_ioctl_addr[1:0] == 2'd0) nv_b0[nv_a_w] <= nv_ioctl_dout;
+        else nv_qa0 <= nv_b0[nv_a_w];
+    end
+    always @(posedge clk_core) begin
+        if (nv_dl_we && nv_ioctl_addr[1:0] == 2'd1) nv_b1[nv_a_w] <= nv_ioctl_dout;
+        else nv_qa1 <= nv_b1[nv_a_w];
+    end
+    always @(posedge clk_core) begin
+        if (nv_dl_we && nv_ioctl_addr[1:0] == 2'd2) nv_b2[nv_a_w] <= nv_ioctl_dout;
+        else nv_qa2 <= nv_b2[nv_a_w];
+    end
+    always @(posedge clk_core) begin
+        if (nv_dl_we && nv_ioctl_addr[1:0] == 2'd3) nv_b3[nv_a_w] <= nv_ioctl_dout;
+        else nv_qa3 <= nv_b3[nv_a_w];
+        nv_a_lane <= nv_ioctl_addr[1:0];
+    end
+    assign nv_ioctl_din = (nv_a_lane == 2'd0) ? nv_qa0 : (nv_a_lane == 2'd1) ? nv_qa1 :
+                          (nv_a_lane == 2'd2) ? nv_qa2 : nv_qa3;
+
+    // Each port either writes or reads in a cycle (M10K true dual-port has no defined
+    // same-port read-during-write). RV32 side: one address per cycle -- the store's
+    // (data phase) while one is written, else the next load's (address phase). A load issued
+    // in the same cycle as a store to this window would read the store's word; the HAL never
+    // mixes them (h_save_load only reads, h_save_store only writes).
+    wire       nv_we_b   = dph_vld && dph_write && dph_sel[3] && (dph_addr[15:12] == 4'h2);
+    wire [9:0] nv_addr_b = nv_we_b ? dph_addr[11:2] : d_haddr[11:2];
+    reg [31:0] nv_rd_q;
+    always @(posedge clk_rv) begin
+        if (nv_we_b && dph_be[0]) nv_b0[nv_addr_b] <= d_hwdata[ 7: 0];
+        else nv_rd_q[ 7: 0] <= nv_b0[nv_addr_b];
+    end
+    always @(posedge clk_rv) begin
+        if (nv_we_b && dph_be[1]) nv_b1[nv_addr_b] <= d_hwdata[15: 8];
+        else nv_rd_q[15: 8] <= nv_b1[nv_addr_b];
+    end
+    always @(posedge clk_rv) begin
+        if (nv_we_b && dph_be[2]) nv_b2[nv_addr_b] <= d_hwdata[23:16];
+        else nv_rd_q[23:16] <= nv_b2[nv_addr_b];
+    end
+    always @(posedge clk_rv) begin
+        if (nv_we_b && dph_be[3]) nv_b3[nv_addr_b] <= d_hwdata[31:24];
+        else nv_rd_q[31:24] <= nv_b3[nv_addr_b];
+    end
+
+    // Singe press latch: every button that goes down is remembered until the RV32 reads
+    // MMIO 0x0430 (read clears), so a click shorter than the engine's poll interval -- even
+    // one made entirely during a blocking seek -- is still reported once.
+    reg [18:0] btn_prev = 19'd0, btn_latch = 19'd0;
+    wire       btn_rd_clr = dph_vld && !dph_write && dph_sel[3] && (dph_addr[15:0] == 16'h0430) && d_hready;
+    always @(posedge clk_rv) begin
+        btn_prev  <= singe_btn[18:0];
+        btn_latch <= (btn_rd_clr ? 19'd0 : btn_latch) | (singe_btn[18:0] & ~btn_prev);
+    end
+
+    // Save request: MMIO 0x042C write -> ~1 ms high on ioctl_upload_req (Main samples the edge)
+    reg        rv_save_tgl = 1'b0;
+    reg  [2:0] c_save_s = 3'd0;
+    reg [16:0] nv_req_cnt = 17'd0;
+    always @(posedge clk_core) begin
+        c_save_s <= {c_save_s[1:0], rv_save_tgl};
+        if (c_save_s[2] ^ c_save_s[1]) nv_req_cnt <= 17'd80000;
+        else if (nv_req_cnt != 17'd0)  nv_req_cnt <= nv_req_cnt - 17'd1;
+        nv_upload_req <= (nv_req_cnt != 17'd0);
+    end
+
     reg [31:0] sd_buf_rd_q;
     always @(posedge clk_rv) begin
         if (d_hready) begin
@@ -612,6 +706,8 @@ module rv32_subsys #(
     reg       t_soft_flush_c, t_vbuf_flush_c, t_preroll_load_c;
     reg [5:0] preroll_cnt_c;
     reg       fw_pause_c;
+    reg       disp_quiesce_c, disp_keep_c;
+    reg [1:0] disp_quiesce_d, disp_keep_d;
 
     reg [2:0] s_soft_flush_d, s_vbuf_flush_d;
     reg [3:0] s_preroll_load_d;
@@ -627,7 +723,11 @@ module rv32_subsys #(
             preroll_cnt_d2   <= 6'd0;
             fw_pause_d1      <= 1'b0;
             fw_pause_d2      <= 1'b0;
+            disp_quiesce_d   <= 2'b00;
+            disp_keep_d      <= 2'b00;
         end else begin
+            disp_quiesce_d   <= {disp_quiesce_d[0], disp_quiesce_c};
+            disp_keep_d      <= {disp_keep_d[0],    disp_keep_c};
             s_soft_flush_d   <= {s_soft_flush_d[1:0],   t_soft_flush_c};
             s_vbuf_flush_d   <= {s_vbuf_flush_d[1:0],   t_vbuf_flush_c};
             s_preroll_load_d <= {s_preroll_load_d[2:0], t_preroll_load_c};
@@ -643,11 +743,14 @@ module rv32_subsys #(
     assign mpeg_preroll_load_dec = s_preroll_load_d[3] ^ s_preroll_load_d[2];
     assign mpeg_preroll_cnt_dec  = preroll_cnt_d2;
     assign mpeg_fw_pause_dec     = fw_pause_d2;
+    assign mpeg_disp_quiesce_dec = disp_quiesce_d[1];
+    assign mpeg_disp_keep_dec    = disp_keep_d[1];
 
     reg       pdone_r1, pdone_r2;
     reg       pact_r1,  pact_r2;
     reg       mbusy_r1, mbusy_r2;
     reg       vlive_r1, vlive_r2;
+    reg       quies_r1, quies_r2;
     reg [5:0] pcnt_r1,  pcnt_r2;
 
     always @(posedge clk_rv) begin
@@ -656,12 +759,14 @@ module rv32_subsys #(
             pact_r1  <= 1'b0; pact_r2  <= 1'b0;
             mbusy_r1 <= 1'b0; mbusy_r2 <= 1'b0;
             vlive_r1 <= 1'b0; vlive_r2 <= 1'b0;
+            quies_r1 <= 1'b0; quies_r2 <= 1'b0;
             pcnt_r1  <= 6'd0; pcnt_r2  <= 6'd0;
         end else begin
             pdone_r1 <= mpeg_preroll_done_dec;   pdone_r2 <= pdone_r1;
             pact_r1  <= mpeg_preroll_active_dec; pact_r2  <= pact_r1;
             mbusy_r1 <= mpeg_busy_dec;           mbusy_r2 <= mbusy_r1;
             vlive_r1 <= mpeg_video_live_dec;     vlive_r2 <= vlive_r1;
+            quies_r1 <= mpeg_disp_quiesced_dec;  quies_r2 <= quies_r1;
             pcnt_r1  <= mpeg_dbg_preroll_cnt_dec; pcnt_r2 <= pcnt_r1;
         end
     end
@@ -878,6 +983,8 @@ module rv32_subsys #(
             t_preroll_load_c   <= 1'b0;
             preroll_cnt_c      <= 6'd0;
             fw_pause_c         <= 1'b0;
+            disp_quiesce_c     <= 1'b0;
+            disp_keep_c        <= 1'b0;
 
             rv_clr_seek_tgl    <= 1'b0;
             rv_set_vrdy_tgl    <= 1'b0;
@@ -947,11 +1054,14 @@ module rv32_subsys #(
                         16'h0214: hdr_len        <= d_hwdata[8:0];
                         16'h0218: begin
                             fw_pause_c     <= d_hwdata[0];
+                            disp_quiesce_c <= d_hwdata[2];
+                            disp_keep_c    <= d_hwdata[3];
                             fw_auto_linear <= d_hwdata[1];
                         end
 
                         // LD_BOARD_IF
                         16'h0414: rv_clip_end <= d_hwdata[16:0];   // LD_CLIP_END
+                        16'h042C: rv_save_tgl <= ~rv_save_tgl;      // SAVE_REQ
                         16'h0424: begin                             // OVL_CTRL
                             ovl_enable <= d_hwdata[0];
                             ovl_front  <= d_hwdata[1];
@@ -998,6 +1108,8 @@ module rv32_subsys #(
     always @* begin
         if (mmio_off[15:12] == 4'h1) begin
             mmio_rdata = sd_buf_rd_q;
+        end else if (mmio_off[15:12] == 4'h2) begin
+            mmio_rdata = nv_rd_q;
         end else begin
             case (mmio_off)
                 16'h0000: mmio_rdata = mtime[31:0];
@@ -1012,7 +1124,7 @@ module rv32_subsys #(
                 16'h0120: mmio_rdata = sd_slot_size[2][31:0];
                 16'h0124: mmio_rdata = sd_slot_size[2][63:32];
 
-                16'h0200: mmio_rdata = {18'd0, pcnt_r2, 2'd0, dma_eof, vlive_r2, dma_busy, mbusy_r2, pact_r2, pdone_r2};
+                16'h0200: mmio_rdata = {18'd0, pcnt_r2, 1'b0, quies_r2, dma_eof, vlive_r2, dma_busy, mbusy_r2, pact_r2, pdone_r2};
 
                 16'h0400: mmio_rdata = {game_mod, 3'd0, fb_seek_hold, pause_cpu, ld_playing, seek_pending, ld_curr_frame};
                 16'h0408: mmio_rdata = {15'd0, seek_frame_lat};
@@ -1020,6 +1132,10 @@ module rv32_subsys #(
                 16'h0418: mmio_rdata = singe_pos;
                 16'h041C: mmio_rdata = singe_btn;
                 16'h0420: mmio_rdata = singe_ana;
+                16'h0430: mmio_rdata = {13'd0, btn_latch};
+                16'h0434: mmio_rdata = {29'd0, ld_squelch};
+                16'h0438: mmio_rdata = ld_dbg_op;
+                16'h043C: mmio_rdata = ld_dbg_host;
                 16'h0424: mmio_rdata = {16'd0, ovl_field_cnt, 5'd0, ovl_shown, ovl_front, ovl_enable};
 
                 16'h0500: mmio_rdata = {16'd0, aud_underrun, aud_primed, aud_full, aud_level};

@@ -57,6 +57,11 @@
 #define MPEG_STAT_DMA_BUSY       (1U << 3)
 #define MPEG_STAT_VIDEO_LIVE     (1U << 4)
 #define MPEG_STAT_DMA_EOF        (1U << 5)
+#define MPEG_STAT_DISP_QUIESCED  (1U << 6)   /* display scan paused at a field boundary, no read in flight */
+#define MPEG_PAUSE_FW            (1U << 0)
+#define MPEG_PAUSE_AUTO_LINEAR   (1U << 1)
+#define MPEG_PAUSE_QUIESCE       (1U << 2)   /* seek hold: stop starting display field scans */
+#define MPEG_PAUSE_KEEP          (1U << 3)   /* seek hold: soft flush spares the display path */
 
 #define MPEG_CMD_SOFT_FLUSH      (1U << 0)
 #define MPEG_CMD_VBUF_FLUSH      (1U << 1)
@@ -79,7 +84,13 @@
 #define SINGE_BTN           REG32(0x4000041CUL)  /* [18:16] mouse M/R/L, [15:0] MiSTer joystick 0 */
 #define OVL_CTRL            REG32(0x40000424UL)  /* w: [0] enable, [1] front buffer (0 = A, 1 = B)
                                                   * r: [15:8] field counter, [2] buffer shown, [1:0] as written */
-#define OVL_PAL             REG32(0x40000428UL)  /* w: [31:24] palette index, [23:0] RGB */
+#define OVL_PAL             REG32(0x40000428UL)
+#define SINGE_BTN_LATCH     REG32(0x40000430UL)
+#define LD_SQUELCH          REG32(0x40000434UL)
+#define LD_DBG_OP           REG32(0x40000438UL)  /* last transport action: [31:24] count, [20:17] op, [16:0] arg */
+#define LD_DBG_HOST         REG32(0x4000043CUL)  /* last non-FF byte the game sent: [31:24] count, [7:0] byte */  /* LD-V1000 firmware {video, audio[1:0]} squelch */  /* r: buttons pressed since the last read (read clears) */
+#define SAVE_REQ            REG32(0x4000042CUL)  /* w: ask MiSTer Main to save the NVRAM now */
+#define SINGE_NVRAM         ((volatile uint32_t *)0x40002000UL)  /* 4 KB save area (MRA nvram index 4) */  /* w: [31:24] palette index, [23:0] RGB */
 #define SINGE_ANALOG        REG32(0x40000420UL)  /* joystick 0 left stick: Y [15:8], X [7:0], -127..127 */
 #define LD_DIRECT           REG32(0x40000410UL)  /* Singe: [20:17] transport op, [16:0] arg */
 #define LDX_OP_SEARCH       1U

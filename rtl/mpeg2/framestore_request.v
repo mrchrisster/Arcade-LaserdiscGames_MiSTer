@@ -41,7 +41,7 @@
 `define SIMULATION_ONLY 1
 `endif
 
-module framestore_request(rst, clk, 
+module framestore_request(rst, clk, keep_frames,
                   fwd_rd_addr_empty, fwd_rd_addr_en, fwd_rd_addr_valid, fwd_rd_addr, fwd_wr_dta_full, fwd_wr_dta_almost_full, fwd_rd_dta_almost_empty,
                   bwd_rd_addr_empty, bwd_rd_addr_en, bwd_rd_addr_valid, bwd_rd_addr, bwd_wr_dta_full, bwd_wr_dta_almost_full, bwd_rd_dta_almost_empty,
                   recon_rd_empty, recon_rd_almost_empty, recon_rd_en, recon_rd_valid, recon_rd_addr, recon_rd_dta, recon_wr_almost_full,
@@ -56,6 +56,7 @@ module framestore_request(rst, clk,
                   );
 
   input            rst;
+  input            keep_frames;   // LD-FORK (seek hold): this reset must not clear the frame slots
   input            clk;
   /* motion compensation: reading forward reference frame */
   input             fwd_rd_addr_empty;
@@ -456,12 +457,22 @@ module framestore_request(rst, clk,
    * When we're synthesizing, SIMULATION_ONLY is not defined, and we initialize all of memory.
    */
 
+  /* LD-FORK (seek hold): sampled while in reset, used by STATE_INIT just after it. */
+  reg keep_r;
+  always @(posedge clk)
+    if (~rst) keep_r <= keep_frames;
+
   always @(posedge clk)
     if (~rst) mem_clr_addr <= 22'd0;
 `ifdef SIMULATION_ONLY
     else if (state == STATE_INIT) mem_clr_addr <= VBUF_END - 22'd256; /* clear 256 addresses (> 128 response flush cycles) */
 `else
-    else if (state == STATE_INIT) mem_clr_addr <= FRAME_0_Y; /* lowest address used */
+    else if (state == STATE_INIT) mem_clr_addr <= keep_r ? (VBUF_END - 22'h20000) : FRAME_0_Y; /* lowest address used; a seek
+                                                     * keeps the frame slots (the picture on screen) and clears only the
+                                                     * top of VBUF (flushed anyway). It must still take longer than
+                                                     * framestore_response's 65536-cycle STATE_FLUSH, which discards every
+                                                     * memory response: requests issued before that ends lose their data
+                                                     * and the decoder hangs. 0x20000 writes >= 131072 cycles. */
 `endif
     else if ((state == STATE_CLEAR) && ~mem_req_af_r) mem_clr_addr <= mem_clr_addr + 22'd1;
     else mem_clr_addr <= mem_clr_addr;

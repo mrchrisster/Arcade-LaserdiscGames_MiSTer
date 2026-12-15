@@ -250,7 +250,13 @@
     FRAME_3_Y       = (22'h3 << WIDTH_Y) + (22'h6 << WIDTH_C),
     FRAME_3_CR      = (22'h3 << WIDTH_Y) + (22'h6 << WIDTH_C) + (22'h1 << WIDTH_Y),
     FRAME_3_CB      = (22'h3 << WIDTH_Y) + (22'h6 << WIDTH_C) + (22'h1 << WIDTH_Y) + (22'h1 << WIDTH_C),
-    OSD             = (22'h4 << WIDTH_Y) + (22'h8 << WIDTH_C);
+    OSD             = (22'h4 << WIDTH_Y) + (22'h8 << WIDTH_C),
+    /* LD-FORK (seek hold): a fifth frame slot in the OSD area, which this core never
+     * uses (osd_enable stays 0). A seek parks the picture on screen in whichever slot it
+     * is and the decoder restarts on the other four (motcomp_picbuf slot_init). */
+    FRAME_5_Y       = (22'h4 << WIDTH_Y) + (22'h8 << WIDTH_C),
+    FRAME_5_CR      = (22'h4 << WIDTH_Y) + (22'h8 << WIDTH_C) + (22'h1 << WIDTH_Y),
+    FRAME_5_CB      = (22'h4 << WIDTH_Y) + (22'h8 << WIDTH_C) + (22'h1 << WIDTH_Y) + (22'h1 << WIDTH_C);
 
   parameter [2:0]
     OSD_FRAME       = 3'd4;

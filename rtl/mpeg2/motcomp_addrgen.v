@@ -35,7 +35,7 @@
  */
 
 module motcomp_addrgen(
-  clk, clk_en, rst, 
+  clk, clk_en, rst, slot_init,
   mvec_rd_en, mvec_rd_valid, 
   picture_coding_type, picture_structure, motion_type, dct_type,
   macroblock_address, macroblock_motion_forward, macroblock_motion_backward, macroblock_intra,
@@ -114,6 +114,7 @@ module motcomp_addrgen(
   input              vld_pic_pts_2nd;
   input              pts_commit;
   input              vbuf_flush;          // DVD-FORK FIX (2026-09-18): straight through to picbuf
+  input        [11:0]slot_init;           // LD-FORK (seek hold): straight through to picbuf
   output       [32:0]output_pts;
   output             output_pts_valid;
   output             output_pts_2nd;
@@ -379,6 +380,7 @@ module motcomp_addrgen(
     .clk(clk), 
     .clk_en(clk_en), 
     .rst(rst), 
+    .slot_init(slot_init),
     .source_select(source_select),                           // from regfile
     .picture_coding_type(picture_coding_type), 
     .progressive_sequence(progressive_sequence),             // from vld

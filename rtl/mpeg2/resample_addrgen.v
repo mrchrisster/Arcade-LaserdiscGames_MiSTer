@@ -26,7 +26,7 @@
 //`define DEBUG 1
 
 module resample_addrgen (
-  clk, clk_en, rst,
+  clk, clk_en, rst, quiesce, quiesced, disp_slot,
   output_frame, output_frame_valid, output_frame_rd,
   progressive_sequence, progressive_frame, top_field_first, repeat_first_field, mb_width, mb_height, horizontal_size, vertical_size,
   informative,               // DVD-FORK (film evidence gate): this displayed picture carried real evidence
@@ -144,6 +144,14 @@ module resample_addrgen (
    * behaves exactly like a cold start (video_live was sticky-forever before).
    * Ignored once video_live is set — mid-play it can never stall the display. */
   input              pickup_hold;
+  /* LD-FORK (seek hold): a seek resets the decoder but not this display path, which keeps
+   * re-scanning the picture on screen. While `quiesce` is high no new scan starts and no
+   * picture is picked up (STATE_REPEAT / STATE_INIT hold: NEXT_IMG must not be held, it
+   * consumes the field list every cycle), so once `quiesced` is reported no display read is in flight
+   * and the frame store can be reset under it. `disp_slot` is the slot being scanned. */
+  input              quiesce;
+  output             quiesced;
+  output       [2:0] disp_slot;
 
   /* DVD-FORK (gamepad transport pause, 2-FF synced to clk in emu): while high the
    * governor keeps taking the persistence re-scan branch (the last image is re-scanned
@@ -389,6 +397,7 @@ module resample_addrgen (
   wire          [7:0]mb_last_c  = mb_width_minus_one - hcrop_mb;
 
   reg          [2:0]output_frame_sav;        /* saved 'output_frame' value */
+  assign disp_slot = output_frame_sav;
   reg          [2:0]disp_frame;              /* frame to be fetched from memory. May be OSD_FRAME */
   reg          [1:0]disp_comp;               /* Component to be fetched from memory. If frame, has value COMP_Y, COMP_CR or COMP_CB. If osd, has value COMP_Y */
  /*
@@ -516,6 +525,7 @@ module resample_addrgen (
     STATE_WR_V_LOWER  = 4'hc;
 
   reg         [3:0]state;
+  assign quiesced = quiesce && ((state == STATE_REPEAT) || (state == STATE_INIT));   // LD-FORK (seek hold): between scans
   reg         [3:0]next;
 
   /* DVD-FORK FIX (F1, docs/decode_pacing.md §7): NO OSD READS. Every macroblock-line used
@@ -705,7 +715,7 @@ module resample_addrgen (
    * ofv_pickup, so on an insertion cycle the pending frame stays unconsumed (picked up
    * one refresh later, schedule intact). The FSM's STATE_INIT arc keeps raw ofv_pickup —
    * it must still advance to scan the inserted field. */
-  wire       pickup_go = ofv_pickup && ~par_ins;
+  wire       pickup_go = ofv_pickup && ~par_ins && ~quiesce;   // LD-FORK (seek hold): no pickup while quiesced
 
   /* DVD-FORK (frame step B18): one press = exactly one displayed picture.
    * ⚠ The SET is deliberately outside clk_en: step_req is a one-cycle pulse
@@ -948,14 +958,15 @@ module resample_addrgen (
   /* next state logic */
   always @*
     case (state)
-      STATE_INIT:         if (ofv_pickup) next = STATE_NEXT_IMG; // scan whenever a frame exists (bootstrap); pacing is the STATE_REPEAT hold below
+      STATE_INIT:         if (ofv_pickup && ~quiesce) next = STATE_NEXT_IMG; // LD-FORK (seek hold): no pickup while quiesced // scan whenever a frame exists (bootstrap); pacing is the STATE_REPEAT hold below
                           else next = STATE_INIT;
 
       STATE_NEXT_IMG:     if ((image_0 == NO_OUTPUT) && (image_1 == NO_OUTPUT) && (image_2 == NO_OUTPUT) &&
                               (image_3 == NO_OUTPUT) && (image_4 == NO_OUTPUT) && (image_5 == NO_OUTPUT)) next = STATE_REPEAT; 
                           else next = FIRST_RQ;  // DVD-FORK FIX (F1): Y when OSD_READS = 0
 
-      STATE_REPEAT:       if (repeat_cnt != 5'd0) next = STATE_NEXT_IMG; // repeat frame 
+      STATE_REPEAT:       if (quiesce) next = STATE_REPEAT; // LD-FORK (seek hold): finish nothing new; NEXT_IMG would consume the field list
+                          else if (repeat_cnt != 5'd0) next = STATE_NEXT_IMG; // repeat frame 
                           else if (~ofv_paced && persistence && (last_image != NO_OUTPUT)) next = STATE_NEXT_IMG; // DVD-FORK: repeat last image while next frame not due (or none yet)
                           else next = STATE_INIT;
 

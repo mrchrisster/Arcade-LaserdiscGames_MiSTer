@@ -220,6 +220,8 @@ module m5_tar_framefile_tb;
     wire        dma_busy, dma_eof;
 
     wire        mpeg_soft_flush_dec, mpeg_vbuf_flush_dec, mpeg_preroll_load_dec, mpeg_fw_pause_dec;
+
+    wire        mpeg_disp_quiesce_dec, mpeg_disp_keep_dec, mpeg_disp_quiesced_dec;
     wire  [5:0] mpeg_preroll_cnt_dec;
     wire        mpeg_preroll_done_dec, mpeg_preroll_active_dec, mpeg_busy_dec, mpeg_video_live_dec;
     wire  [5:0] mpeg_dbg_preroll_cnt_dec;
@@ -288,6 +290,9 @@ module m5_tar_framefile_tb;
         .mpeg_preroll_load_dec    (mpeg_preroll_load_dec),
         .mpeg_preroll_cnt_dec     (mpeg_preroll_cnt_dec),
         .mpeg_fw_pause_dec        (mpeg_fw_pause_dec),
+        .mpeg_disp_quiesce_dec    (mpeg_disp_quiesce_dec),
+        .mpeg_disp_keep_dec       (mpeg_disp_keep_dec),
+        .mpeg_disp_quiesced_dec   (mpeg_disp_quiesced_dec),
         .mpeg_preroll_done_dec    (mpeg_preroll_done_dec),
         .mpeg_preroll_active_dec  (mpeg_preroll_active_dec),
         .mpeg_busy_dec            (mpeg_busy_dec),
@@ -300,7 +305,7 @@ module m5_tar_framefile_tb;
         .ld_playing               (1'b1),
         .pause_cpu                (1'b0),
         .fb_seek_hold             (fb_seek_hold),
-        .game_mod                 (8'd4), // Dragon's Lair II
+        .game_mod                 (8'd4), .ld_squelch(3'b000), .ld_dbg_op(32'd0), .ld_dbg_host(32'd0), // Dragon's Lair II
         .ch_en                    (2'b11),
         .video_ready              (video_ready),
         .disc_2997                (),
@@ -402,6 +407,9 @@ module m5_tar_framefile_tb;
         .freeze_wd              (1'b0),
         .vbuf_flush             (mpeg_vbuf_flush_dec),
         .soft_flush             (mpeg_soft_flush_dec),
+        .disp_quiesce           (mpeg_disp_quiesce_dec),
+        .disp_keep              (mpeg_disp_keep_dec),
+        .disp_quiesced          (mpeg_disp_quiesced_dec),
         .preroll_load           (mpeg_preroll_load_dec),
         .preroll_cnt_in         (mpeg_preroll_cnt_dec),
         .preroll_active         (mpeg_preroll_active_dec),

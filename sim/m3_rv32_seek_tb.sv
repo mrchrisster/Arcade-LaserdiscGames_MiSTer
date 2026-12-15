@@ -243,6 +243,8 @@ module m3_rv32_seek_tb;
     wire        dma_busy, dma_eof;
 
     wire        mpeg_soft_flush_dec, mpeg_vbuf_flush_dec, mpeg_preroll_load_dec, mpeg_fw_pause_dec;
+
+    wire        mpeg_disp_quiesce_dec, mpeg_disp_keep_dec, mpeg_disp_quiesced_dec;
     wire  [5:0] mpeg_preroll_cnt_dec;
     wire        mpeg_preroll_done_dec, mpeg_preroll_active_dec, mpeg_busy_dec, mpeg_video_live_dec;
     wire  [5:0] mpeg_dbg_preroll_cnt_dec;
@@ -320,6 +322,9 @@ module m3_rv32_seek_tb;
         .mpeg_preroll_load_dec    (mpeg_preroll_load_dec),
         .mpeg_preroll_cnt_dec     (mpeg_preroll_cnt_dec),
         .mpeg_fw_pause_dec        (mpeg_fw_pause_dec),
+        .mpeg_disp_quiesce_dec    (mpeg_disp_quiesce_dec),
+        .mpeg_disp_keep_dec       (mpeg_disp_keep_dec),
+        .mpeg_disp_quiesced_dec   (mpeg_disp_quiesced_dec),
         .mpeg_preroll_done_dec    (mpeg_preroll_done_dec),
         .mpeg_preroll_active_dec  (mpeg_preroll_active_dec),
         .mpeg_busy_dec            (mpeg_busy_dec),
@@ -333,7 +338,7 @@ module m3_rv32_seek_tb;
         .ld_playing               (1'b1),
         .pause_cpu                (1'b0),
         .fb_seek_hold             (fb_seek_hold),
-        .game_mod                 (8'd0),
+        .game_mod                 (8'd0), .ld_squelch(3'b000), .ld_dbg_op(32'd0), .ld_dbg_host(32'd0),
         .ch_en                    (2'b11),
 
         .video_ready              (video_ready),
@@ -439,6 +444,9 @@ module m3_rv32_seek_tb;
         .freeze_wd              (1'b0),
         .vbuf_flush             (mpeg_vbuf_flush_dec),
         .soft_flush             (mpeg_soft_flush_dec),
+        .disp_quiesce           (mpeg_disp_quiesce_dec),
+        .disp_keep              (mpeg_disp_keep_dec),
+        .disp_quiesced          (mpeg_disp_quiesced_dec),
         .preroll_load           (mpeg_preroll_load_dec),
         .preroll_cnt_in         (mpeg_preroll_cnt_dec),
         .preroll_active         (mpeg_preroll_active_dec),
@@ -574,6 +582,120 @@ module m3_rv32_seek_tb;
     end
 
     // -------------------------------------------------------------------------
+    // Seek-window picture log: for every output frame shown while a seek is in progress
+    // (seek edge .. video_ready), the barcode it carries, or BLANK if nothing was drawn.
+    // A held previous picture is the goal; BLANK frames are the seek "black flash".
+    // -------------------------------------------------------------------------
+    reg         sw_active = 1'b0;
+    reg         sw_landed_once = 1'b0;
+    integer     sw_blank = 0, sw_frames = 0;
+    integer     sw_lit, sw_y [0:3], sw_b [0:3];
+    reg         sw_prev_vb = 1'b1;
+    integer     swi;
+    reg   [3:0] sw_code;
+    reg         sw_code_ok;
+    always @(posedge dot_clk) begin
+        sw_prev_vb <= mpeg_vb_al;
+        if (sw_prev_vb && !mpeg_vb_al) begin
+            sw_lit = 0;
+            for (swi = 0; swi < 4; swi = swi + 1) begin sw_y[swi] = 0; sw_b[swi] = 0; end
+        end else if (!sw_prev_vb && mpeg_vb_al) begin
+            if (sw_active) begin
+                sw_code_ok = 1'b1;
+                for (swi = 0; swi < 4; swi = swi + 1) begin
+                    if (sw_y[swi] > 400 && sw_b[swi] == 0) sw_code[3 - swi] = 1'b1;
+                    else if (sw_b[swi] > 400 && sw_y[swi] == 0) sw_code[3 - swi] = 1'b0;
+                    else sw_code_ok = 1'b0;
+                end
+                sw_frames = sw_frames + 1;
+                if (sw_lit == 0) begin
+                    if (sw_landed_once) sw_blank = sw_blank + 1;
+                    $display("[M3-SW] t=%0t frame during seek: BLANK", $time);
+                end else if (sw_code_ok)
+                    $display("[M3-SW] t=%0t frame during seek: barcode %04b (%0d lit px)", $time, sw_code, sw_lit);
+                else
+                    $display("[M3-SW] t=%0t frame during seek: MIXED/partial (%0d lit px) pq_uf=%0d", $time, sw_lit, pq_uf);
+            end
+        end else if (!mpeg_vb_al && !mpeg_hb_al && mpeg_pixel_en) begin
+            if (mpeg_r > 8'd40 || mpeg_g > 8'd40 || mpeg_b > 8'd40) sw_lit = sw_lit + 1;
+            for (swi = 0; swi < 4; swi = swi + 1)
+                if (mpeg_v_pos_al >= 12'd8 && mpeg_v_pos_al < 12'd24 && mpeg_h_pos_al >= 16 + swi * 64 && mpeg_h_pos_al < 48 + swi * 64) begin
+                    if (mpeg_r > 8'd160 && mpeg_g > 8'd160 && mpeg_b < 8'd90) sw_y[swi] = sw_y[swi] + 1;
+                    else if (mpeg_b > 8'd160 && mpeg_r < 8'd90 && mpeg_g < 8'd90) sw_b[swi] = sw_b[swi] + 1;
+                end
+        end
+    end
+
+    // Seek-hold event log
+    reg q_q = 0, k_q = 0, sf_q = 0, pd_q = 0;
+    always @(posedge clk_dec) begin
+        q_q <= mpeg_disp_quiesce_dec; k_q <= mpeg_disp_keep_dec;
+        if (mpeg_disp_quiesce_dec != q_q) $display("[M3-EV] t=%0t quiesce=%0d", $time, mpeg_disp_quiesce_dec);
+        if (mpeg_disp_keep_dec != k_q)    $display("[M3-EV] t=%0t keep=%0d", $time, mpeg_disp_keep_dec);
+        if (mpeg_soft_flush_dec)          $display("[M3-EV] t=%0t soft_flush", $time);
+        pd_q <= mpeg_preroll_done_dec;
+        if (mpeg_preroll_done_dec && !pd_q) $display("[M3-EV] t=%0t preroll_done", $time);
+    end
+    // Display pickups and scan starts (debug)
+    always @(posedge clk_dec) begin
+        if (u_mpeg2.resample.resample_addrgen.state == 4'h0 && u_mpeg2.resample.resample_addrgen.pickup_go)
+            $display("[M3-RA] t=%0t PICKUP slot %0d (was %0d)", $time,
+                     u_mpeg2.resample.resample_addrgen.output_frame, u_mpeg2.resample.resample_addrgen.output_frame_sav);
+        if (u_mpeg2.resample.resample_addrgen.state == 4'h1 && u_mpeg2.resample.resample_addrgen.next != 4'h2)
+            $display("[M3-RA] t=%0t scan slot %0d image %0d", $time,
+                     u_mpeg2.resample.resample_addrgen.output_frame_sav, u_mpeg2.resample.resample_addrgen.image_0);
+    end
+    always @(posedge video_ready) $display("[M3-EV] t=%0t video_ready", $time);
+    // Display read addresses by slot, per frame (debug)
+    integer rd_slot_seen [0:7];
+    integer rsi;
+    reg [21:0] ra_addr;
+    always @(posedge u_mpeg2.framestore.clk)
+        if (u_mpeg2.disp_rd_addr_valid) begin
+            ra_addr = u_mpeg2.disp_rd_addr;
+            rsi = (ra_addr < 22'h18000) ? 0 : (ra_addr < 22'h30000) ? 1 : (ra_addr < 22'h48000) ? 2 :
+                  (ra_addr < 22'h60000) ? 3 : (ra_addr < 22'h78000) ? 5 : 7;
+            rd_slot_seen[rsi] = rd_slot_seen[rsi] + 1;
+        end
+    always @(negedge mpeg_vb_al) begin
+        if (sw_active) $display("[M3-RD] t=%0t display reads since last frame: s0=%0d s1=%0d s2=%0d s3=%0d s5=%0d",
+                                $time, rd_slot_seen[0], rd_slot_seen[1], rd_slot_seen[2], rd_slot_seen[3], rd_slot_seen[5]);
+        for (rsi = 0; rsi < 8; rsi = rsi + 1) rd_slot_seen[rsi] = 0;
+    end
+    initial for (rsi = 0; rsi < 8; rsi = rsi + 1) rd_slot_seen[rsi] = 0;
+
+    // Pixel-queue underflows and display-state changes during seeks (debug)
+    integer pq_uf = 0;
+    reg [3:0] ra_prev = 0;
+    always @(posedge dot_clk) if (u_mpeg2.pixel_rd_underflow_pqueue) pq_uf = pq_uf + 1;
+    always @(posedge clk_dec) begin
+        ra_prev <= u_mpeg2.resample.resample_addrgen.state;
+        if (sw_active && (u_mpeg2.resample.resample_addrgen.state != ra_prev) &&
+            ((u_mpeg2.resample.resample_addrgen.state == 4'h0) || (ra_prev == 4'h0) ||
+             (u_mpeg2.resample.resample_addrgen.state == 4'h2) || (u_mpeg2.resample.resample_addrgen.state == 4'h1)))
+            $display("[M3-ST] t=%0t ra %0d->%0d pq_uf=%0d", $time, ra_prev, u_mpeg2.resample.resample_addrgen.state, pq_uf);
+    end
+    // Writes into each frame slot's luma (debug): slot = which 0x18000-word frame region
+    integer wr_slot_cnt [0:7];
+    integer wsi;
+    reg [21:0] wa; integer cur_ws, last_ws = -1;
+    initial for (wsi = 0; wsi < 8; wsi = wsi + 1) wr_slot_cnt[wsi] = 0;
+    always @(posedge u_mpeg2.framestore.clk) begin
+        if (u_mpeg2.framestore.mem_req_wr_en && u_mpeg2.framestore.mem_req_wr_cmd == 2'b11) begin
+            wa = u_mpeg2.framestore.mem_req_wr_addr;
+            cur_ws = (wa < 22'h18000) ? 0 : (wa < 22'h30000) ? 1 : (wa < 22'h48000) ? 2 : (wa < 22'h60000) ? 3 :
+                     (wa < 22'h78000) ? 5 : 7;
+            if (cur_ws != last_ws) $display("[M3-WR] t=%0t writes now into slot %0d (addr %h)", $time, cur_ws, wa);
+            last_ws = cur_ws;
+        end
+    end
+    reg qd_q = 0;
+    always @(posedge clk_dec) begin
+        qd_q <= mpeg_disp_quiesced_dec;
+        if (mpeg_disp_quiesced_dec && !qd_q) $display("[M3-EV] t=%0t quiesced", $time);
+    end
+
+    // -------------------------------------------------------------------------
     // Helper Tasks
     // -------------------------------------------------------------------------
     task write_mpeg_reg(input [3:0] addr, input [31:0] data);
@@ -606,6 +728,7 @@ module m3_rv32_seek_tb;
             @(posedge clk_core);
             ld_seek_target <= target_frame + DL_LEADER;   // ldp_transport: target is valid with search_cmd_o
             fb_seek_edge  <= 1'b1;
+            sw_active     <= 1'b1;
             fb_seek_hold  <= 1'b1;
             @(posedge clk_core);
             fb_seek_edge  <= 1'b0;
@@ -625,6 +748,8 @@ module m3_rv32_seek_tb;
                 $finish;
             end
 
+            sw_active      <= 1'b0;
+            sw_landed_once <= 1'b1;
             // Wait 10 cycles for dbg_scratch update right after LD_CTRL = SET_VRDY
             repeat (20) @(posedge clk_core);
             exp_scratch = {8'h6B, exp_skip, 1'b0, target_frame + DL_LEADER};
@@ -637,6 +762,10 @@ module m3_rv32_seek_tb;
             end
 
             // Capture 1 clean active frame while paused (fb_seek_hold still 1) and verify barcode!
+            // Seek hold: the display re-scans the held picture until the landing, and in this
+            // tiny 256x32 raster the pixel FIFOs hold most of a frame, so the landing picture
+            // reaches the screen one frame after video_ready. Skip one frame first.
+            @(posedge mpeg_vb_al); @(negedge mpeg_vb_al); @(posedge mpeg_vb_al);
             cap_enable <= 1'b1;
             wait_cyc = 0;
             while (!cap_done && wait_cyc < 200000) begin
@@ -739,6 +868,7 @@ module m3_rv32_seek_tb;
         run_rv32_seek(2, 17'd13, 6'd3); // Mid-file LBA=2 + off=170 B-frame
         run_rv32_seek(3, 17'd0,  6'd0); // Frame 0 I-frame (skip=0)
 
+        $display("[M3-SW] frames shown during seeks: %0d, blank after the first landing: %0d", sw_frames, sw_blank);
         if (xz_errors != 0) begin
             $display("FAIL: Observed %0d X/Z pixel errors!", xz_errors);
             fail_cnt = fail_cnt + 1;

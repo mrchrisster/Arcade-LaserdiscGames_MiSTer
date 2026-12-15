@@ -75,6 +75,8 @@ module m7_overlay_tb;
         end
     end
 
+    reg nv_dl = 0, nv_ul = 0, nv_wr = 0; reg [24:0] nv_addr = 0; reg [7:0] nv_dout = 0; wire [7:0] nv_din;
+    integer nvi; reg [31:0] nv_word; integer nv_errs = 0;
     wire [31:0] dbg_scratch;
     rv32_subsys #(.FW_HEX("sim/m7_overlay/m7_rom.hex"), .CORE_CLK_HZ(80_000_000)) u_rv32 (
         .clk_core(clk_core), .clk_rv(clk_rv), .reset(reset), .clk_dec(clk_dec), .mpeg_rst_n(~reset),
@@ -92,8 +94,10 @@ module m7_overlay_tb;
         .mpeg_fw_pause_dec(), .mpeg_preroll_done_dec(1'b0), .mpeg_preroll_active_dec(1'b0),
         .mpeg_busy_dec(1'b0), .mpeg_video_live_dec(1'b0), .mpeg_dbg_preroll_cnt_dec(6'd0),
         .ld_curr_frame(17'd0), .ld_seek_target(17'd0), .ld_leader_ovr(17'd0), .fb_seek_edge(1'b0),
-        .ld_playing(1'b0), .pause_cpu(1'b0), .fb_seek_hold(1'b0), .game_mod(8'd12), .ch_en(2'b11),
+        .ld_playing(1'b0), .pause_cpu(1'b0), .fb_seek_hold(1'b0), .game_mod(8'd12), .ld_squelch(3'b000), .ld_dbg_op(32'd0), .ld_dbg_host(32'd0), .ch_en(2'b11),
         .clip_end(), .singe_pos(32'd0), .singe_btn(32'd0), .singe_ana(32'd0),
+        .nv_ioctl_download(nv_dl), .nv_ioctl_upload(nv_ul), .nv_ioctl_index(8'd4), .nv_ioctl_addr(nv_addr),
+        .nv_ioctl_dout(nv_dout), .nv_ioctl_wr(nv_wr), .nv_ioctl_din(nv_din), .nv_upload_req(),
         .ovl_hraw(hraw), .ovl_ce_pix(ce_pix), .ovl_sy(sy), .ovl_sy_nx(sy_nx),
         .singe_ovl_rgb(o_rgb), .singe_ovl_opaque(o_opaque),
         .ldx_act(), .ldx_op(), .ldx_arg(),
@@ -144,10 +148,17 @@ module m7_overlay_tb;
         checked[0] = 0; checked[1] = 0;
         for (n = 0; n < 12; n = n + 1) list[n] = (n < 8) ? n : 92 + n;
         if (!$value$plusargs("LAT=%d", LAT)) LAT = 20;
+        // MiSTer Main loading the .nvm through ioctl index 4 (bytes 0x10..0x1F)
+        nv_dl = 1;
+        for (nvi = 0; nvi < 16; nvi = nvi + 1) begin
+            @(posedge clk_core); nv_addr <= nvi; nv_dout <= 8'h10 + nvi; nv_wr <= 1;
+            @(posedge clk_core); nv_wr <= 0;
+        end
+        @(posedge clk_core); nv_dl = 0;
         #200 reset = 0;
         wait (dbg_scratch == 32'hA1100000);
         fr = 0;
-        while (dbg_scratch[31:16] != 16'h600D && dbg_scratch[31:16] != 16'hBAD1) begin
+        while (dbg_scratch[31:16] != 16'h600D && dbg_scratch[31:16] != 16'hBAD1 && dbg_scratch[31:16] != 16'hBAD3) begin
             // "vblank": the first line is requested a few times, then the visible lines.
             // Even frames sweep each line once (480i / 240p), odd frames twice (480p).
             sweep(8'd0, 8'd1, 0); sweep(8'd0, 8'd1, 0); sweep(8'd0, 8'd1, 0);
@@ -157,6 +168,20 @@ module m7_overlay_tb;
             end
             fr = fr + 1;
         end
+        // MiSTer Main reading the save back (upload): bytes 4..7 and 4092..4095
+        nv_ul = 1;
+        for (nvi = 0; nvi < 8; nvi = nvi + 1) begin
+            @(posedge clk_core); nv_addr <= (nvi < 4) ? 4 + nvi : 4092 + nvi - 4;
+            @(posedge clk_core); @(posedge clk_core); @(posedge clk_core);
+            nv_word = (nvi < 4) ? 32'hCAFEF00D : 32'h55AA55AA;
+            if (nv_din !== nv_word[(nvi % 4) * 8 +: 8]) begin
+                nv_errs = nv_errs + 1;
+                $display("[M7] NVRAM upload byte %0d: got %h exp %h", nv_addr, nv_din, nv_word[(nvi % 4) * 8 +: 8]);
+            end
+        end
+        nv_ul = 0;
+        $display("[M7] NVRAM: load via ioctl, CPU read/write, upload read-back: %0d errors", nv_errs);
+        if (nv_errs) errs = errs + 1;
         $display("[M7] LAT=%0d dbg=%08h frames=%0d fetches=%0d checked A=%0d B=%0d opaque pixels=%0d errors=%0d",
                  LAT, dbg_scratch, fr, fetches, checked[0], checked[1], nontrans, errs);
         if (dbg_scratch[31:16] == 16'h600D && errs == 0 && checked[0] > 20 && checked[1] > 20 && nontrans > 1000)
