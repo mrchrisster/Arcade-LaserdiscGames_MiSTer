@@ -54,6 +54,8 @@ module Mach3
 
     // ---- laserdisc ----
     output               ld_blip,         // 1-cyc pulse per bit boundary -> ldp_pr8210
+    output reg           ld_cmd_stb,      // 1-cyc: a byte was written to the LD command register
+    output reg     [7:0] ld_cmd_byte,     //   ... this byte (ldp_pr8210 decodes it whole)
     input         [16:0] ld_frame,        // transport curr_frame
     input                ld_video_active, // disc producing a picture
     output               ld_overlay_en,   // genlock: 1 = show the disc picture
@@ -321,6 +323,17 @@ module Mach3
         end
     end
     assign ld_blip = ld_blip_r;
+
+    // The byte itself, for ldp_pr8210's whole-word input. The blips above framed badly: the
+    // game sends each command twice and then a zero with no gap longer than the decoder's
+    // timeout, so the 12-blip frames ran into each other, the 10-bit words drifted off their
+    // framing and nearly every command was lost (searches all landed on frame 1). Daphne
+    // passes the written byte straight to the player; so does this. The serialiser still
+    // times the ready bit the game polls.
+    always @(posedge core_clk) begin
+        ld_cmd_stb <= ld_cmd_wr;
+        if (ld_cmd_wr) ld_cmd_byte <= req_wdata;
+    end
 
     //--------------------------------------------------- LD readback ---------
     // 5805/5806 return the low and middle BCD digit pairs of the disc frame;

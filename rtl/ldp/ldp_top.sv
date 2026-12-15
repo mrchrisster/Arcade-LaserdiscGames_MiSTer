@@ -235,6 +235,7 @@ module ldp_top
     ldp_pr8210 #(.CLK_HZ(CLK_HZ), .BIT_ONE_US(BIT_ONE_US), .BIT_ONE_US_ALT(BIT_ONE_US_555)) u_pr8210 (
         .clk(clk), .reset_n(reset_n), .pause(pause), .sel(sel_pr8210), .alt_bit(pr8210_555),
         .blip(blip),
+        .word_in_stb(cmd_stb & pr8210_555), .word_in(cmd_byte),   // M.A.C.H. 3: whole bytes
         .cmd_action(act_pr82), .cmd_op(op_pr82), .cmd_arg(arg_pr82),
         .mode(mode),
         .frame_valid(fvalid_pr82), .dbg_word(word_pr82)

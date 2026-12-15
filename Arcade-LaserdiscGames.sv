@@ -1514,6 +1514,8 @@ wire signed [15:0] audio_l_m3 = 16'sd0, audio_r_m3 = 16'sd0;
 wire        [16:0] ld_frame_m3;
 wire               seek_pulse_m3, play_end_m3, ld_playing_m3;
 wire               m3_blip, m3_overlay_en, m3_bg_pri, m3_sprbank, m3_video_en;
+wire               m3_ld_cmd_stb;   // byte written to the LD command register (whole-word PR-8210 input)
+wire         [7:0] m3_ld_cmd_byte;
 wire        [11:0] m3_vram_a, m3_chram_a;
 wire         [7:0] m3_vram_d, m3_spram_a, m3_spram_d;
 wire               m3_pal_we;
@@ -1539,7 +1541,7 @@ Mach3 #(.CLK_HZ(CORE_CLK_HZ)) mach3_inst
     .track_h(8'hFF), .track_v(8'hFF),     // trackball unused by all three games
     .ioctl_addr(ioctl_addr), .ioctl_data(ioctl_dout),
     .ioctl_wr(ioctl_wr), .ioctl_index(ioctl_index),
-    .ld_blip(m3_blip), .ld_frame(ld_frame_m3),
+    .ld_blip(m3_blip), .ld_cmd_stb(m3_ld_cmd_stb), .ld_cmd_byte(m3_ld_cmd_byte), .ld_frame(ld_frame_m3),
     .ld_video_active(~fb_seek_hold),      // no picture while the seek holds the framebuffer
     .ld_overlay_en(m3_overlay_en),
     .bg_priority(m3_bg_pri), .spritebank(m3_sprbank), .video_en(m3_video_en),
@@ -1580,8 +1582,9 @@ mach3_video mach3_gfx
 // Mach 3's player is the shared ldp_0, as a PR-8210 driven by Gottlieb's 555 (1497 us bit boundary).
 assign m3_ldp_0_i.player_sel = 4'd2;                       // PLAYER_PR8210
 assign m3_ldp_0_i.pr8210_555 = 1'b1;
-assign m3_ldp_0_i.cmd_stb = 1'b0;  assign m3_ldp_0_i.cmd_byte = 8'd0;
-assign m3_ldp_0_i.blip = m3_blip;  assign m3_ldp_0_i.tx_pop = 1'b0;
+assign m3_ldp_0_i.cmd_stb = m3_ld_cmd_stb;  assign m3_ldp_0_i.cmd_byte = m3_ld_cmd_byte;
+assign m3_ldp_0_i.blip = 1'b0;     // decoded from whole bytes instead (m3_ld_cmd_*), see Mach3.sv
+assign m3_ldp_0_i.tx_pop = 1'b0;
 assign m3_ldp_0_i.pause = pause_cpu;  assign m3_ldp_0_i.disc_hold = fb_seek_hold;
 assign m3_ldp_0_i.post_seek_frames = post_seek_eff;  assign m3_ldp_0_i.disc_2997 = disc_2997_w;
 assign m3_ldp_0_i.park_frame = ld_leader_w;  assign m3_ldp_0_i.status_rd = 1'b0;
@@ -1833,7 +1836,10 @@ wire        rv_ddr2_dout_ready, rv_ddr2_busy;
 
 ram2_arbiter u_ram2_arb (
     .clk_rv           (CLK_RV),
-    .reset            (reset),
+    .reset            (RESET | status[0] | buttons[1]),   // NOT on ioctl_download: GP World's sprite ROM is
+                                                     // written THROUGH this arbiter during the download, and
+                                                     // held in reset it never acked, so gpw_spr_mem kept
+                                                     // ioctl_wait high and the MiSTer hung on the ROM load
 
     .rv_addr          (rv_ddr2_addr),
     .rv_burstcnt      (rv_ddr2_burstcnt),
