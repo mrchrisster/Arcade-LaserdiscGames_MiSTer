@@ -955,8 +955,13 @@ void singe_main(const struct singe_hal *hal)
          * the picture the player is aiming at. */
         int32_t f = (int32_t)H->disc_frame();
         if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 &&
-            f > last_frame + 1 && f - last_frame <= 8 && has_fn("onOverlayUpdate")) {
-            for (int32_t g = last_frame + 1; g < f && disc_cmds == last_cmds; g++) {
+            f > last_frame + 1 && f - last_frame <= 8) {
+            /* has_fn() pushes the function and call_cb() consumes it, so look it up once PER
+             * call. Pushed once for the whole loop, a catch-up of two or more frames called
+             * whatever was below it on the Lua stack and unbalanced it until the stack ran
+             * into the next heap block ("attempt to call a nil value", hardware only: the PC
+             * harness never falls behind the disc). */
+            for (int32_t g = last_frame + 1; g < f && disc_cmds == last_cmds && has_fn("onOverlayUpdate"); g++) {
                 frame_override = g;
                 ovl_fresh = 0;
                 int dummy = 1;

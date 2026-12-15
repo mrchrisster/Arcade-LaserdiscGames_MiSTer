@@ -4,7 +4,7 @@ Working notes from 14–15 December 2026, branch `blackfix`. They cover:
 
 1. why every seek showed a black frame, and the two designs tried to remove it;
 2. the design that shipped to `blackfix` (commit `2b02ecd`): a seek without a decoder reset;
-3. the open Singe crash that appears when a save file exists;
+3. the Singe crash that looked tied to save files (found: the frame catch-up loop);
 4. smaller findings from the same sessions (Thayer's Quest frame file, timing, saves, tooling).
 
 Status at the time of writing is in [section 8](#8-status).
@@ -133,61 +133,61 @@ Office MiSTer:
 - User report on approach A's core at home: no black frames. Approach B has not yet been
   judged by eye on a real display.
 
-## 4. Open: Singe engine crash when a save file exists
+## 4. Solved: Singe engine crash (looked save-related; was the frame catch-up)
 
-**Symptom.** With `config/nvram/<launcher name>.nvm` present and valid, Mad Dog's Singe
-engine stops with a Lua error:
+**Symptom.** Mad Dog's Singe engine stopped on the MiSTer with Lua errors such as:
 
-- `error in onInputPressed: maddog.singe:-1: attempt to call a number value` (on the
-  options key), or
-- `error in onOverlayUpdate: attempt to call a nil value`, about 3 seconds after the game
-  starts with no input (seen with the debug engine builds).
+- `error in onOverlayUpdate: attempt to call a nil value`, or
+- `error in onInputPressed: attempt to call a number value`.
 
-`onInputPressed` in Mad Dog calls nothing, so the message cannot be a real script error.
-With the save file moved aside, the same core and game run normally.
+It happened on the options key, a few seconds into the intro, or during the tutorial (the
+home report: "two bottles work, the next scenes play on their own, then black"). It looked
+tied to the save file, because the save load shifted the timing, but that was coincidence.
 
-**Facts established.**
+**Cause.** `fw/singe/singe_engine.c`, the frame catch-up loop added in `9dc867a`:
+
+```c
+if (... && f - last_frame <= 8 && has_fn("onOverlayUpdate")) {   // pushes the function ONCE
+    for (g = last_frame + 1; g < f && ...; g++)
+        if (call_cb("onOverlayUpdate", 0, &dummy)) return;        // each call consumes one
+```
+
+`has_fn()` pushes the global onto the Lua stack and `call_cb()` consumes it. When the engine
+fell two or more disc frames behind, the second and later calls had no function under them.
+Lua called whatever was on the stack, and the stack stayed unbalanced until it grew into the
+next heap block.
+
+The heap check showed that block's header overwritten with `{pointer, 6}` pairs: Lua stack
+values of type function. The PC harness steps frames exactly, so it never falls behind and
+never ran into this.
+
+**Fix.** Look the callback up once per call, inside the loop
+(`for (...; g < f && disc_cmds == last_cmds && has_fn("onOverlayUpdate"); g++)`).
+
+Verified on the office MiSTer with the save file and the committed core
+(`LaserdiscGames_20261215a.rbf`):
+
+- the options menu opens;
+- a game starts and plays;
+- no errors after 3,400 frames;
+- with the debug checks still in (constant catch-up), it also ran clean.
+
+**How it was found.** Each check was added to the engine temporarily; none of them stayed.
 
 | Check | Result |
 |---|---|
-| PC harness, same tar, same save file, same key | Works |
-| Save file contents | Valid: `SGS1`, 255 bytes, `maddog.cfg` identical to the tar's default |
-| All 24 script files as loaded from SD (FNV checksum, PC vs MiSTer) | Identical |
-| Compiled code of all 104 global Lua functions, re-hashed every second | Never changes |
-| Heap block chain, walked four times per frame | Never fails |
-| Saves-only core (no seek changes) with the save file | Crashes the same way |
-| CLK_CORE (RV32, 80 MHz) setup slack in the test build | Positive |
-| Error traceback | 12+ levels of `[C]` frames only, no Lua frame |
+| Script checksums, MiSTer vs PC | Identical (rules out SD corruption) |
+| Function fingerprints, re-hashed every second | Never changed |
+| Heap walk at every phase of the frame loop | Finally caught the overwrite |
+| Error handler logging function addresses | Showed a callback started with no function on the stack |
+| A build keeping the save download out of the core's reset | Refuted that theory |
+| Harness runs with the heap pre-filled with garbage | Still clean |
 
-So it is not the seek work, not script loading, and not gross heap or bytecode corruption.
-It needs a valid save area on hardware.
+The crash point was deterministic for a given engine build (always frame 92), which pointed
+away from random hardware corruption.
 
-**Also ruled out by reading the code:** the HAL's `h_save_load` copy is bounds-checked; the
-save window's read path (`nv_rd_q`, `mmio_rdata`); MMIO reads with side effects (only the
-button latch at `0x430`); DDR region overlaps (decoder `0x30000000..`, RV32 `0x31000000..`,
-separate ram1/ram2 ports).
-
-**Current theory (unconfirmed).** MiSTer sends the save file as a separate download
-(ioctl index 4) after the ROMs. `reset` in `Arcade-LaserdiscGames.sv` included
-`ioctl_download` for every index, so the RV32 boots, is reset by the save download, and
-boots again. A build with
-
-```
-wire reset = RESET | status[0] | buttons[1] | (ioctl_download & (ioctl_index != 8'd4)) | ldv_model_rst;
-```
-
-was started to test this. If the crash persists, the next step is to compare engine state
-between a with-save and a without-save boot on hardware (Lua registry and globals table
-hashes at "loaded", and the `save_buf` contents as the engine sees them).
-
-**Debug code currently in the working tree, not committed:**
-
-- `fw/singe/singe_engine.c`: `ck` (script checksums), `ic_*` (function fingerprints),
-  `heap_check` (heap walk), and a fuller `err_where` traceback. Remove or keep behind a
-  switch before release; the checks cost frame time.
-- `fw/singe/host/host_main.c`: `SERVICE_AT=<seconds>` presses the service switch (committed
-  in `63aa1cd`).
-- `releases/scripts/singe_engine.bin` is built from the debug engine.
+Harness option kept: `HEAP_FILL=<byte>` fills the PC harness's heap before the engine
+starts (`fw/singe/host/host_main.c`), since the hardware heap is not zeroed.
 
 ## 5. Saves
 
@@ -274,10 +274,8 @@ quits at once. Enter and Space are not handled.
 
 - `blackfix` at `2b02ecd` (pushed): flush-only seek, saves, click latch, traces, test core
   `LaserdiscGames_20261215a.rbf`. `main` is unchanged.
-- Not committed: the engine debug code, the debug `singe_engine.bin`, and the reset change
-  for the save download (build in progress when this was written).
+- The Singe crash fix (engine catch-up loop) is committed with a rebuilt `singe_engine.bin`.
 - To do:
-  1. Confirm or refute the save-download reset theory; fix the Singe crash.
   2. Judge approach B on a real display (black frame gone, no torn field).
   3. Re-test the Mad Dog tutorial with real aiming on the home MiSTer.
   4. Remove approach A's unused keep/quiesce logic once approach B is accepted.

@@ -207,6 +207,7 @@ int main(int argc, char **argv)
     hal.save_load = h_save_load; hal.save_store = h_save_store;
     hal.heap_size = 12u << 20;
     hal.heap = malloc(hal.heap_size);
+    { const char *f = getenv("HEAP_FILL"); if (f && hal.heap) memset(hal.heap, (int)strtol(f, NULL, 0), hal.heap_size); }   /* HW heap is not zeroed */
     singe_main(&hal);
     fprintf(logf, "singe_main returned\n");
     fclose(logf);
