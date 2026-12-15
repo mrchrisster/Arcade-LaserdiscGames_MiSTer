@@ -324,6 +324,15 @@ module Mach3
     end
     assign ld_blip = ld_blip_r;
 
+    // A PR-8210 blanks its video while it searches; the games' disc self-tests look for
+    // that. Our seeks take 20-170 ms, so as Daphne (MACH3_SEARCH_PERIOD) the board reports
+    // the signal lost for 60 display frames after every search command (byte & 0x1F = 0x1A).
+    reg [5:0] ld_sig_loss;
+    always @(posedge core_clk)
+        if (!reset_n)                                    ld_sig_loss <= 6'd0;
+        else if (ld_cmd_wr && req_wdata[4:0] == 5'h1A)   ld_sig_loss <= 6'd60;
+        else if (nmi_pulse && ld_sig_loss != 6'd0)       ld_sig_loss <= ld_sig_loss - 6'd1;
+
     // The byte itself, for ldp_pr8210's whole-word input. The blips above framed badly: the
     // game sends each command twice and then a zero with no gap longer than the decoder's
     // timeout, so the 12-blip frames ran into each other, the 10-bit words drifted off their
@@ -386,8 +395,8 @@ module Mach3
 
     // As Daphne's mach3.cpp: "audio clock lost" before the target-data area (frame 53*44) and
     // while searching; "disc ready" only with a picture AND a frame number (0 = player busy).
-    wire       ld_no_audio  = (ld_frame < 17'd2332) | ~ld_video_active;
-    wire       ld_disc_rdy  = ld_video_active & (ld_frame != 17'd0);
+    wire       ld_no_audio  = (ld_frame < 17'd2332) | ~ld_video_active | (ld_sig_loss != 6'd0);
+    wire       ld_disc_rdy  = ld_video_active & (ld_frame != 17'd0) & (ld_sig_loss == 6'd0);
     wire [7:0] ld_status = {ld_no_audio,          // b7 audio clock lost
                             1'b0,                 // b6 audio clock
                             ld_disc_rdy,          // b5 disc ready
