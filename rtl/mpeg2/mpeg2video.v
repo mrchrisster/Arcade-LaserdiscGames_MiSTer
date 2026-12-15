@@ -1107,7 +1107,12 @@ module mpeg2video #(
    * its slot can only be reused by a later picture, whose writes come after its own in recon
    * order, so releasing it before its writes drain is safe. */
   wire       do_stale_skip  = sync_rst && stale_out && ~preroll_ack_wait;
-  wire       do_picbuf_skip = sync_rst && (preroll_cnt != 6'd0) && output_frame_valid && ~stale_out && ~preroll_ack_wait && recon_drained;
+  /* No recon_drained for a skip either (it guards the LANDING: a just-landed B picture's last rows
+   * must be written before resample scans them, docs/AI_ARCHITECTURE_AND_DECISIONS.md 4.A). A
+   * skipped picture is never shown, and after a flush-only seek reconstruction can stay non-idle
+   * until the vld moves on, which waits for this very skip: a hardware deadlock (preroll timeout
+   * with out_valid, out_fresh, ~recon_idle, wait_state). preroll_landing_allow keeps the check. */
+  wire       do_picbuf_skip = sync_rst && (preroll_cnt != 6'd0) && output_frame_valid && ~stale_out && ~preroll_ack_wait;
   wire       do_vld_skip    = sync_rst && (preroll_cnt != 6'd0) && vld_realign_drop;
   wire [1:0] preroll_step   = (do_picbuf_skip && do_vld_skip) ? 2'd2 :
                               (do_picbuf_skip || do_vld_skip) ? 2'd1 : 2'd0;
