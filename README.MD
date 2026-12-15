@@ -158,6 +158,14 @@ Aim with any of:
 
 In the options menu (Mad Dog: aim at a line and fire to change it, Reload to leave), **"Reload: On Borders"** lets a lightgun reload by aiming off screen.
 
+**Playing with a real lightgun (GunCon 2, Sinden)? Turn the crosshair off.** Every Singe game has a **Crosshair** setting in its options menu:
+
+1. Press **Y** (or **9** on a keyboard) to open the options menu.
+2. Aim at the **Crosshair** line and fire until it reads **"TRIGGER ACTIVATED"** where the crosshair picture was. That is choice 5, the games' own lightgun mode: no crosshair is drawn. Some games, Crime Patrol for example, flash the screen on each shot instead.
+3. Press **Reload** to leave the menu, then open and close the OSD once so the setting is saved ([see below](#settings-and-high-scores)).
+
+The other four choices are crosshair styles; keep one of those for a mouse or gamepad.
+
 ### Settings and high scores
 
 Each game's option settings and high-score table are kept in `/config/nvram/<launcher name>.nvm`, and loaded again the next time you start the game. MiSTer writes the file when you **open the OSD** (F12 or the menu button), not the moment the game saves. After changing options or setting a high score, open and close the OSD once.
