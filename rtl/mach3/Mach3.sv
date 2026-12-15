@@ -341,7 +341,7 @@ module Mach3
     reg  ld_select;
     reg [3:0] vctrl;
     always @(posedge core_clk) begin
-        if (!reset_n) begin ld_select <= 1'b0; vctrl <= 4'b1100; end
+        if (!reset_n) begin ld_select <= 1'b1; vctrl <= 4'b1100; end   // Daphne: frame decoder selected at power-up
         else begin
             if (req & req_ack & is_memwr & in_io & (io_a == 3'd6))
                 ld_select <= req_wdata[0];
@@ -384,8 +384,13 @@ module Mach3
         end
     end
 
-    wire [7:0] ld_status = {2'b00,                // audio clock lost / break
-                            ld_video_active,      // b5 disc ready
+    // As Daphne's mach3.cpp: "audio clock lost" before the target-data area (frame 53*44) and
+    // while searching; "disc ready" only with a picture AND a frame number (0 = player busy).
+    wire       ld_no_audio  = (ld_frame < 17'd2332) | ~ld_video_active;
+    wire       ld_disc_rdy  = ld_video_active & (ld_frame != 17'd0);
+    wire [7:0] ld_status = {ld_no_audio,          // b7 audio clock lost
+                            1'b0,                 // b6 audio clock
+                            ld_disc_rdy,          // b5 disc ready
                             ld_tx_ready,          // b4 ready for a new command
                             tgt_ready,            // b3 target buffer ready
                             fbcd[18:16]};         // b0-2 frame MSN

@@ -59,7 +59,16 @@ module gpw_spr_mem
     reg        rd_pend;
     reg [17:0] rd_word;
 
+    // A download write that DDR never acknowledges must not hang the MiSTer: ioctl_wait
+    // stalls the HPS until the write is done, so give up after ~1 ms (80k clocks) and drop
+    // the write (the sprite would be wrong, but the load completes and the board can run).
+    reg [16:0] wr_tmo;
+    wire       wr_give_up = busy & ~is_rd & (wr_tmo == 17'd80000);
+
     assign ioctl_wait = ld_pend | (busy & ~is_rd);
+
+    always @(posedge clk)
+        wr_tmo <= (busy & ~is_rd & ~wr_give_up) ? wr_tmo + 17'd1 : 17'd0;
 
     always @(posedge clk) begin
         rd_valid <= 1'b0;
@@ -94,6 +103,10 @@ module gpw_spr_mem
                     busy     <= 1'b1; is_rd <= 1'b1;
                     rd_pend  <= 1'b0;
                 end
+            end else if (wr_give_up) begin
+                busy    <= 1'b0;
+                mem_we  <= 1'b0;
+                mem_req <= mem_ack;              // withdraw the request
             end else if (mem_ack == mem_req) begin
                 busy   <= 1'b0;
                 mem_we <= 1'b0;
