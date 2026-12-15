@@ -127,10 +127,14 @@ static void h_palette(const uint8_t rgb[768]) { memcpy(palette, rgb, 768); }
 static uint32_t cur_buttons;
 static void h_wait(void)
 {
-    /* SKIP=n: every n-th tick the disc moves two frames, as on hardware when an update runs long */
-    static int skip_every = -1;
-    if (skip_every < 0) skip_every = getenv("SKIP") ? atoi(getenv("SKIP")) : 0;
-    if (tick) { if (playing) frame += (skip_every && tick % skip_every == 0) ? 2 : 1; }
+    /* SKIP=n: every n-th tick the disc moves JUMP frames (default 2), as on hardware when an
+     * update runs long (JUMP=10 is the third-of-a-second stall seen in Mad Dog's tutorial) */
+    static int skip_every = -1, jump = 2;
+    if (skip_every < 0) {
+        skip_every = getenv("SKIP") ? atoi(getenv("SKIP")) : 0;
+        if (getenv("JUMP")) jump = atoi(getenv("JUMP"));
+    }
+    if (tick) { if (playing) frame += (skip_every && tick % skip_every == 0) ? jump : 1; }
     tick++;
     if (tick >= limit_ticks) {
         uint32_t used, peak;

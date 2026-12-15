@@ -402,6 +402,7 @@ static int disc_paused_flag;
  * plays to its end and the game stalls on black. So the loop runs one update per frame passed. */
 static uint32_t disc_cmds;
 static int32_t frame_override = -1;
+#define CATCHUP_MAX 60      /* frames: two seconds of disc */
 static uint32_t caught_up;     /* frames caught up so far (host harness statistic) */
 
 /* ============================================================================================
@@ -954,8 +955,14 @@ void singe_main(const struct singe_hal *hal)
          * Runs before input is delivered, so shots are tested against the newest frame,
          * the picture the player is aiming at. */
         int32_t f = (int32_t)H->disc_frame();
+        /* Up to CATCHUP_MAX frames: a single update can stall for a third of a second on
+         * hardware (10 frames seen in Mad Dog's tutorial), and a frame skipped then is a
+         * missed exact-frame test. Longer gaps are logged, not caught up. */
+        if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 && f > last_frame + 8)
+            logf_("singe: disc moved %ld frames in one update (%ld -> %ld)",
+                  (long)(f - last_frame), (long)last_frame, (long)f);
         if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 &&
-            f > last_frame + 1 && f - last_frame <= 8) {
+            f > last_frame + 1 && f - last_frame <= CATCHUP_MAX) {
             /* has_fn() pushes the function and call_cb() consumes it, so look it up once PER
              * call. Pushed once for the whole loop, a catch-up of two or more frames called
              * whatever was below it on the Lua stack and unbalanced it until the stack ran
