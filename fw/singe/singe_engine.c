@@ -949,6 +949,7 @@ void singe_main(const struct singe_hal *hal)
     uint32_t prev_buttons = 0, last_cmds = 0;
     int16_t mx = 0, my = 0, pmx = -1, pmy = -1;
     int32_t last_frame = -1;
+    uint32_t still_passes = 0;
     for (;;) {
         H->wait_frame();
         /* Catch up: one update for each frame the playing disc moved past since the last one.
@@ -958,6 +959,17 @@ void singe_main(const struct singe_hal *hal)
         /* Up to CATCHUP_MAX frames: a single update can stall for a third of a second on
          * hardware (10 frames seen in Mad Dog's tutorial), and a frame skipped then is a
          * missed exact-frame test. Longer gaps are logged, not caught up. */
+        /* Playing with no new command, the frame should only move forward. Log it going back,
+         * or standing still for half a second: an exact-frame test can never fire then. */
+        if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 && f < last_frame)
+            logf_("singe: disc went back %ld frames while playing (%ld -> %ld)",
+                  (long)(last_frame - f), (long)last_frame, (long)f);
+        if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 && f == last_frame) {
+            if (++still_passes == 30)
+                logf_("singe: disc frame stuck at %ld for 30 updates while playing", (long)f);
+        } else {
+            still_passes = 0;
+        }
         if (!disc_paused_flag && disc_cmds == last_cmds && last_frame >= 0 && f > last_frame + 8)
             logf_("singe: disc moved %ld frames in one update (%ld -> %ld)",
                   (long)(f - last_frame), (long)last_frame, (long)f);
