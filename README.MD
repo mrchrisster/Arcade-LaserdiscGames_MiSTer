@@ -94,7 +94,73 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 
 Boards for Astron Belt, Cobra Command, GP World, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
 
-**Singe games (American Laser Games), in progress:** Mad Dog McCree, Mad Dog II, Crime Patrol, Crime Patrol 2: Drug Wars, The Last Bounty Hunter, Space Pirates and Who Shot Johnny Rock? run from their Daphne Singe sets: the core's RV32 runs the game's Lua scripts, drives the disc, draws the crosshair, score and text over the video and mixes the sound effects. Aim with a mouse, a MiSTer lightgun (GunCon 2, Sinden, Wiimote: they arrive as the left analog stick) or the D-pad; Fire, Reload, Coin and Start are mapped in the launcher. On `releases/LaserdiscGames_20261214u.rbf` Who Shot Johnny Rock? coins up, starts and shows its overlay; full play is not yet tested, so the launchers stay in [`releases/Not Working`](releases/Not%20Working). The setup script builds the game `.tar` and needs `releases/scripts/singe_engine.bin` next to it.
+**Singe games (American Laser Games), in progress:** Mad Dog McCree, Mad Dog II, Crime Patrol, Crime Patrol 2: Drug Wars, The Last Bounty Hunter, Space Pirates and Who Shot Johnny Rock? run from their Daphne Singe sets. See [Singe games](#singe-games-american-laser-games) for setup, controls and status.
+
+---
+
+## Singe games (American Laser Games)
+
+The American Laser Games titles run from their **Daphne Singe** versions. These games have no arcade ROM: in Daphne, a Lua script ("Singe") drives the disc and draws the crosshair, score and text over the video. On MiSTer the core does the same. Its RISC-V processor runs the game's own scripts, plays the video and audio from the disc, draws the overlay on top and mixes the gunshots and other sound effects.
+
+| Game | Folder name in Daphne Singe | Status |
+|------|-----------------------------|--------|
+| Mad Dog McCree | `maddog` | plays: tutorial, options menu, levels, high scores |
+| Who Shot Johnny Rock? | `johnnyrock` | coins up, starts and shows its overlay; full play not tested |
+| Mad Dog II: The Lost Gold | `maddog2` | not tested yet |
+| Crime Patrol | `crimepatrol` | not tested yet |
+| Crime Patrol 2: Drug Wars | `drugwars` | not tested yet |
+| The Last Bounty Hunter | `lastbountyhunter` | not tested yet |
+| Space Pirates | `spacepirates` | not tested yet |
+
+The launchers for these games are in [`releases/Not Working`](releases/Not%20Working) until each one has been played through.
+
+### What you need
+
+- **The Daphne Singe game folders**, for example from the "ALG Collection for SINGE". Each game is one folder (`maddog`, `johnnyrock`, ...) holding:
+  - its `.singe` scripts;
+  - its pictures (`.png`), font (`.ttf`) and sound effects (`.wav`);
+  - a `cdrom` folder with the video (`.m2v`), audio (`.ogg`) and index (`.dat`) for every clip.
+- **No ROM zips.** The launcher carries everything the core needs besides the game folder.
+- **The Singe files from [`releases/scripts`](releases/scripts):** `laserdisc_setup.sh`, `convert_singe.py`, `singe_pure.py` and `singe_engine.bin`. The engine is the program the core runs; the setup script packs it into each game's `.tar`.
+
+### Setup
+
+| | Step |
+|---|------|
+| **1** | **Core and launchers.** Copy the newest `.rbf` from [`releases/`](releases) to `/_Arcade/cores`, and the `.mra` of each Singe game you have from [`releases/Not Working`](releases/Not%20Working) to `/_Arcade`. The script needs the launcher to recognise the game. |
+| **2** | **Scripts.** Copy all four files above to `/Scripts`, side by side. |
+| **3** | **Your games.** Copy each game folder (for example `maddog`) from Daphne's `singe/ALG/` into `/games/LaserdiscGames/` on the SD card or USB drive. |
+| **4** | **Run the script.** On the MiSTer, open **Scripts** and run **laserdisc_setup**. For a Singe game it converts the scripts, pictures, font and sounds for the core, then packs the game, the converted files and the engine into one `.tar`. About 4 minutes per GB. |
+| **5** | **Play.** Start the game from **Arcade → _Laserdisc Games**. |
+
+Run the script **on the MiSTer**, or on a Linux or macOS PC with `--sd` as shown above. Run on Windows it writes paths the MiSTer cannot open.
+
+**Updating the engine.** When a new `singe_engine.bin` comes out, copy it to `/Scripts` and run the script again on games you want to update. Delete the game's `.tar` first so it is packed again.
+
+### Controls
+
+Aim with any of:
+
+- **a mouse;**
+- **a MiSTer lightgun** (GunCon 2, Sinden, Wiimote): MiSTer delivers these as the left analog stick, already calibrated;
+- **a gamepad**, using the left stick or the D-pad.
+
+| Action | Gamepad | Mouse | Keyboard |
+|--------|---------|-------|----------|
+| Fire | A | left button | Ctrl |
+| Reload | B | right button | Left Shift |
+| Options menu | Y | | 9 |
+| Insert coin | Select | | 5 |
+| 1 Player start | Start | | 1 |
+| 2 Player start | Right shoulder | | 2 |
+| Pause | Left shoulder | | P |
+| Aim | left stick or D-pad | move | arrow keys |
+
+In the options menu (Mad Dog: aim at a line and fire to change it, Reload to leave), **"Reload: On Borders"** lets a lightgun reload by aiming off screen.
+
+### Settings and high scores
+
+Each game's option settings and high-score table are kept in `/config/nvram/<launcher name>.nvm`, and loaded again the next time you start the game. MiSTer writes the file when you **open the OSD** (F12 or the menu button), not the moment the game saves. After changing options or setting a high score, open and close the OSD once.
 
 ---
 
