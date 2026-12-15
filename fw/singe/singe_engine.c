@@ -402,6 +402,7 @@ static int disc_paused_flag;
  * plays to its end and the game stalls on black. So the loop runs one update per frame passed. */
 static uint32_t disc_cmds;
 static int32_t frame_override = -1;
+static uint32_t override_cmds;   /* disc_cmds when frame_override was set: a newer command reads live */
 #define CATCHUP_MAX 60      /* frames: two seconds of disc */
 static uint32_t caught_up;     /* frames caught up so far (host harness statistic) */
 
@@ -428,7 +429,11 @@ static int l_discPause(lua_State *l)
     return 0;
 }
 static int l_discStop(lua_State *l) { disc_cmds++; (void)l; H->disc_stop(); disc_paused_flag = 1; return 0; }
-static int l_discGetFrame(lua_State *l) { return ret_int(l, frame_override >= 0 ? frame_override : (int)H->disc_frame()); }
+static int l_discGetFrame(lua_State *l)
+{
+    if (frame_override >= 0 && disc_cmds == override_cmds) return ret_int(l, frame_override);
+    return ret_int(l, (int)H->disc_frame());
+}
 static int l_discSkipForward(lua_State *l) { disc_cmds++; if (!nums(l, 1)) return 0; H->disc_search(H->disc_frame() + argi(l, 1)); H->disc_play(); disc_paused_flag = 0; return 0; }
 static int l_discSkipBackward(lua_State *l) { disc_cmds++; if (!nums(l, 1)) return 0; H->disc_search(H->disc_frame() - argi(l, 1)); H->disc_play(); disc_paused_flag = 0; return 0; }
 static int l_discStepForward(lua_State *l) { disc_cmds++; (void)l; H->disc_search(H->disc_frame() + 1); disc_paused_flag = 1; return 0; }
@@ -982,13 +987,22 @@ void singe_main(const struct singe_hal *hal)
              * harness never falls behind the disc). */
             for (int32_t g = last_frame + 1; g < f && disc_cmds == last_cmds && has_fn("onOverlayUpdate"); g++) {
                 frame_override = g;
+                override_cmds = disc_cmds;
                 ovl_fresh = 0;
                 int dummy = 1;
                 if (call_cb("onOverlayUpdate", 0, &dummy)) return;
             }
-            frame_override = -1;
             caught_up += (uint32_t)(f - last_frame - 1);
         }
+        /* The rest of this pass (input and the update) sees frame f, and the next pass catches
+         * up from f + 1. discGetFrame used to read the counter live here and last_frame was read
+         * again after the update, so a disc tick during the script's work (up to ~30 ms) made
+         * the script see one frame and the next catch-up start one past the frame after it: that
+         * frame was never offered, and an exact-frame test on it never fired (Mad Dog: the disc ran
+         * to the clip's end after a bottle or a bank move). A disc command during the pass switches
+         * discGetFrame back to live, so a script that searches and then reads gets the new frame. */
+        frame_override = f;
+        override_cmds = disc_cmds;
         uint32_t b = H->buttons(), changed = b ^ prev_buttons;
         prev_buttons = b;
         for (int i = 0; changed && i < SINGE_SW_COUNT; i++) {
@@ -1007,7 +1021,8 @@ void singe_main(const struct singe_hal *hal)
         ovl_fresh = 0;
         int updated = 1;
         if (has_fn("onOverlayUpdate") && call_cb("onOverlayUpdate", 0, &updated)) return;
-        last_frame = (int32_t)H->disc_frame();
+        frame_override = -1;
+        last_frame = (disc_cmds == override_cmds) ? f : (int32_t)H->disc_frame();
         last_cmds = disc_cmds;
         if (updated && ovl_fresh) {
             H->overlay_flip();
