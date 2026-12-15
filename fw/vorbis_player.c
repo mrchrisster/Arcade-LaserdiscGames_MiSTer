@@ -287,6 +287,15 @@ void vorbis_seek_and_prime(uint32_t req_frame, uint32_t disc_2997)
     }
 }
 
+int32_t vorbis_lag_samples(uint32_t req_frame, uint32_t disc_2997)
+{
+    if (!g_open || g_eof) return 0;
+    uint64_t num = (uint64_t)req_frame * 147147ULL;
+    ogg_int64_t target = (ogg_int64_t)(disc_2997 ? (num / 100ULL) : (num / 80ULL));
+    ogg_int64_t played = ov_pcm_tell(&g_vf) - (ogg_int64_t)(AUD_STAT & 0x1FFFU);
+    return (int32_t)(target - played);
+}
+
 void vorbis_pump(void)
 {
     if (!g_open) return;

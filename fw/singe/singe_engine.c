@@ -881,6 +881,8 @@ static int err_where(lua_State *l)
     return 1;   /* the message, unchanged */
 }
 
+static void pump_hook(lua_State *l, lua_Debug *ar) { (void)l; (void)ar; H->pump(); }
+
 static int call_cb(const char *fn, int nargs, int *result)
 {
     /* the function and its arguments are already pushed: fn below them */
@@ -922,6 +924,9 @@ void singe_main(const struct singe_hal *hal)
     ovl_front = NULL;
 
     L = lua_newstate(lua_alloc, NULL);
+    /* Feed the audio every 4000 Lua instructions (~0.1 ms of script): a long update would
+     * otherwise drain the 81 ms audio FIFO and leave the voice trailing the picture. */
+    if (L && H->pump) lua_sethook(L, pump_hook, LUA_MASKCOUNT, 4000);
     if (!L) { H->log("singe: cannot create the Lua state"); return; }
     lua_pushcfunction(L, luaopen_base);   lua_call(L, 0, 0);
     lua_pushcfunction(L, luaopen_table);  lua_call(L, 0, 0);

@@ -65,6 +65,7 @@ static int      g_stop_seg;
                          *    (EOF hits and errors clamp at 15)                                     */
 #define TR_LDOP     9U  /* w2 transport op  w3 arg  w4 curr frame  w5 LD_STAT  w6 actions since last */
 #define TR_HOST    10U  /* w2 byte the game sent the player  w3 curr frame  w4 bytes since last record */
+#define TR_AVLOCK  12U  /* audio re-locked to the disc: w2 disc frame  w3 samples behind  w4 underruns so far */
 #define TR_SEEKDBG 11U  /* preroll timeout: w2 frame  w3 MPEG_STAT  w4 MPEG_DBG_SEEK (both at the timeout)  w5/w6 the same after the reset retry  w7 retry time */
 #define TR_SQUELCH  8U  /* w2 LD-V1000 firmware squelch {video, audio[1:0]} now  w3 before  w4 LD_STAT */
 #define TR_SINGE    7U  /* w2 engine.bin size (logged just before jumping to it)                  */
@@ -596,6 +597,24 @@ static void service(void)
                 trace[4] = g_aud_underruns;
             }
         }
+        /* A/V lock: an underrun inserts silence and never skips ahead, so after starved updates
+         * the voice trails the picture until the next seek. Twice a second while playing,
+         * re-seek the audio if it is more than 4 disc frames behind (a short gap, not a lag). */
+        {
+            static uint32_t avlock_t;
+            if ((ld_st & LD_STAT_PLAYING) && !(ld_st & LD_STAT_SEEK_PEND) && vorbis_is_open() &&
+                (uint32_t)(SYS_MTIME_LO - avlock_t) >= 20000000U) {
+                avlock_t = SYS_MTIME_LO;
+                int32_t rel = (int32_t)cur_frame - g_disc_leader;
+                if (rel > 0) {
+                    int32_t lag = vorbis_lag_samples((uint32_t)rel, g_disc_2997);
+                    if (lag > 4 * 1471) {
+                        vorbis_seek_and_prime((uint32_t)rel, g_disc_2997);
+                        trace_put(TR_AVLOCK, cur_frame, (uint32_t)lag, g_aud_underruns, 0U, 0U, 0U);
+                    }
+                }
+            }
+        }
         if ((ld_st ^ prev_st) & LD_STAT_PLAYING) {
             g_stop_valid = !(ld_st & LD_STAT_PLAYING);
             g_stop_frame = cur_frame;
@@ -637,7 +656,7 @@ static void service(void)
 }
 
 static const struct singe_rom_api k_rom_api = {
-    SINGE_ROM_MAGIC, 1U, service, tar_find_member
+    SINGE_ROM_MAGIC, 2U, service, tar_find_member, vorbis_pump
 };
 
 /* Copy singe/engine.bin from the .tar into DDR3 and run it (never returns). */

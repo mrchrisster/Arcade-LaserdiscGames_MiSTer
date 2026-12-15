@@ -18,7 +18,7 @@ import struct
 import sys
 
 MTIME_HZ = 40_000_000
-TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN", 6: "ASTAT", 7: "SINGE", 8: "SQUELCH", 9: "LDOP", 10: "HOST", 11: "SEEKDBG"}
+TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN", 6: "ASTAT", 7: "SINGE", 8: "SQUELCH", 9: "LDOP", 10: "HOST", 11: "SEEKDBG", 12: "AVLOCK"}
 
 
 def ld_stat(v):
@@ -85,6 +85,8 @@ def main():
             opn = {0: "NOP", 1: "SEARCH", 2: "PLAY", 3: "PLAY_SPD", 4: "STOP", 5: "PARK", 6: "AUTOSTOP", 7: "STEP_FWD",
                    8: "STEP_REV", 9: "SCAN_FWD", 10: "SCAN_REV", 11: "AUDIO1", 12: "AUDIO2", 13: "SKIP"}.get(a, str(a))
             det = f"transport {opn} arg {b}  at frame {c}{'  (+%d more since last)' % (e - 1) if e > 1 else ''}"
+        elif typ == 12:
+            det = f"audio re-locked at frame {a}: it was {b} samples ({b / 44.1:.0f} ms) behind the disc, underruns so far {c}"
         elif typ == 11:
             names = ['vbuf_rst', 'sync_rst', 'rld_af', 'mvec_af', 'flush', 'vbw_full', 'vbr_full', 'vbr_empty',
                      'vld_err', 'getbits_valid', 'wait_state', 'vld_en', 'motcomp_busy', 'bwd_addr_empty',

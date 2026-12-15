@@ -323,6 +323,14 @@ static void h_save_store(const void *buf, uint32_t len)
 
 static uint32_t h_millis(void) { return SYS_MTIME_LO / (CLK_HZ / 1000U); }
 
+/* Disc audio (ROM API v2) and effects, from the engine's Lua hook during long updates. */
+static void h_pump(void)
+{
+    if (rom->version >= 2U) rom->pump();
+    sfx_pump();
+    btn_poll();
+}
+
 static const struct singe_hal k_hal = {
     SINGE_HAL_VERSION,
     h_member, h_read,
@@ -330,7 +338,8 @@ static const struct singe_hal k_hal = {
     h_overlay_back, h_overlay_flip, h_set_palette, h_wait_frame,
     h_pcm_play, h_buttons, h_mouse, h_millis, h_log,
     HEAP_BASE, HEAP_SIZE,
-    h_save_load, h_save_store
+    h_save_load, h_save_store,
+    h_pump
 };
 
 void rv32_main(const struct singe_rom_api *r)

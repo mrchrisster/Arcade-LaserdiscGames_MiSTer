@@ -74,6 +74,11 @@ struct singe_hal {
      * save_store keeps len bytes, to be written to the SD card. The engine owns the format. */
     uint32_t (*save_load)(void *buf, uint32_t max);
     void (*save_store)(const void *buf, uint32_t len);
+
+    /* --- audio during long updates (optional: NULL for none; appended) ------------------- */
+    /* Keep the disc audio and the effects fed. The engine calls it from a Lua count hook, so
+     * a long script update cannot starve the audio FIFO (each underrun inserts silence). */
+    void (*pump)(void);
 };
 
 /* Engine entry point. Returns only on a fatal error (after logging it). */

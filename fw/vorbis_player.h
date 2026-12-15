@@ -22,6 +22,10 @@ void vorbis_seek_and_prime(uint32_t req_frame, uint32_t disc_2997);
 
 /* Non-blocking decode pump: top up AUDIO_PCM_FIFO while not full (up to 1 packet). */
 void vorbis_pump(void);
+/* Audio behind the disc, in samples: where the disc is (req_frame, as vorbis_seek_and_prime
+   takes it) minus what has actually played (decoded position less what is still in the FIFO).
+   0 when no stream is open. */
+int32_t vorbis_lag_samples(uint32_t req_frame, uint32_t disc_2997);
 
 /* Pump profile since the last take, in 40 MHz ticks. */
 typedef struct {

@@ -23,6 +23,10 @@ struct singe_rom_api {
     void (*service)(void);
     /* Look up a .tar member by basename (case-insensitive): byte offset in SC0 and size. */
     int  (*tar_member)(const char *base, uint32_t *off, uint32_t *size);
+    /* Version 2: keep the audio FIFO fed (one Tremor chunk if it has room). Safe to call
+     * any time the engine is running, e.g. from a Lua hook during a long update; it does no
+     * seeks and no mount handling, unlike service(). */
+    void (*pump)(void);
 };
 
 #endif
