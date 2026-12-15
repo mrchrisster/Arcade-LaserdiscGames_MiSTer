@@ -894,7 +894,39 @@ static int err_where(lua_State *l)
     return 1;   /* the message, unchanged */
 }
 
-static void pump_hook(lua_State *l, lua_Debug *ar) { (void)l; (void)ar; H->pump(); }
+/* Profiler, sampled from the same hook: which script function was running, by source and
+ * the line it is defined at. Every 5 s the busiest are logged ("prof:"), then the counts reset.
+ * Finds the Lua work behind long updates on hardware, where the harness is too fast to show it. */
+#define PROF_N 48
+static struct { const char *src; int line; uint32_t n; } prof[PROF_N];
+static uint32_t prof_t, prof_total;
+static void prof_sample(lua_State *l)
+{
+    lua_Debug d;
+    if (!lua_getstack(l, 0, &d) || !lua_getinfo(l, "S", &d)) return;
+    prof_total++;
+    int i, free_i = -1;
+    for (i = 0; i < PROF_N; i++) {
+        if (prof[i].n && prof[i].line == d.linedefined && prof[i].src == d.source) { prof[i].n++; break; }
+        if (!prof[i].n && free_i < 0) free_i = i;
+    }
+    if (i == PROF_N && free_i >= 0) { prof[free_i].src = d.source; prof[free_i].line = d.linedefined; prof[free_i].n = 1; }
+    uint32_t now = H->millis();
+    if (now - prof_t < 5000u) return;
+    prof_t = now;
+    for (int k = 0; k < 4; k++) {            /* the four busiest, then forget */
+        int b = -1;
+        for (i = 0; i < PROF_N; i++) if (prof[i].n && (b < 0 || prof[i].n > prof[b].n)) b = i;
+        if (b < 0) break;
+        const char *s = prof[b].src, *sl = strrchr(s, '/');
+        logf_("prof: %s:%d %lu%% of %lu", sl ? sl + 1 : s, prof[b].line,
+              (unsigned long)(prof[b].n * 100u / (prof_total ? prof_total : 1)), (unsigned long)prof_total);
+        prof[b].n = 0;
+    }
+    memset(prof, 0, sizeof prof);
+    prof_total = 0;
+}
+static void pump_hook(lua_State *l, lua_Debug *ar) { (void)ar; H->pump(); prof_sample(l); }
 
 static int call_cb(const char *fn, int nargs, int *result)
 {
