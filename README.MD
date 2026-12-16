@@ -185,7 +185,7 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Cliff Hanger | `cliffhgr.zip` |
 | Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` |
 
-ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player.
+ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player. GP World always uses the built-in model: at boot it sends the player a command the real firmware never takes, and would stop before its coin check. Its launcher says so (`<rom index="1">` byte 2 = `04`), and `laserdisc_setup.sh` writes it into every GP World launcher, so the OSD **LD-V1000 Player** option can stay on Firmware for the other games.
 
 A **Daphne video set** is the folder you already use with Daphne or Hypseus:
 

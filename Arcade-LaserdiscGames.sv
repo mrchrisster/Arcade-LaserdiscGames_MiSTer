@@ -720,6 +720,8 @@ reg [3:0] post_seek_frames_r = 4'd0;
 // MRA index 1, byte 2: LD player override, 0 = DIP decides, 1 = LD-V1000, 2 = PR-7820.
 // Cleared at byte 0 so an MRA without byte 2 never inherits the previous game's override.
 reg [1:0] ld_player_r = 2'd0;
+// Byte 2 bit 2: run the LD-V1000 HLE instead of its real firmware, whatever the OSD says (GP World).
+reg       ldv_hle_mra = 1'b0;
 // MRA index 1, bytes 3..4: disc frame the standalone .m2v starts at, little-endian -- the number in
 // Daphne's framefile. Valid only when byte 4 arrives; cleared at byte 0 like ld_player_r. Absent, the
 // firmware uses its per-game default (Dragon's Lair 150, others 0).
@@ -743,6 +745,8 @@ always @(posedge CLK_CORE) begin
         if (ioctl_addr == 25'd0) game_mod          <= ioctl_dout;
         if (ioctl_addr == 25'd0) ld_player_r       <= 2'd0;
         if (ioctl_addr == 25'd2) ld_player_r       <= ioctl_dout[1:0];
+        if (ioctl_addr == 25'd0) ldv_hle_mra       <= 1'b0;
+        if (ioctl_addr == 25'd2) ldv_hle_mra       <= ioctl_dout[2];
         if (ioctl_addr == 25'd1) post_seek_frames_r <= ioctl_dout[3:0];
         if (ioctl_addr == 25'd0) leader_ovr_v       <= 1'b0;
         if (ioctl_addr == 25'd3) leader_ovr_r[7:0]  <= ioctl_dout;
@@ -980,7 +984,10 @@ wire  [1:0] ldp_0_line;
 wire  [5:0] ldp_0_col;
 
 // LD-V1000 runs its real firmware (ROM = ioctl index 5, ldv1000.zip) unless the OSD selects the HLE, or the
-// MRA carried no ROM.  Settings = the simulation-validated set (verilator/ldv1000_fw/README.md, 2026-10-18):
+// MRA carried no ROM, or the MRA asks for the HLE (index 1, byte 2 bit 2; GP World: at boot, $00DF, it sends
+// the undocumented 0xF2 and waits for the player to drop READY before it writes FF; the real firmware never
+// does, so the game never got past its boot to the coin check. The HLE, as Daphne/Hypseus, takes any unknown
+// byte and clears READY).  Settings = the simulation-validated set (verilator/ldv1000_fw/README.md, 2026-10-18):
 // film pulldown phase 2, VSYNC only with the spindle running, live host port, ~3 s full-disc search.
 chip_pool_pkg::z80_i_t z80_1_i;
 chip_pool_pkg::z80_o_t z80_1_o;
@@ -1008,7 +1015,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
-    .ldv_fw_en(~status[27]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
+    .ldv_fw_en(~status[27] & ~ldv_hle_mra), .cmd_oe(ldp_0_i.cmd_oe), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
     .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),

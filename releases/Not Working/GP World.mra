@@ -45,8 +45,11 @@
 
     <!-- GAME-ID byte 0: 0A = GP World. -->
     <!-- POST-SEEK-FRAMES byte 1: extra film ticks before seek commits. -->
+    <!-- Byte 2 = 04: LD player from the board, but the LD-V1000 HLE, not its firmware. The game
+         sends the undocumented 0xF2 at boot; the real firmware never takes it, so the game hung
+         before its coin check. -->
     <rom index="1">
-        <part>0A 03</part>
+        <part>0A 03 04</part>
     </rom>
 
     <!-- Index 0, packed to match rtl/gpworld/GPWorld.sv:

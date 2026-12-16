@@ -59,6 +59,21 @@ EXTRA = {
                "attract mode plays, but after a coin the game stops at the CHECKLIST screen")],
 }
 
+# Games that must run the LD-V1000 HLE rather than the player's real firmware, whatever the OSD
+# "LD-V1000 Player" says. The launcher carries it in <rom index="1">, byte 2, bit 2 (core 20261215i on).
+# GP World sends the undocumented command 0xF2 at boot and waits for the player to take it; the real
+# firmware never does, so the game stopped before its coin check.
+LDV_HLE = {"gpworld"}
+
+def set_ldv_hle(txt):
+    m = re.search(r'(<rom index="1"[^>]*>\s*<part>)([0-9A-Fa-f ]+)(</part>)', txt)
+    if not m:
+        return txt
+    b = [int(x, 16) for x in m.group(2).split()]
+    b += [0] * (3 - len(b))
+    b[2] |= 0x04
+    return txt[:m.start(2)] + " ".join("%02X" % x for x in b) + txt[m.end(2):]
+
 # Quick boot: shorten the ROM's two start-up waits (both LD A,0F0h / CALL wait). The first is a
 # plain delay (0 = skip). The second lets the laserdisc player get ready; 0 is too short (the
 # player drops the first search digits), 30h (~2.3 s) is enough. Only applied when the launcher
@@ -459,6 +474,8 @@ def make_mra(template, title, media_rel, setname, quick, mame_dirs):
             qb = "on"
         else:
             qb = "off (ROM not the expected version)"
+    if setname in LDV_HLE:
+        txt = set_ldv_hle(txt)
     line = '    <file type="s" index="0" delay="1" root="games" path="%s"/>\n' % media_rel.replace("&", "&amp;")
     txt = txt.replace("</misterromdescription>", line + "</misterromdescription>")
     return txt, qb
