@@ -31,6 +31,10 @@ static const uint16_t k_mpeg_fpks[16] = {
 static uint32_t g_indexed     = 0;
 static int      g_cur_tar_seg = -1;
 static int      g_singe_pending;   /* a .tar mounted: look for singe/engine.bin */
+/* M.A.C.H. 3 target data (Daphne's m3target.bin, in the disc .tar): its size once loaded into
+ * DDR3, the packet last handed to the board, and the bank it went into. */
+static uint32_t g_tgt_size, g_tgt_pkt, g_tgt_bank, g_tgt_inwin;
+static uint32_t load_member(const char *name, uint32_t addr, uint32_t max);
 /* Where the disc last stopped while the picture was left in place. A SEARCH to 0..2 frames
  * after it, in the same clip, is only the game stepping past its own stop: the decoder is
  * already there, so re-seeking would just flash a stale picture (DL dls36: stop 26777, seek
@@ -350,6 +354,7 @@ static void handle_video_mount(void)
             activate_tar_segment(seg0, seg0_idx, 1);
         }
         SYS_DBG_SCRATCH = 0x5C000000U | ((tar_num_segments() & 0xFFU) << 16) | (g_total_pics & 0xFFFFU);
+        g_tgt_size = (((LD_STAT >> 24) & 0xFFU) == 7U) ? load_member("m3target.bin", DDR2_M3TARGET, 0x100000U) : 0U;
         g_singe_pending = 1;
         return;
     }
@@ -647,6 +652,19 @@ static void service(void)
                 prev_sq = sq;
             }
         }
+        /* M.A.C.H. 3: as Daphne, a new 1 KB target packet every 53 frames from frame 53*44, when
+         * the disc reaches a packet boundary (within 3 frames, so a slow pass cannot miss one). */
+        if (g_tgt_size) {
+            uint32_t p = cur_frame / 53U, in_win = (cur_frame - p * 53U) < 3U;
+            if (in_win && (!g_tgt_inwin || p != g_tgt_pkt) && p >= 44U && (p - 43U) * 1024U <= g_tgt_size) {
+                const volatile uint32_t *src = (const volatile uint32_t *)(DDR2_M3TARGET + (p - 44U) * 1024U);
+                g_tgt_bank ^= 1U;
+                for (uint32_t i = 0; i < 256U; i++) TGT_BUF[g_tgt_bank * 256U + i] = src[i];
+                TGT_CTRL = (g_tgt_bank << 1) | 1U;
+                g_tgt_pkt = p;
+            }
+            g_tgt_inwin = in_win;
+        }
         if (cur_frame < prev_frame || cur_frame > prev_frame + 8U)
             trace_put(TR_JUMP, prev_frame, cur_frame, ld_st, 0U, 0U, 0U);
         prev_st    = ld_st;
@@ -659,18 +677,26 @@ static const struct singe_rom_api k_rom_api = {
     SINGE_ROM_MAGIC, 2U, service, tar_find_member, vorbis_pump
 };
 
-/* Copy singe/engine.bin from the .tar into DDR3 and run it (never returns). */
-static void singe_boot(void)
+/* Copy a .tar member (sector-aligned, at most `max` bytes) into DDR3; its size, or 0. */
+static uint32_t load_member(const char *name, uint32_t addr, uint32_t max)
 {
     uint32_t off, size;
-    if (!tar_find_member("engine.bin", &off, &size) || size > SINGE_LOAD_MAX || (off & 511U))
-        return;
-    volatile uint32_t *dst = (volatile uint32_t *)SINGE_LOAD_ADDR;
+    if (!tar_find_member(name, &off, &size) || size > max || (off & 511U))
+        return 0U;
+    volatile uint32_t *dst = (volatile uint32_t *)addr;
     for (uint32_t done = 0; done < size; done += 4096U) {
         sd_read_blocks(0U, (off + done) >> 9, 8U);
         for (uint32_t i = 0; i < 1024U; i++)
             dst[(done >> 2) + i] = ((volatile uint32_t *)SD_BUF_BASE)[i];
     }
+    return size;
+}
+
+/* Copy singe/engine.bin from the .tar into DDR3 and run it (never returns). */
+static void singe_boot(void)
+{
+    uint32_t size = load_member("engine.bin", SINGE_LOAD_ADDR, SINGE_LOAD_MAX);
+    if (size == 0U) return;
     SYS_DCACHE_INV = 3U;
     trace_put(TR_SINGE, size, 0U, 0U, 0U, 0U, 0U);
     ((void (*)(const struct singe_rom_api *))SINGE_LOAD_ADDR)(&k_rom_api);

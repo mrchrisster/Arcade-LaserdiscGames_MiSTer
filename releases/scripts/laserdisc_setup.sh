@@ -20,7 +20,7 @@ exec python3 -u -c "$(sed -n '/^#__PYTHON__$/,$p' "$0")" "$@"
 exit 1
 
 #__PYTHON__
-import argparse, os, re, shutil, subprocess, sys, tempfile, zipfile
+import argparse, os, re, shutil, subprocess, sys, tempfile, zipfile, zlib
 
 # ---- games the core can play: setname -> (title, detection patterns) -------------------------
 # Patterns are matched (case-insensitive) against the folder name, the framefile name and the
@@ -32,6 +32,11 @@ GAMES = [
     ("thayers",  "Thayer's Quest",               [r"thayer", r"^tq"]),
     ("cliffhgr", "Cliff Hanger",                 [r"cliff", r"^ch\d", r"^ch$"]),
     ("superdq",  "Super Don Quix-ote",           [r"superd", r"^sdq", r"quix"]),
+    ("mach3",    "M.A.C.H. 3",                   [r"mach ?3", r"^m\.a\.c\.h"]),
+    ("cobram3",  "Cobra Command (M.A.C.H. 3 Hardware)", [r"cobra"]),
+    ("usvsthem", "Us Vs Them",                   [r"^uvt", r"us ?vs?\.? ?them"]),
+    ("gpworld",  "GP World",                     [r"gp ?world", r"^gpw"]),
+    ("astronp",  "Astron Belt",                  [r"astron"]),
     # Singe games (American Laser Games, RDG2010's "ALG Collection for SINGE"): Lua scripts
     # drive the video; the core runs them with its Singe engine.
     ("maddog2",  "Mad Dog II - The Lost Gold",   [r"mad ?dog ?(2|ii)"]),
@@ -44,6 +49,15 @@ GAMES = [
 ]
 TITLES = {g[0]: g[1] for g in GAMES}
 SINGE = {"maddog", "maddog2", "crimepat", "crimep2", "lastbh", "spacepir", "wsjr"}
+
+# Files a game needs besides its video, packed into its .tar: setname -> [(member, size, crc32,
+# what is lost without it)]. Taken from the game folder, else from a zip of that name in
+# games/mame or the games folder (Daphne's ROM zip for the game carries it).
+EXTRA = {
+    "mach3": [("m3target.bin", 971776, 0xa2a9f8e5,
+               "the game's target data (on the real disc it is in the audio track). Without it the "
+               "attract mode plays, but after a coin the game stops at the CHECKLIST screen")],
+}
 
 # Quick boot: shorten the ROM's two start-up waits (both LD A,0F0h / CALL wait). The first is a
 # plain delay (0 = skip). The second lets the laserdisc player get ready; 0 is too short (the
@@ -337,6 +351,60 @@ def read_tar_framefile(path):
                 f.seek((size + 511) // 512 * 512, 1)
     return ff, entries, names
 
+def tar_append(path, name, data):
+    """Add one member to the end of an existing .tar (over its end-of-archive blocks)."""
+    with open(path, "r+b") as f:
+        pos = 0
+        while True:
+            f.seek(pos)
+            h = f.read(512)
+            if len(h) < 512 or h == b"\0" * 512:
+                break
+            size = int(h[124:136].split(b"\0")[0].strip() or b"0", 8)
+            pos += 512 + (size + 511) // 512 * 512
+        f.seek(pos)
+        f.write(ustar_header(name, len(data), 0))
+        f.write(data + b"\0" * ((-len(data)) % 512) + b"\0" * 1024)
+        f.truncate()
+        f.flush()
+        os.fsync(f.fileno())
+
+def find_extra(setname, idx, zip_dirs):
+    """-> [(member, source path or bytes or None, why)] for the game's EXTRA files."""
+    out = []
+    for member, size, crc, why in EXTRA.get(setname, []):
+        src = None
+        p = (idx or {}).get(member)
+        if p and os.path.getsize(p) == size:
+            src = p
+        for d in ([] if src else zip_dirs):
+            z = os.path.join(d, setname + ".zip")
+            if not os.path.isfile(z):
+                continue
+            try:
+                with zipfile.ZipFile(z) as zf:
+                    for i in zf.infolist():
+                        if os.path.basename(i.filename).lower() == member and i.file_size == size and i.CRC == crc:
+                            src = zf.read(i)
+                            break
+            except (OSError, zipfile.BadZipFile):
+                pass
+            if src:
+                break
+        out.append((member, src, "%s (%s bytes, CRC32 %08x) was not found: %s. Copy it from Daphne's %s "
+                    "ROM set into the game folder or into games/mame/%s.zip and run this again"
+                    % (member, format(size, ","), crc, why, setname, setname)))
+    return out
+
+def rom_zips_missing(template, mame_dirs):
+    """ROM zips the launcher names that are in none of the games/mame folders."""
+    miss = []
+    for m in re.finditer(r'<rom index="0"[^>]*zip="([^"]+)"', template):
+        names = m.group(1).split("|")
+        if not any(os.path.isfile(os.path.join(d, n)) for d in mame_dirs for n in names):
+            miss.append(" or ".join(names))
+    return miss
+
 # ---- launchers -------------------------------------------------------------------------------
 def load_templates(arcade, out_dir):
     tmpl = {}
@@ -505,6 +573,7 @@ def main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, 
 
 def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delete, zip_of,
                results, tars_made, temp_dirs):
+    zip_dirs = list(mame_dirs) + sorted({f[1] for f in found})
     for kind, d, p, idx, ff in found:
         if kind != "folder":
             continue
@@ -575,6 +644,12 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                     problems.append(sprob)
                 else:
                     members[1:1] = smembers       # right after the framefile, before the clips
+        need = []
+        for member, src, why in find_extra(setname, idx, zip_dirs):
+            if src is None:
+                need.append(why)
+            else:
+                members.append((member, len(src) if isinstance(src, bytes) else os.path.getsize(src), src))
         if n_ogg < len(clips) - len(missing):
             warnings.append("%d clip(s) have no .ogg audio and play silent (normal for the title slates)" % (len(clips) - len(missing) - n_ogg))
         if len(members) > MAX_MEMBERS or len(clips) > MAX_SEGS:
@@ -590,7 +665,8 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                             % (TITLES[setname], setname))
         tar = os.path.join(d, name + ".tar")
         results.append(dict(kind="folder", name=name, src=p, setname=setname, tar=tar, members=members, size=size,
-                            problems=problems, warnings=warnings, clips=len(clips), dat=n_dat))
+                            problems=problems, warnings=warnings, clips=len(clips), dat=n_dat, need=need,
+                            append=[]))
         tars_made.add(os.path.abspath(tar))
 
     for kind, d, p, _, _ in found:
@@ -611,8 +687,17 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                             + ", ".join(t + ".tar" for t in TITLES))
         elif setname and setname not in templates:
             problems.append("no %s launcher in _Arcade. Install the core's .mra files first" % TITLES[setname])
+        need, append = [], []
+        for member, src, why in (find_extra(setname, None, zip_dirs) if setname else []):
+            if member in _names:
+                continue
+            if src is None:
+                need.append(why)
+            else:
+                append.append((member, src))
         results.append(dict(kind="tar", name=name, src=None, setname=setname, tar=p, members=None,
-                            size=os.path.getsize(p), problems=problems, warnings=[], clips=len(entries), dat=None))
+                            size=os.path.getsize(p), problems=problems, warnings=[], clips=len(entries), dat=None,
+                            need=need, append=append))
 
     # launcher names: plain title, or "Title (folder)" when one game has several sets
     per_game = {}
@@ -623,8 +708,12 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
         for r in rs:
             r["title"] = TITLES[g] if len(rs) == 1 else "%s (%s)" % (TITLES[g], r["name"])
 
-    ok = 0
+    ok, missing_all = 0, []
     for r in results:
+        if r["setname"] in templates:
+            for z in rom_zips_missing(templates[r["setname"]][1], mame_dirs):
+                r["need"].append("ROM zip %s is not in games/mame. The launcher cannot start the game without it "
+                                 "(build it from your MAME set; the .mra lists the files and CRCs)" % z)
         label = r["name"] + (".tar" if r["kind"] == "tar" else "/")
         game = TITLES.get(r["setname"], "unknown game")
         say("%s  ->  %s" % (label, game))
@@ -633,6 +722,9 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                                      "" if r["dat"] else ", no .dat index (the core builds one on load, slower)"))
         for w in r["warnings"]:
             say("    note: " + w)
+        for m in r["need"]:
+            say("    MISSING: " + m)
+            missing_all.append((label, m))
         if r["problems"]:
             for pr in r["problems"]:
                 say("    SKIPPED: " + pr)
@@ -664,6 +756,15 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                 else:
                     shutil.rmtree(r["src"])
                     say("    deleted the source folder")
+        for member, data in r["append"]:
+            if a.dry_run:
+                say("    would add %s to %s" % (member, os.path.basename(r["tar"])))
+                continue
+            try:
+                tar_append(r["tar"], member, data)
+                say("    added %s to %s" % (member, os.path.basename(r["tar"])))
+            except OSError as e:
+                say("    FAILED to add %s: %s" % (member, e))
         rel = os.path.relpath(r["tar"], games_root)
         tname, ttxt = templates[r["setname"]]
         mra, qb = make_mra(ttxt, r["title"], rel, r["setname"], quick, mame_dirs)
@@ -683,6 +784,11 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
         say()
 
     say("Done: %d game(s) ready%s." % (ok, "" if a.dry_run else " in _Arcade/_Laserdisc Games"))
+    if missing_all:
+        say()
+        say("Missing files (the games above still install, but need these to play fully):")
+        for label, m in missing_all:
+            say("  - %s: %s" % (label, re.split(r":|\. ", m)[0]))
     if ok and not delete and any(r["kind"] == "folder" and not r["problems"] and r["src"] not in zip_of for r in results):
         say("The original folders were kept. Once a game plays, you can delete its folder to free the space.")
     if zip_of and not delete:

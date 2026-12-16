@@ -63,11 +63,12 @@ module Mach3
     output               spritebank,      // $5803 b1
     output               video_en,        // $5803 b2: 0 = game layer black
 
-    // ---- target data (m3target.bin, served 1KB per 53 frames) ----
-    output        [19:0] tgt_addr,
-    input          [7:0] tgt_data,
-    output               tgt_rd,
-    input                tgt_ready,
+    // ---- target data (m3target.bin: the firmware loads one 1 KB packet per 53 disc frames
+    //      into a 2 KB double buffer; this board only reads it) ----
+    output        [10:0] tgt_addr,        // byte in the buffer: {bank, 1 + read counter}
+    input          [7:0] tgt_data,        // registered by the buffer; tgt_addr is stable long before a read
+    input                tgt_start,       // 1-cyc: a new packet is in bank tgt_bank
+    input                tgt_bank,
 
     // ---- sound latch -> rev-2 board ----
     output         [7:0] snd_data,
@@ -393,6 +394,8 @@ module Mach3
         end
     end
 
+    reg  [9:0] tgt_off;                   // target-data read counter (below)
+    reg        tgt_bank_q, tgt_ready;
     // As Daphne's mach3.cpp: "audio clock lost" before the target-data area (frame 53*44) and
     // while searching; "disc ready" only with a picture AND a frame number (0 = player busy).
     wire       ld_no_audio  = (ld_frame < 17'd2332) | ~ld_video_active | (ld_sig_loss != 6'd0);
@@ -422,8 +425,37 @@ module Mach3
             default: io_rdata = ld_select ? ld_status : tgt_data;
         endcase
     end
-    assign tgt_addr = 20'd0;                      // driven by the target server
-    assign tgt_rd   = req & req_ack & is_memrd & in_io & (io_a == 3'd7) & ~ld_select;
+    // Target data, as Daphne's mach3.cpp: every 53 disc frames from frame 53*44 the board's
+    // audio decoder has a fresh 1 KB packet. A packet start raises "buffer ready" (b3) for at
+    // least one full field and rewinds the read counter; each 5807 read with the target data
+    // selected returns the next byte (bytes 1..0x3FF of the packet, then wrap). A PAUSE command
+    // (0x24, first of the pair) past frame 53*44 does the same without a new packet: the
+    // player's break-in-transmission detector resets the buffer.
+    wire       tgt_rd = req & req_ack & is_memrd & in_io & (io_a == 3'd7) & ~ld_select;
+    reg  [1:0] tgt_rdy_nmi;
+    reg  [7:0] ld_prev_cmd;
+    wire       ld_bot = ld_cmd_wr && (req_wdata == 8'h24) && (ld_prev_cmd != 8'h24) && (ld_frame > 17'd2332);
+    always @(posedge core_clk) begin
+        if (!reset_n) begin
+            tgt_off <= 10'd0; tgt_bank_q <= 1'b0; tgt_ready <= 1'b0; tgt_rdy_nmi <= 2'd0;
+            ld_prev_cmd <= 8'd0;
+        end else begin
+            if (ld_cmd_wr) ld_prev_cmd <= req_wdata;
+            if (tgt_start | ld_bot) begin
+                if (tgt_start) tgt_bank_q <= tgt_bank;
+                tgt_off     <= 10'd0;
+                tgt_ready   <= 1'b1;
+                tgt_rdy_nmi <= 2'd2;
+            end else begin
+                if (tgt_rd) tgt_off <= (tgt_off == 10'h3FE) ? 10'd0 : tgt_off + 10'd1;
+                if (nmi_pulse && tgt_rdy_nmi != 2'd0) begin
+                    tgt_rdy_nmi <= tgt_rdy_nmi - 2'd1;
+                    if (tgt_rdy_nmi == 2'd1) tgt_ready <= 1'b0;
+                end
+            end
+        end
+    end
+    assign tgt_addr = {tgt_bank_q, tgt_off + 10'd1};
 
     //--------------------------------------------------- response ------------
     // Every memory here is dpram_dc, which REGISTERS its output: the address

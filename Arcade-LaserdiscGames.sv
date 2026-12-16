@@ -1523,8 +1523,32 @@ wire         [4:0] m3_pal_wa;
 wire         [7:0] m3_pal_wd;
 wire         [7:0] m3_snd_data;
 wire               m3_snd_stb;
-wire        [19:0] m3_tgt_addr;
-wire               m3_tgt_rd;
+// M.A.C.H. 3 target data: 2 KB double buffer the RV32 firmware fills from m3target.bin
+// (one 1 KB packet per 53 disc frames, fw/main.c). Written in CLK_RV as 512 words, read in
+// CLK_CORE a byte at a time. The packet-start toggle and its bank cross as a pair: the bank
+// is written in the same RV store as the toggle and is then quiet for ~1.7 s.
+wire               m3t_we;
+wire         [8:0] m3t_waddr;
+wire        [31:0] m3t_wdata;
+wire               m3t_start_tgl, m3t_bank;
+wire        [10:0] m3_tgt_addr;
+reg         [31:0] m3t_ram [0:511];
+reg         [31:0] m3t_q;
+reg          [1:0] m3t_bsel;
+reg          [7:0] m3_tgt_data;
+always @(posedge CLK_RV) if (m3t_we) m3t_ram[m3t_waddr] <= m3t_wdata;
+always @(posedge CLK_CORE) begin
+	m3t_q       <= m3t_ram[m3_tgt_addr[10:2]];
+	m3t_bsel    <= m3_tgt_addr[1:0];
+	m3_tgt_data <= m3t_q >> {m3t_bsel, 3'b000};
+end
+reg  [2:0] m3t_tgl_s;
+reg  [1:0] m3t_bank_s;
+always @(posedge CLK_CORE) begin
+	m3t_tgl_s  <= {m3t_tgl_s[1:0], m3t_start_tgl};
+	m3t_bank_s <= {m3t_bank_s[0], m3t_bank};
+end
+wire m3_tgt_start = m3t_tgl_s[2] ^ m3t_tgl_s[1];
 
 // IN1: b0 SERVICE is active LOW, b5 TILT is active LOW, the rest active HIGH.
 wire [7:0] m3_in1 = {m_start2, m_start1, 1'b1, 1'b0, m_coin2, m_coin1, m_skill3, ~m_service};
@@ -1545,7 +1569,7 @@ Mach3 #(.CLK_HZ(CORE_CLK_HZ)) mach3_inst
     .ld_video_active(~fb_seek_hold),      // no picture while the seek holds the framebuffer
     .ld_overlay_en(m3_overlay_en),
     .bg_priority(m3_bg_pri), .spritebank(m3_sprbank), .video_en(m3_video_en),
-    .tgt_addr(m3_tgt_addr), .tgt_data(8'hFF), .tgt_rd(m3_tgt_rd), .tgt_ready(1'b0),
+    .tgt_addr(m3_tgt_addr), .tgt_data(m3_tgt_data), .tgt_start(m3_tgt_start), .tgt_bank(m3t_bank_s[1]),
     .snd_data(m3_snd_data), .snd_stb(m3_snd_stb),
     .vram_rd_a(m3_vram_a), .vram_rd_d(m3_vram_d),
     .chram_rd_a(m3_chram_a), .chram_rd_d(),   // char RAM unused: tiles come from ROM
@@ -1836,10 +1860,13 @@ wire        rv_ddr2_dout_ready, rv_ddr2_busy;
 
 ram2_arbiter u_ram2_arb (
     .clk_rv           (CLK_RV),
-    .reset            (RESET | status[0] | buttons[1]),   // NOT on ioctl_download: GP World's sprite ROM is
-                                                     // written THROUGH this arbiter during the download, and
-                                                     // held in reset it never acked, so gpw_spr_mem kept
-                                                     // ioctl_wait high and the MiSTer hung on the ROM load
+    .reset            (RESET | buttons[1]),   // NOT on ioctl_download, NOT on status[0]: GP World's sprite ROM
+                                         // is written THROUGH this arbiter during the download, and MiSTer
+                                         // Main holds status[0] (reset) for the whole MRA load. Held in
+                                         // reset the arbiter never acked: gpw_spr_mem held ioctl_wait until
+                                         // its 1 ms write timeout on every one of the 192 KB of sprite
+                                         // bytes (a ~200 s load) and no sprite byte reached DDR. The RV32
+                                         // is in reset then (reset above), so it cannot hold the bus.
 
     .rv_addr          (rv_ddr2_addr),
     .rv_burstcnt      (rv_ddr2_burstcnt),
@@ -1952,6 +1979,11 @@ rv32_subsys #(
     .fb_seek_hold             (fb_seek_hold),
     .game_mod                 (game_mod),
     .clip_end                 (rv_clip_end),
+    .tgt_we                   (m3t_we),
+    .tgt_waddr                (m3t_waddr),
+    .tgt_wdata                (m3t_wdata),
+    .tgt_start_tgl            (m3t_start_tgl),
+    .tgt_bank                 (m3t_bank),
     .singe_pos                (singe_pos),
     .singe_btn                (singe_btn),
     .singe_ana                (singe_ana),

@@ -207,6 +207,15 @@ A **Daphne video set** is the folder you already use with Daphne or Hypseus:
 | `no ... launcher in _Arcade` | Install the core's `.mra` files first (step 1). |
 | `not enough free space` | Free some space, or run the script on a PC with `--sd`. |
 
+### Missing files
+
+The script still installs a game when something it needs to play fully is missing, but it lists each such file under the game as `MISSING:` and again at the end:
+
+| It says | What to do |
+|---------|-----------|
+| `m3target.bin ... was not found` | M.A.C.H. 3 only. The game's target data, which the real board reads from the disc's audio track. Without it the attract mode plays, but after a coin the game stops at the CHECKLIST screen. Copy `m3target.bin` (971,776 bytes, from Daphne's `mach3` ROM set) into the game folder, or put Daphne's `mach3.zip` that contains it in `games/mame`, and run the script again. It adds the file to the game's `.tar`, also to one packed earlier. |
+| `ROM zip ... is not in games/mame` | The launcher can't start the game without its ROMs. Put the zip the `.mra` names in `games/mame`. |
+
 ### Converting HD sets
 
 Have only a 1280×720, 1440×1080 or 1920×1080 set? [`convert_hd_set.py`](releases/scripts/convert_hd_set.py) shrinks it to 720×480 so the core can play it. **It runs on your PC (Windows, macOS or Linux), not on the MiSTer.** It keeps every clip's frame rate and exact frame count, so the set's framefile still lines up. It writes a fresh `.dat` index for each converted clip and copies the framefile and `.ogg` audio unchanged. Clips that are already 720×576 or smaller are copied as they are. Your original folder is not changed.
