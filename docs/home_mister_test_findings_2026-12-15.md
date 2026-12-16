@@ -50,13 +50,16 @@ All of this is verified (files listed and checksummed on the MiSTer, 15 December
 - **Verified (trace):** the script overran its frame budget in that scene, so the engine fell
   behind the disc and audio drifted.
 - **Fix 1, core 15d + engine `6691c9ba` (AVLOCK):** keeps audio locked to video.
-  Player confirmed "Audio fix works". Pushed to `main` at `edba12a`. Bank underruns about 100.
+  Player confirmed "Audio fix works". Pushed to `main` at `726d2c2` (core 20261215d, engine
+  `6691c9ba`). Bank underruns about 100.
 - **Engine `96f3d33a`:** underruns down to about 40; each catch-up still about 20 ms.
-- **Engine `f9f87d60` (profiling build):** `civillianHit` (`maddog.singe:510`) is about 80%
-  of samples. The Daphne session concluded the time is spent outside the VM, most likely in
-  garbage collection (**inferred**).
-- **Engine `0f37a480` (GC moved out of the per-frame update):** installed, **not yet tested**
-  on a Bank run.
+- **Engine `f9f87d60` (profiling build):** about 80% of samples land on `civillianHit`'s line
+  (`maddog.singe:510`), but the Lua VM itself was only about 1% of CPU. So the time is spent
+  outside the VM, most likely in garbage collection (**inferred**).
+- **Engine `0f37a480`:** GC is stopped while the scripts run. After each pass it does at most
+  4 ms of incremental steps, plus a full collect if the Lua heap goes over 8 MB. In a 240 s
+  host-harness run the heap peaked at 4.4 MB (Mad Dog) and 3.8 MB (Johnny Rock) with no
+  errors, so the full collect never ran. Installed, **not yet tested** on a Bank run.
 
 ### 3.2 Jump back to the town select mid-scene
 
@@ -69,8 +72,9 @@ All of this is verified (files listed and checksummed on the MiSTer, 15 December
 
 - **Verified (player, trace):** after clearing a level there are about 10 s of black after
   `MOUNT` / `SEEK 41090`, then the town select appears.
-- **Inferred:** the Daphne session says that frame is not black in the source file, so the
-  core shows black where it should show video. A screenshot during the wait, plus the SGST
+- **Verified (decoded by the Daphne session):** frame 41090 is not black in the source; it
+  is `menus.m2v` picture 0, luma 65–87.
+- **Inferred:** the core shows black where it should show video. A screenshot during the wait, plus the SGST
   frame/state at that moment, is still needed.
 
 ### 3.4 Earlier crashes (resolved)
@@ -86,8 +90,9 @@ All of this is verified (files listed and checksummed on the MiSTer, 15 December
   (**verified** in traces).
 - The status at `0x5807` now matches Daphne, including 60 frames of disc signal loss after
   each search (15g).
-- Not yet tested: coin up and actual play. Target/overlay data is not implemented
-  (**inferred** from the Daphne session's notes), so expect gaps once play starts.
+- Not yet tested: coin up and actual play.
+- Target data is not implemented (**verified** in the core: `Mach3.sv` returns target data
+  `0xFF` with target-ready held at 0), so expect gaps once play starts.
 
 ## 5. Setup and tooling findings
 
