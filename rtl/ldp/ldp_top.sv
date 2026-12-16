@@ -66,6 +66,8 @@ module ldp_top
     input             disc_hold,
     output            playing,
     output            disc_moving,      // disc advancing (PLAY, speed > 0, or tail drain) -> video gate
+    output      [4:0] spd_q4,           // PLAY speed, q4 (4 = 1x), for the video decoder
+    output      [7:0] adv_cnt,          // wrapping count of disc frames PLAY advanced
     output      [1:0] audio_en,         // {channel 1, channel 2} on, from the transport
     output     [16:0] dbg_seek_frame,
     output     [19:0] dbg_end_frame,
@@ -158,6 +160,7 @@ module ldp_top
         .pause(pause), .disc_hold(disc_hold), .post_seek_frames(post_seek_frames), .stop_tail_frames(stop_tail_frames), .clip_end_frame(clip_end_frame),
         .disc_2997(disc_2997), .park_frame(park_frame),
         .search_cmd_o(search_cmd_o), .seek_target_o(seek_target_o), .play_end_o(play_end_o), .playing(playing), .disc_moving_o(disc_moving),
+        .spd_q4_o(spd_q4), .adv_cnt_o(adv_cnt),
         .dbg_seek_frame(dbg_seek_frame),
         .audio_en(audio_en)
     );

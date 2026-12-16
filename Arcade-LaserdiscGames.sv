@@ -975,6 +975,8 @@ wire  [7:0] ldp_0_status, ldp_0_tx_byte, ldp_0_glyph, ldp_0_tx, ldp_0_ty;
 wire        ldp_0_sstb, ldp_0_cstb, ldp_0_ready_n, ldp_0_fvalid, ldp_0_tx_valid;
 wire        ldp_0_search, ldp_0_end, ldp_0_playing, ldp_0_twe, ldp_0_ton;
 wire        ldp_0_moving;    // disc advancing -> mpeg2video runs only while 1 (Daphne vldp still frame)
+wire  [4:0] ldp_0_spd_q4;    // variable-speed PLAY (GP World A0-A7) -> mpeg2video, see the decoder's speed lock
+wire  [7:0] ldp_0_adv_cnt;
 wire [16:0] ldp_0_frame, ldp_0_seek_f;
 wire [16:0] ldp_0_seek_tgt;   // commanded seek target (Daphne-style), -> rv32 LD_SEEK_FRAME
 wire [19:0] ldp_0_end_f;
@@ -1007,6 +1009,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .frame_valid(ldp_0_fvalid), .tx_valid(ldp_0_tx_valid), .tx_byte(ldp_0_tx_byte), .tx_pop(ldp_0_i.tx_pop),
     .search_cmd_o(ldp_0_search), .seek_target_o(ldp_0_seek_tgt), .play_end_o(ldp_0_end), .curr_frame(ldp_0_frame),
     .pause(ldp_0_i.pause), .disc_hold(ldp_0_i.disc_hold), .playing(ldp_0_playing), .disc_moving(ldp_0_moving), .audio_en(ldp_0_aud_en),
+    .spd_q4(ldp_0_spd_q4), .adv_cnt(ldp_0_adv_cnt),
     .dbg_seek_frame(ldp_0_seek_f), .dbg_end_frame(ldp_0_end_f), .dbg_flags(ldp_0_flags),
     .post_seek_frames(ldp_0_i.post_seek_frames), .disc_2997(ldp_0_i.disc_2997),
     // Dragon's Lair / Space Ace stop at a clip's end and expect its last picture on screen
@@ -2192,6 +2195,16 @@ always @(posedge clk_dec_81) begin
     pause_dec_s1 <= pause_cpu | fb_seek_hold | ~ldp_0_moving;
     pause_dec_s2 <= pause_dec_s1;
 end
+// Variable-speed PLAY into the decoder domain. Both change at most once per disc frame (~33 ms), so
+// a two-stage synchroniser plus "same value two clocks running" hands over a whole, settled word.
+reg  [4:0] spd_q4_s1, spd_q4_s2, spd_q4_dec = 5'd4;
+reg  [7:0] adv_s1, adv_s2, adv_dec = 8'd0;
+always @(posedge clk_dec_81) begin
+    spd_q4_s1 <= ldp_0_spd_q4;  spd_q4_s2 <= spd_q4_s1;
+    adv_s1    <= ldp_0_adv_cnt; adv_s2    <= adv_s1;
+    if (spd_q4_s2 == spd_q4_s1) spd_q4_dec <= spd_q4_s2;
+    if (adv_s2 == adv_s1)       adv_dec    <= adv_s2;
+end
 
 // Sub-720 horizontal stretch (<720 -> 720) on 15 kHz analog rasters, and vertical scaling for 240p/480i
 wire       hfill_dec  = ml_15k && (mpeg_hsz_dec != 14'd0) && (mpeg_hsz_dec < 14'd720);
@@ -2241,6 +2254,8 @@ mpeg2video u_mpeg2video (
     .disp_keep              (rv_disp_keep_dec),
     .disp_quiesced          (mpeg_disp_quiesced_dec),
     .preroll_load           (rv_preroll_load_dec),
+    .spd_q4                 (spd_q4_dec),
+    .adv_cnt                (adv_dec),
     .preroll_cnt_in         (rv_preroll_cnt_dec),
     .preroll_active         (mpeg_preroll_active_dec),
     .preroll_done           (mpeg_preroll_done_dec),
