@@ -54,8 +54,7 @@ module gpw_sprites
                      S_FETCH = 4'd5, S_WAIT = 4'd6, S_PUT = 4'd7;
     reg  [3:0]  st;
     reg  [15:0] vpos_q;
-    reg  [7:0]  tgt_y;              // sprite-space row being drawn
-    reg         tgt_ok;             // tgt_y is inside the sprite space
+    reg signed [10:0] ty_s;         // sprite-space row being drawn (before the per-sprite adjust)
     reg  [5:0]  idx;
     reg  [3:0]  k;
     reg  [7:0]  b [0:7];
@@ -77,6 +76,10 @@ module gpw_sprites
     wire [15:0] vnext   = (vpos >= 16'd239) ? 16'd0 : vpos + 16'd1;
     wire signed [10:0] ty = $signed({3'b000, vnext[7:0]}) + $signed({{2{v_ofs[8]}}, v_ofs});
     wire [3:0]  pen     = pix4[15:12];
+    // Hypseus 3.0.2 draw_sprite: every sprite 12 rows down (v_ofs), but sprite #1 (the course-select
+    // square) only 8, or 1 when it starts in the top rows (y_top + 1 < 4). Here as a row adjust on
+    // top of v_ofs: +4 / +11. Valid once y_top (b[0]) has arrived, i.e. from S_RD k==3 on.
+    wire signed [10:0] eff_k3 = ty_s + ((idx == 6'd1) ? ((b[0] < 8'd3) ? 11'sd11 : 11'sd4) : 11'sd0);
     wire signed [11:0] xj = x + $signed({10'd0, j});
     wire [31:0] prod_w   = {b[5], b[4]} * {8'd0, row1};
     wire [15:0] rowsrc   = {b[7], b[6]} + prod;
@@ -96,8 +99,7 @@ module gpw_sprites
             vpos_q <= vpos;
             if (vpos != vpos_q) begin
                 front <= ~front;
-                tgt_y  <= ty[7:0];
-                tgt_ok <= (ty >= 11'sd0) && (ty < 11'sd256);
+                ty_s  <= ty;
                 lb_wa <= 9'd0;
                 st    <= S_CLR;
                 if (rd_pend && !rd_valid) rd_drop <= 1'b1;
@@ -109,7 +111,7 @@ module gpw_sprites
                     lb_we <= 1'b1; lb_wd <= 8'd0;
                     if (lb_we) lb_wa <= lb_wa + 9'd1;
                     if (lb_we && lb_wa == 9'd358) begin
-                        idx <= 6'd0; k <= 4'd0; st <= tgt_ok ? S_RD : S_IDLE;
+                        idx <= 6'd0; k <= 4'd0; st <= S_RD;
                     end
                 end
 
@@ -120,15 +122,17 @@ module gpw_sprites
                     k <= k + 4'd1;
                     if (k == 4'd9) st <= S_EV1;
                     // y_top has arrived and y_bot is on spr_q: skip a sprite that misses this line.
-                    if (k == 4'd3 && !((spr_q != 8'd0) && (spr_q > b[0]) && (tgt_y > b[0]) && (tgt_y <= spr_q))) begin
+                    if (k == 4'd3 && !((spr_q != 8'd0) && (spr_q > b[0]) &&
+                                       (eff_k3 > $signed({3'b000, b[0]})) && (eff_k3 <= $signed({3'b000, spr_q})))) begin
                         k <= 4'd0;
                         if (idx == 6'd63) st <= S_IDLE; else idx <= idx + 6'd1;
                     end
                 end
 
                 S_EV1: begin
-                    vis  <= (b[1] != 8'd0) && (b[1] > b[0]) && (tgt_y > b[0]) && (tgt_y <= b[1]);
-                    row1 <= tgt_y - b[0];
+                    vis  <= (b[1] != 8'd0) && (b[1] > b[0]) &&
+                            (eff_k3 > $signed({3'b000, b[0]})) && (eff_k3 <= $signed({3'b000, b[1]}));
+                    row1 <= eff_k3[7:0] - b[0];
                     st   <= S_EV2;
                 end
 

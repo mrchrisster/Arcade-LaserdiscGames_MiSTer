@@ -322,14 +322,22 @@ module GPWorld
     end
 
     //--------------------------------------------------------- renderer ------
-    // 360 source columns across the 512 raster (x45/64); 240 visible rows starting
-    // at tile row 2 (Daphne shifts the overlay up 16 lines).
-    localparam [7:0] V_OFS = 8'd16;
-    // Sprites sit 28 lines lower than the tiles (tuned on HW: player car flush with the bottom edge).
+    // 360 source columns across the 512 raster (x45/64), two screen lines per overlay row.
+    // Vertical placement measured against Hypseus 3.0.2 on the course-select screen (core 15i
+    // screenshot vs Hypseus, both on the 480-line disc picture; scales already matched):
+    //   tiles   ("PUSH START" 209 vs 251, "CREDITS" 385 vs 428): 42 lines (21 rows) too high,
+    //           so the first visible line shows overlay row -5 (rows above 0 are empty);
+    //   sprites: the player car already matched at -12 (Hypseus draws sprites 12 rows down,
+    //           tiles 5, gpworld.cpp draw_sprite p = 12 / repaint p = 5). Only sprite #1, the
+    //           course-select square, sat 24 lines low: Hypseus moves it 8 rows, or 1 at the top
+    //           (gpw_sprites.sv applies that per sprite).
+    localparam signed [8:0] V_OFS     = -9'sd5;
     localparam signed [8:0] SPR_V_OFS = -9'sd12;
     wire [21:0] sx_mul = ovl_hraw[9:0] * 12'd45;
     wire  [8:0] src_x  = sx_mul[14:6];
-    wire  [7:0] src_y  = ovl_vpos[7:0] + V_OFS;
+    wire signed [9:0] ty_tile = $signed({2'b00, ovl_vpos[7:0]}) + V_OFS;
+    wire        tile_row_ok = ~ty_tile[9];        // overlay rows above 0 hold no tiles
+    wire  [7:0] src_y  = ty_tile[7:0];
     // DIAG-REVERT-2026-10-16: original below -- no horizontal gate (hblank pixel leaks into x=0)
     // wire        in_win = (ovl_vpos < 16'd240);
     wire        in_win = (ovl_vpos < 16'd240) && (ovl_hraw < 16'd512);   // DIAG: active columns only
@@ -428,14 +436,39 @@ module GPWorld
     wire [3:0] s_b = PAL_RB_SWAP ? spal_lo_D[3:0] : spal_hi_D[3:0];
 
     // Tiles over sprites (Daphne draws sprites first). Sprite pixels are opaque even when black.
-    wire tile_op = (pix != 2'd0) && !c_black;
+    wire tile_op = tile_row_ok && (pix != 2'd0) && !c_black;
     wire spr_op  = (spx[3:0] != 4'd0);
+
+    // Gear indicator. The cabinet's shifter is a physical lever with no picture of its own; Daphne
+    // and Hypseus print HIGH/LOW (Hypseus "Lo") bottom-left so a pad player knows the gear. Two
+    // 8x8 letters at overlay columns 8..23, rows 216..223, white, over everything.
+    wire       gear_win = tile_row_ok && (ty_tile >= 10'sd216) && (ty_tile < 10'sd224) &&
+                          (src_x >= 9'd8) && (src_x < 9'd24);
+    wire [8:0] gear_x   = src_x - 9'd8;
+    reg  [7:0] gear_row;
+    always @* begin
+        case ({gear_low, gear_x[3], ty_tile[2:0]})
+            // H I
+            5'b0_0_000, 5'b0_0_001, 5'b0_0_010, 5'b0_0_100, 5'b0_0_101, 5'b0_0_110: gear_row = 8'h66;
+            5'b0_0_011: gear_row = 8'h7E;
+            5'b0_1_000, 5'b0_1_110: gear_row = 8'h3C;
+            5'b0_1_001, 5'b0_1_010, 5'b0_1_011, 5'b0_1_100, 5'b0_1_101: gear_row = 8'h18;
+            // L O
+            5'b1_0_110: gear_row = 8'h7E;
+            5'b1_0_000, 5'b1_0_001, 5'b1_0_010, 5'b1_0_011, 5'b1_0_100, 5'b1_0_101: gear_row = 8'h60;
+            5'b1_1_000, 5'b1_1_110: gear_row = 8'h3C;
+            5'b1_1_001, 5'b1_1_010, 5'b1_1_011, 5'b1_1_100, 5'b1_1_101: gear_row = 8'h66;
+            default: gear_row = 8'h00;
+        endcase
+    end
+    wire gear_op = gear_win && gear_row[~gear_x[2:0]];
 
     always @(posedge clk_sys) begin
         if (!reset) begin ovl_rgb <= 24'd0; ovl_opaque <= 1'b0; end
         else if (ovl_ce_pix) begin
-            ovl_rgb    <= tile_op ? {c_r, c_r, c_g, c_g, c_b, c_b} : {s_r, s_r, s_g, s_g, s_b, s_b};
-            ovl_opaque <= in_win && (tile_op || spr_op);
+            ovl_rgb    <= gear_op ? 24'hFFFFFF :
+                          tile_op ? {c_r, c_r, c_g, c_g, c_b, c_b} : {s_r, s_r, s_g, s_g, s_b, s_b};
+            ovl_opaque <= in_win && (gear_op || tile_op || spr_op);
         end
     end
 
