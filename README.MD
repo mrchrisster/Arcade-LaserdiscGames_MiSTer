@@ -91,12 +91,13 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Thayer's Quest | 1984 | RDI Video Systems | works; **needs a keyboard and sound**: the game speaks its prompts (press a key, type your name, answer Yes with F1) while the screen still shows "Insert additional tokens" |
 | Cliff Hanger | 1983 | Stern | tested on hardware |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
+| GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds need the Hypseus samples (see below) |
 
-Boards for Astron Belt, Cobra Command, GP World, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
+Boards for Astron Belt, Cobra Command, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
 
-### GP World (in progress)
+### GP World
 
-GP World boots, takes coins and races; its launcher is in [`releases/Not Working`](releases/Not%20Working) while it is being tested. The road follows the car's speed, and the core always runs it on its built-in LD-V1000 model (the launcher sets this).
+GP World plays on the core: it boots, takes coins and races, and its launcher is in [`releases/`](releases). The road follows the car's speed, and the core always runs it on its built-in LD-V1000 model (the launcher sets this).
 
 **Sound.** The cabinet made its engine, tire and crash sounds with an analog sound board that no emulator reproduces, so out of the box a race only has the disc's audio, and the player mutes that whenever the car is not at exactly 1x speed. For race sounds the core plays samples on the same game events [Hypseus](https://github.com/DirtBagXon/hypseus-singe) does, using Hypseus's own sample files (Hypseus calls them non-authentic; they are not included here):
 
