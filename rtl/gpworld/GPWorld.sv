@@ -32,6 +32,7 @@ module GPWorld
     input         [15:0] dsw,          // dsw[7:0] = DSW1, dsw[15:8] = DSW2
     input         [15:0] ana_l,        // left stick  {Y, X}, -127..127: X steers
     input         [15:0] ana_r,        // right stick {Y, X}: Y up = gas, down = brake
+    input          [1:0] steer_sens,   // OSD Steering: 0 Normal, 1 Soft, 2 Softer
 
     output signed [15:0] sound_l,
     output signed [15:0] sound_r,
@@ -229,8 +230,18 @@ module GPWorld
         mag = v[7] ? ((v == 8'h80) ? 8'd127 : (~v + 8'd1)) : v;
     endfunction
     wire [7:0] ax_m = mag(ana_l[7:0]);
-    wire [2:0] ax_amt = (ax_m < 8'd12) ? 3'd0 : (ax_m < 8'd35) ? 3'd1 : (ax_m < 8'd58) ? 3'd2 :
-                        (ax_m < 8'd81) ? 3'd3 : (ax_m < 8'd104) ? 3'd4 : 3'd5;
+    // OSD Steering picks the thresholds (|X| out of 127) where the amount steps up:
+    //   Normal  12 35 58 81 104   even steps (core 17a)
+    //   Soft    20 48 72 94 114   wider dead zone, small amounts last longer
+    //   Softer  28 58 84 106 122  widest dead zone, 5 only at full stick
+    reg  [7:0] th1, th2, th3, th4, th5;
+    always @* case (steer_sens)
+        2'd1:    {th1, th2, th3, th4, th5} = {8'd20, 8'd48, 8'd72, 8'd94,  8'd114};
+        2'd2:    {th1, th2, th3, th4, th5} = {8'd28, 8'd58, 8'd84, 8'd106, 8'd122};
+        default: {th1, th2, th3, th4, th5} = {8'd12, 8'd35, 8'd58, 8'd81,  8'd104};
+    endcase
+    wire [2:0] ax_amt = (ax_m < th1) ? 3'd0 : (ax_m < th2) ? 3'd1 : (ax_m < th3) ? 3'd2 :
+                        (ax_m < th4) ? 3'd3 : (ax_m < th5) ? 3'd4 : 3'd5;
     wire [2:0] ar   = ana_l[7] ? 3'd0 : ax_amt;
     wire [2:0] al   = ana_l[7] ? ax_amt : 3'd0;
     wire [2:0] st_r = (p1[3] && ar < 3'd4) ? 3'd4 : ar;

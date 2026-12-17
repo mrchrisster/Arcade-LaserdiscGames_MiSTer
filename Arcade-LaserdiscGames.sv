@@ -203,6 +203,7 @@ localparam CONF_STR = {
 	"SC1,OGG,Load Audio (.ogg);",
 	"SC2,DAT,Load Index (.dat);",
 	"H1O9,Disc Side,Side 1,Side 2;",
+	"H2O[40:39],Steering,Normal,Soft,Softer;",
 	"-;",
 	"P1,Video;",
 	"P1OLM,Video Timing,HDMI 480p,CRT 480i,CRT 240p,Film 24Hz;",
@@ -292,7 +293,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({~is_gtg, direct_video}),
+	.status_menumask({~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_upload(ioctl_upload),
@@ -1284,7 +1285,7 @@ GPWorld #(.CLK_HZ(CORE_CLK_HZ)) gpw_inst
 	.spr_rd_valid(gp_spr_valid), .spr_rd_data(gp_spr_data),
 	.snd_rd_req(gp_snd_req), .snd_rd_addr(gp_snd_addr),
 	.snd_rd_valid(gp_snd_valid), .snd_rd_data(gp_snd_data),
-	.ana_l(joy_analog_0), .ana_r(joy_analog_r0),
+	.ana_l(joy_analog_0), .ana_r(joy_analog_r0), .steer_sens(status[40:39]),
 	.reset(game_run & brd[BRD_GPW]),
 	.clk_sys(CLK_CORE),
 
