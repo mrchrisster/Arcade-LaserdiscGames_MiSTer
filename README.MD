@@ -94,6 +94,20 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 
 Boards for Astron Belt, Cobra Command, GP World, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
 
+### GP World (in progress)
+
+GP World boots, takes coins and races; its launcher is in [`releases/Not Working`](releases/Not%20Working) while it is being tested. The road follows the car's speed, and the core always runs it on its built-in LD-V1000 model (the launcher sets this).
+
+**Sound.** The cabinet made its engine, tire and crash sounds with an analog sound board that no emulator reproduces, so out of the box a race only has the disc's audio, and the player mutes that whenever the car is not at exactly 1x speed. For race sounds the core plays samples on the same game events [Hypseus](https://github.com/DirtBagXon/hypseus-singe) does, using Hypseus's own sample files (Hypseus calls them non-authentic; they are not included here):
+
+1. Get the `sound` folder from a Hypseus install or release download.
+2. Copy these ten files from it to `games/LaserdiscGames/sound` on the SD card: `gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav`, `gr_alarm4.wav`.
+3. Run `laserdisc_setup.sh` again. It converts them into `gpwsound.bin` and adds it to GP World's `.tar`, also to one packed earlier. It says `added gpwsound.bin`; until then it lists it under `MISSING:`.
+
+The sounds follow the OSD board-sound volume and speaker settings.
+
+**Controls.** Steer with the D-pad or the left stick (the stick turns harder the further you push it). A is gas and B is brake, or use the right stick: up for gas, down for brake, both proportional. X shifts between LO and HI gear (shown at the bottom left).
+
 **Singe games (American Laser Games), in progress:** Mad Dog McCree, Mad Dog II, Crime Patrol, Crime Patrol 2: Drug Wars, The Last Bounty Hunter, Space Pirates and Who Shot Johnny Rock? run from their Daphne Singe sets. See [Singe games](#singe-games-american-laser-games) for setup, controls and status.
 
 ---
@@ -185,8 +199,6 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Cliff Hanger | `cliffhgr.zip` |
 | Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` |
 
-GP World steers with the D-pad or the left stick (the stick turns harder the further it goes), and the gas and brake are buttons A and B or the right stick (up = gas, down = brake, both proportional).
-
 ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player. GP World always uses the built-in model: at boot it sends the player a command the real firmware never takes, and would stop before its coin check. Its launcher says so (`<rom index="1">` byte 2 = `04`), and `laserdisc_setup.sh` writes it into every GP World launcher, so the OSD **LD-V1000 Player** option can stay on Firmware for the other games.
 
 A **Daphne video set** is the folder you already use with Daphne or Hypseus:
@@ -263,6 +275,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Thayer's Quest | Choice 1 | Choice 2 | Choice 3 | Choice 4 | Items | Drop Item | Pause |
 | Cliff Hanger | Hand | Foot | | | 1 Player Start | 2 Player Start | Pause |
 | Super Don Quix-ote | Action | | | | 1 Player Start | 2 Player Start | Pause |
+| GP World | Gas | Brake | Gear LO/HI | Test | 1 Player Start | 2 Player Start | Pause |
 
 The D-Pad or joystick moves. Thayer's Quest is played with a **USB keyboard**: the real machine has a full keypad, and the four pad buttons above only cover the numbered choice keys. Keep the sound on: the game asks its questions by voice. After coins, wait for "Press any key to continue", type your name a letter at a time and press Enter, then answer Yes with **F1** (No is **F10**). Keys pressed while it is speaking are ignored.
 
