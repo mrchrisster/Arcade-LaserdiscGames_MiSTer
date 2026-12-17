@@ -1,0 +1,21 @@
+gpwsound.bin - GP World race sound samples for the LaserdiscGames core
+
+The real GP World cabinet made its race sounds with an analog sound board.
+No recording or schematic of that board is known, and no emulator reproduces it.
+
+This file contains the ten samples that Hypseus Singe plays for GP World,
+converted to 22.05 kHz 8-bit signed mono by laserdisc_setup.sh (gpw_sound_bin):
+
+  gp_engine1.wav  gp_engine2.wav  gp_crash.wav  gp_count.wav  gp_signal.wav
+  dl_credit.wav   dl2_bad.wav     gp_tires.wav  gr_alarm4.wav gp_roar.wav
+
+Source: Hypseus Singe by DirtBagXon, https://github.com/DirtBagXon/hypseus-singe
+(sound/ folder), distributed under the GNU General Public License v3.0.
+Hypseus describes its GP World samples as non-authentic: they are not
+recordings of the original cabinet.
+
+dl_credit.wav, dl2_bad.wav and gr_alarm4.wav come from the Daphne/Hypseus
+sound set used for other games (coin, "dink" and gear sounds here); their
+original source is unclear.
+
+License: GNU General Public License v3.0, https://www.gnu.org/licenses/gpl-3.0.html
