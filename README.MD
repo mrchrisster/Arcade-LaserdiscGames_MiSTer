@@ -26,7 +26,7 @@ You do not convert, rename or edit anything. The core plays the same video and a
 |---|------|
 | **1** | **Core and launchers.** Copy the newest `.rbf` from [`releases/`](releases) to `/_Arcade/cores` and the `.mra` files to `/_Arcade`. |
 | **2** | **ROMs.** Put the ROM `.zip` files for your games in `/games/mame` ([which ones](#what-you-need)). |
-| **3** | **Your games.** Copy each Daphne game into `/games/LaserdiscGames/`, as a folder (any name) or the `.zip` it came in. |
+| **3** | **Your games.** Copy each Daphne game into `/games/LaserdiscGames/`, as a folder (any name) or the `.zip` it came in. For GP World also copy [`releases/gpworld/gpwsound.bin`](releases/gpworld) there (its race sounds). |
 | **4** | **The script.** Copy [`laserdisc_setup.sh`](releases/scripts/laserdisc_setup.sh) to `/Scripts`. On the MiSTer, open **Scripts** and run **laserdisc_setup**. |
 | **5** | **Play.** Start a game from **Arcade → _Laserdisc Games**. |
 
@@ -91,7 +91,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Thayer's Quest | 1984 | RDI Video Systems | works; **needs a keyboard and sound**: the game speaks its prompts (press a key, type your name, answer Yes with F1) while the screen still shows "Insert additional tokens" |
 | Cliff Hanger | 1983 | Stern | tested on hardware |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
-| GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds need the Hypseus samples (see below) |
+| GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds included (Hypseus samples, see below) |
 
 Boards for Astron Belt, Cobra Command, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
 
@@ -99,13 +99,16 @@ Boards for Astron Belt, Cobra Command, Goal To Go, M.A.C.H. 3 and Us vs Them are
 
 GP World plays on the core: it boots, takes coins and races, and its launcher is in [`releases/`](releases). The road follows the car's speed, and the core always runs it on its built-in LD-V1000 model (the launcher sets this).
 
-**Sound.** The cabinet made its engine, tire and crash sounds with an analog sound board that no emulator reproduces, so out of the box a race only has the disc's audio, and the player mutes that whenever the car is not at exactly 1x speed. For race sounds the core plays samples on the same game events [Hypseus](https://github.com/DirtBagXon/hypseus-singe) does, using Hypseus's own sample files (Hypseus calls them non-authentic; they are not included here):
+**Sound.** The cabinet made its race sounds with an analog sound board that no emulator reproduces. Like [Hypseus](https://github.com/DirtBagXon/hypseus-singe), the core plays samples on the same game events instead: the engine (a different note in LO and HI gear), the start roar, tires, crashes and bumps, the countdown and start signal, coins and the gear shift. The samples ship with the core as [`releases/gpworld/gpwsound.bin`](releases/gpworld), so no Hypseus install is needed:
 
-1. Get the `sound` folder from a Hypseus install or release download.
-2. Copy these ten files from it to `games/LaserdiscGames/sound` on the SD card: `gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav`, `gr_alarm4.wav`.
-3. Run `laserdisc_setup.sh` again. It converts them into `gpwsound.bin` and adds it to GP World's `.tar`, also to one packed earlier. It says `added gpwsound.bin`; until then it lists it under `MISSING:`.
+1. Copy `gpwsound.bin` to `games/LaserdiscGames` on the SD card (or next to `laserdisc_setup.sh`).
+2. Run `laserdisc_setup.sh`. It adds `gpwsound.bin` to GP World's `.tar`, also to one packed earlier, and says `added gpwsound.bin`.
 
-The sounds follow the OSD board-sound volume and speaker settings.
+The samples follow the OSD board-sound volume and speaker settings. The disc's own audio still plays, but the player mutes it whenever the disc is not running at exactly 1x, so at racing speed you mostly hear the samples.
+
+The samples are Hypseus Singe's, by DirtBagXon, under the GPL-3 (see [`NOTICE.txt`](releases/gpworld/NOTICE.txt)). Hypseus describes them as non-authentic: they are not recordings of the cabinet. `dl_credit`, `dl2_bad` and `gr_alarm4` come from the Daphne/Hypseus sound set used for other games, and their original source is unclear.
+
+*Rebuilding it yourself:* if the ten `.wav` files (`gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav`, `gr_alarm4.wav`) are in `games/LaserdiscGames/sound` or the GP World game folder, the script builds `gpwsound.bin` from them instead of using the bundled one.
 
 **Controls.** Steer with the D-pad or the left stick (the stick turns harder the further you push it; if it feels too twitchy, set **Steering** in the OSD to Soft or Softer, which widen the dead zone and save full lock for a stick pushed all the way; the D-pad is not affected). A is gas and B is brake, or use the right stick: up for gas, down for brake, both proportional. X shifts between LO and HI gear (shown at the bottom left).
 
@@ -229,7 +232,7 @@ The script still installs a game when something it needs to play fully is missin
 | It says | What to do |
 |---------|-----------|
 | `m3target.bin ... was not found` | M.A.C.H. 3 only. The game's target data, which the real board reads from the disc's audio track. Without it the attract mode plays, but after a coin the game stops at the CHECKLIST screen. Copy `m3target.bin` (971,776 bytes, from Daphne's `mach3` ROM set) into the game folder, or put Daphne's `mach3.zip` that contains it in `games/mame`, and run the script again. It adds the file to the game's `.tar`, also to one packed earlier. |
-| `gpwsound.bin could not be made` | GP World only. The cabinet's race sounds came from an analog sound board that no emulator reproduces; like Hypseus, the core plays samples instead (Hypseus's own, which it calls non-authentic). Copy `gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav` and `gr_alarm4.wav` from Hypseus's `sound` folder into `games/LaserdiscGames/sound` (or the GP World game folder) and run the script again. It converts them into `gpwsound.bin` in the game's `.tar`. Without it the race has disc audio only, which the player mutes whenever the disc is not at 1x. |
+| `gpwsound.bin was not found` | GP World only: the race sound samples. Copy [`releases/gpworld/gpwsound.bin`](releases/gpworld) into `games/LaserdiscGames` (or next to the script) and run the script again. Without it the race has disc audio only, which the player mutes whenever the disc is not at 1x. |
 | `ROM zip ... is not in games/mame` | The launcher can't start the game without its ROMs. Put the zip the `.mra` names in `games/mame`. |
 
 ### Converting HD sets

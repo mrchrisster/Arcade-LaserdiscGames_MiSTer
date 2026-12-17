@@ -61,8 +61,9 @@ EXTRA = {
 
 # GP World's race sound effects. The cabinet's sound board is discrete analog and no recording of it
 # is known; Hypseus plays its own samples instead, and the core (20261217a on) does the same with
-# gpwsound.bin, built here from the Hypseus .wav files: copy them from Hypseus's sound folder into
-# games/LaserdiscGames/sound (or the GP World game folder). Order = the core's sample numbers.
+# gpwsound.bin. The core's releases/gpworld has it ready-made (from Hypseus's samples, GPL-3); it is
+# also rebuilt here from Hypseus's .wav files when they are in games/LaserdiscGames/sound (or the GP
+# World game folder). Order = the core's sample numbers.
 GPW_SOUNDS = ["gp_engine1.wav", "gp_engine2.wav", "gp_crash.wav", "gp_count.wav", "gp_signal.wav",
               "dl_credit.wav", "dl2_bad.wav", "gp_tires.wav", "gr_alarm4.wav", "gp_roar.wav"]
 GPW_RATE = 22050
@@ -121,6 +122,22 @@ def gpw_sound_bin(idx, dirs):
         data += pcm
         off += len(pcm)
     return (bytes(hdr + data) if off <= 0x40000 else None), [n for n in GPW_SOUNDS if not found.get(n)]
+
+def gpw_sound_bundled(dirs):
+    """The ready-made gpwsound.bin from the core's releases/gpworld, used when no .wav files are found."""
+    here = os.environ.get("LD_SCRIPT_DIR", ".")
+    dirs = list(dirs) + [os.path.join(os.path.dirname(os.path.normpath(d)), "LaserdiscGames") for d in dirs]
+    for d in [here, os.path.join(here, "gpworld"), os.path.join(os.path.dirname(here), "gpworld")] + \
+             [os.path.join(d, "gpworld") for d in dirs] + dirs:
+        p = os.path.join(d, "gpwsound.bin")
+        try:
+            with open(p, "rb") as f:
+                b = f.read(0x40001)
+        except OSError:
+            continue
+        if b[:4] == b"GPWS" and 4 + 4 * len(GPW_SOUNDS) <= len(b) <= 0x40000:
+            return b
+    return None
 
 # Games that must run the LD-V1000 HLE rather than the player's real firmware, whatever the OSD
 # "LD-V1000 Player" says. The launcher carries it in <rom index="1">, byte 2, bit 2 (core 20261215i on).
@@ -474,9 +491,11 @@ def find_extra(setname, idx, zip_dirs):
                     % (member, format(size, ","), crc, why, setname, setname)))
     if setname == "gpworld":
         data, _lost = gpw_sound_bin(idx, zip_dirs)
-        why = ("gpwsound.bin could not be made: the Hypseus race sound files (%s) were not found. The game "
-               "plays with disc audio only. Copy them from Hypseus's sound folder into games/LaserdiscGames/sound "
-               "and run this again" % ", ".join(GPW_SOUNDS)) if data is None else None
+        if data is None:
+            data = gpw_sound_bundled(zip_dirs)
+        why = ("gpwsound.bin was not found: copy it from the core's releases/gpworld folder into "
+               "games/LaserdiscGames (or next to this script) and run this again. The game plays with disc "
+               "audio only until then") if data is None else None
         out.append(("gpwsound.bin", data, why))
     return out
 
