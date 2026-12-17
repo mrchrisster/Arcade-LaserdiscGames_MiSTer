@@ -6,7 +6,7 @@
 <h1 align="center">Laserdisc Games FPGA Core</h1>
 
 <p align="center">
-  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote and more.
+  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World and more.
 </p>
 
 <p align="center">
@@ -123,7 +123,7 @@ The American Laser Games titles run from their **Daphne Singe** versions. These 
 | Game | Folder name in Daphne Singe | Status |
 |------|-----------------------------|--------|
 | Mad Dog McCree | `maddog` | plays: tutorial, options menu, levels, high scores |
-| Who Shot Johnny Rock? | `johnnyrock` | coins up, starts and shows its overlay; full play not tested |
+| Who Shot Johnny Rock? | `johnnyrock` | plays: a first session on hardware went well; not played through yet |
 | Mad Dog II: The Lost Gold | `maddog2` | not tested yet |
 | Crime Patrol | `crimepatrol` | not tested yet |
 | Crime Patrol 2: Drug Wars | `drugwars` | not tested yet |
@@ -340,7 +340,7 @@ Run `python build_release.py` to rebuild the RV32IMC firmware (`fw/build_fw.py` 
 
 ## Legal Notice
 
-This project contains **no copyrighted game data**.
+This project contains **no game ROMs or disc video**. The one sound file it ships, GP World's `gpwsound.bin`, holds Hypseus Singe's GPL-3 samples (see [`NOTICE.txt`](releases/gpworld/NOTICE.txt)).
 
 Users are responsible for obtaining and using ROM files and video in accordance with applicable laws.
 
@@ -354,4 +354,5 @@ Do not request ROM files in issues or discussions.
 - MPEG-2 FPGA decoder & `mem_shim_burst`: `owenb321/MiSTer_DVD` / `mpeg2fpga` (BSD license, see `rtl/LICENSE-MPEG2`)
 - Hazard3 RV32IMC soft-core: Luke Wren (Apache-2.0 license, see `rtl/rv32/hazard3/LICENSE`)
 - Tremor (`libvorbisidec`) & `libogg`: Xiph.Org Foundation (BSD license, see `fw/tremor/COPYING`, `fw/ogg/COPYING`)
+- GP World race sound samples: [Hypseus Singe](https://github.com/DirtBagXon/hypseus-singe) by DirtBagXon (GPL-3.0, see `releases/gpworld/NOTICE.txt`)
 - Original arcade games © Cinematronics and the other respective rights holders
