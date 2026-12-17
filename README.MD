@@ -107,7 +107,7 @@ GP World plays on the core: it boots, takes coins and races, and its launcher is
 
 The sounds follow the OSD board-sound volume and speaker settings.
 
-**Controls.** Steer with the D-pad or the left stick (the stick turns harder the further you push it). A is gas and B is brake, or use the right stick: up for gas, down for brake, both proportional. X shifts between LO and HI gear (shown at the bottom left).
+**Controls.** Steer with the D-pad or the left stick (the stick turns harder the further you push it; if it feels too twitchy, set **Steering** in the OSD to Soft or Softer, which widen the dead zone and save full lock for a stick pushed all the way; the D-pad is not affected). A is gas and B is brake, or use the right stick: up for gas, down for brake, both proportional. X shifts between LO and HI gear (shown at the bottom left).
 
 **Singe games (American Laser Games), in progress:** Mad Dog McCree, Mad Dog II, Crime Patrol, Crime Patrol 2: Drug Wars, The Last Bounty Hunter, Space Pirates and Who Shot Johnny Rock? run from their Daphne Singe sets. See [Singe games](#singe-games-american-laser-games) for setup, controls and status.
 
