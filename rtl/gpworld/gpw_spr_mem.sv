@@ -18,7 +18,8 @@
 //============================================================================
 module gpw_spr_mem
 #(
-    parameter [27:0] BASE = 28'h2000000     // byte base; clear of the framebuffer at 0x30000000
+    parameter [27:0] BASE = 28'h2000000,    // byte base; clear of the framebuffer at 0x30000000
+    parameter [27:0] SND_BASE = 28'h1E00000 // gpwsound.bin, put there by the firmware (RV32 0x20E00000)
 )
 (
     input             clk,
@@ -36,6 +37,12 @@ module gpw_spr_mem
     input      [17:0] rd_addr,              // {bank[2:0], addr[14:0]}
     output reg        rd_valid,             // 1-cycle
     output reg [15:0] rd_data,              // {plane1, plane0}
+
+    // ---- sound samples (gpw_sound.sv), below the renderer ----
+    input             snd_req,              // 1-cycle
+    input      [17:1] snd_addr,             // byte offset in gpwsound.bin, word aligned
+    output reg        snd_valid,            // 1-cycle
+    output reg [15:0] snd_data,
 
     // ---- ddram.sv "rom" port ----
     output reg [27:1] mem_addr,
@@ -58,6 +65,8 @@ module gpw_spr_mem
     reg  [7:0] ld_byte;
     reg        rd_pend;
     reg [17:0] rd_word;
+    reg        snd_pend, is_snd;
+    reg [17:1] snd_word;
 
     // A download write that DDR never acknowledges must not hang the MiSTer: ioctl_wait
     // stalls the HPS until the write is done, so give up after ~1 ms (80k clocks) and drop
@@ -72,8 +81,9 @@ module gpw_spr_mem
 
     always @(posedge clk) begin
         rd_valid <= 1'b0;
+        snd_valid <= 1'b0;
         if (!en) begin
-            busy <= 1'b0; is_rd <= 1'b0; ld_pend <= 1'b0; rd_pend <= 1'b0;
+            busy <= 1'b0; is_rd <= 1'b0; ld_pend <= 1'b0; rd_pend <= 1'b0; snd_pend <= 1'b0; is_snd <= 1'b0;
             mem_req <= mem_ack; mem_we <= 1'b0;
         end else begin
             if (in_spr) begin
@@ -85,6 +95,10 @@ module gpw_spr_mem
             if (rd_req) begin
                 rd_pend <= 1'b1;
                 rd_word <= rd_addr;
+            end
+            if (snd_req) begin
+                snd_pend <= 1'b1;
+                snd_word <= snd_addr;
             end
 
             if (!busy) begin
@@ -100,8 +114,14 @@ module gpw_spr_mem
                     mem_addr <= BASE[27:1] + {9'd0, rd_word};
                     mem_we   <= 1'b0;
                     mem_req  <= ~mem_req;
-                    busy     <= 1'b1; is_rd <= 1'b1;
+                    busy     <= 1'b1; is_rd <= 1'b1; is_snd <= 1'b0;
                     rd_pend  <= 1'b0;
+                end else if (snd_pend && !snd_req && !rd_req) begin
+                    mem_addr <= SND_BASE[27:1] + {10'd0, snd_word};
+                    mem_we   <= 1'b0;
+                    mem_req  <= ~mem_req;
+                    busy     <= 1'b1; is_rd <= 1'b1; is_snd <= 1'b1;
+                    snd_pend <= 1'b0;
                 end
             end else if (wr_give_up) begin
                 busy    <= 1'b0;
@@ -111,8 +131,10 @@ module gpw_spr_mem
                 busy   <= 1'b0;
                 mem_we <= 1'b0;
                 if (is_rd) begin
-                    rd_data  <= mem_dout;
-                    rd_valid <= 1'b1;
+                    if (is_snd) snd_data <= mem_dout;
+                    else        rd_data  <= mem_dout;
+                    rd_valid  <= ~is_snd;
+                    snd_valid <= is_snd;
                 end
             end
         end

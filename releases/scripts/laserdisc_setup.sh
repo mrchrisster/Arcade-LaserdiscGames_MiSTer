@@ -20,7 +20,7 @@ exec python3 -u -c "$(sed -n '/^#__PYTHON__$/,$p' "$0")" "$@"
 exit 1
 
 #__PYTHON__
-import argparse, os, re, shutil, subprocess, sys, tempfile, zipfile, zlib
+import argparse, array, os, re, shutil, subprocess, sys, tempfile, wave, zipfile, zlib
 
 # ---- games the core can play: setname -> (title, detection patterns) -------------------------
 # Patterns are matched (case-insensitive) against the folder name, the framefile name and the
@@ -58,6 +58,67 @@ EXTRA = {
                "the game's target data (on the real disc it is in the audio track). Without it the "
                "attract mode plays, but after a coin the game stops at the CHECKLIST screen")],
 }
+
+# GP World's race sound effects. The cabinet's sound board is discrete analog and no recording of it
+# is known; Hypseus plays its own samples instead, and the core (20261217a on) does the same with
+# gpwsound.bin, built here from the Hypseus .wav files: copy them from Hypseus's sound folder into
+# games/LaserdiscGames/sound (or the GP World game folder). Order = the core's sample numbers.
+GPW_SOUNDS = ["gp_engine1.wav", "gp_engine2.wav", "gp_crash.wav", "gp_count.wav", "gp_signal.wav",
+              "dl_credit.wav", "dl2_bad.wav", "gp_tires.wav", "gr_alarm4.wav", "gp_roar.wav"]
+GPW_RATE = 22050
+
+def wav_to_s8(path):
+    """A PCM .wav as 8-bit signed mono at GPW_RATE (bytes), or None."""
+    try:
+        w = wave.open(path, "rb")
+        ch, sw, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+        raw = w.readframes(n)
+        w.close()
+    except (OSError, EOFError, wave.Error):
+        return None
+    if sw == 2:
+        a = array.array("h"); a.frombytes(raw[:len(raw) // 2 * 2])
+        if sys.byteorder == "big":
+            a.byteswap()
+    elif sw == 1:
+        a = array.array("h", ((b - 128) << 8 for b in raw))
+    else:
+        return None
+    if ch > 1:
+        a = array.array("h", (sum(a[i:i + ch]) // ch for i in range(0, len(a) - ch + 1, ch)))
+    out = bytearray()
+    step, pos = rate / GPW_RATE, 0.0
+    while int(pos) < len(a):
+        i = int(pos)
+        j = min(len(a), max(i + 1, int(pos + step)))
+        v = sum(a[i:j]) // (j - i)              # average over the step (simple low-pass)
+        v = (v + 128) >> 8
+        out.append(max(-128, min(127, v)) & 0xFF)
+        pos += step
+    return bytes(out[:65535])
+
+def gpw_sound_bin(idx, dirs):
+    """-> (gpwsound.bin bytes or None, names of the .wav files not found)."""
+    where = [os.path.join(d, "sound") for d in dirs] + list(dirs)
+    found = {}
+    for name in GPW_SOUNDS:
+        p = (idx or {}).get(name)
+        if not p:
+            p = next((os.path.join(d, f) for d in where if os.path.isdir(d)
+                      for f in os.listdir(d) if f.lower() == name), None)
+        if p:
+            found[name] = wav_to_s8(p)
+    if not any(found.get(n) for n in GPW_SOUNDS if n.startswith("gp_")):
+        return None, GPW_SOUNDS
+    hdr, data = bytearray(b"GPWS"), bytearray()
+    off = 4 + 4 * len(GPW_SOUNDS)
+    for name in GPW_SOUNDS:
+        pcm = found.get(name) or b""
+        hdr += (off // 4).to_bytes(2, "little") + len(pcm).to_bytes(2, "little")
+        pcm += b"\0" * ((-len(pcm)) % 4)
+        data += pcm
+        off += len(pcm)
+    return (bytes(hdr + data) if off <= 0x40000 else None), [n for n in GPW_SOUNDS if not found.get(n)]
 
 # Games that must run the LD-V1000 HLE rather than the player's real firmware, whatever the OSD
 # "LD-V1000 Player" says. The launcher carries it in <rom index="1">, byte 2, bit 2 (core 20261215i on).
@@ -409,6 +470,12 @@ def find_extra(setname, idx, zip_dirs):
         out.append((member, src, "%s (%s bytes, CRC32 %08x) was not found: %s. Copy it from Daphne's %s "
                     "ROM set into the game folder or into games/mame/%s.zip and run this again"
                     % (member, format(size, ","), crc, why, setname, setname)))
+    if setname == "gpworld":
+        data, _lost = gpw_sound_bin(idx, zip_dirs)
+        why = ("gpwsound.bin could not be made: the Hypseus race sound files (%s) were not found. The game "
+               "plays with disc audio only. Copy them from Hypseus's sound folder into games/LaserdiscGames/sound "
+               "and run this again" % ", ".join(GPW_SOUNDS)) if data is None else None
+        out.append(("gpwsound.bin", data, why))
     return out
 
 def rom_zips_missing(template, mame_dirs):

@@ -255,6 +255,7 @@ wire  [7:0] ioctl_din;
 
 wire [15:0] joystick_0, joystick_1;
 wire [15:0] joy_analog_0;     // left stick / lightgun as analog: Y [15:8], X [7:0], -127..127
+wire [15:0] joy_analog_r0;    // right stick, same format (GP World pedals)
 wire [24:0] ps2_mouse;        // [24] toggles per packet, [7:0] status, [15:8] dX, [23:16] dY
 wire [15:0] joy = joystick_0 | joystick_1;
 
@@ -310,6 +311,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
 	.joystick_l_analog_0(joy_analog_0),
+	.joystick_r_analog_0(joy_analog_r0),
 	.ps2_mouse(ps2_mouse),
 	.ps2_key(ps2_key),
 
@@ -1270,6 +1272,9 @@ wire        [12:0] gp_chr_a;
 wire               gp_spr_req, gp_spr_valid;
 wire        [17:0] gp_spr_addr;
 wire        [15:0] gp_spr_data;
+wire               gp_snd_req, gp_snd_valid;
+wire        [17:1] gp_snd_addr;
+wire        [15:0] gp_snd_data;
 
 GPWorld #(.CLK_HZ(CORE_CLK_HZ)) gpw_inst
 (
@@ -1277,6 +1282,9 @@ GPWorld #(.CLK_HZ(CORE_CLK_HZ)) gpw_inst
 	.chr_rom_a(gp_chr_a), .chr_rom_q(gfx_chr_q),
 	.spr_rd_req(gp_spr_req), .spr_rd_addr(gp_spr_addr),
 	.spr_rd_valid(gp_spr_valid), .spr_rd_data(gp_spr_data),
+	.snd_rd_req(gp_snd_req), .snd_rd_addr(gp_snd_addr),
+	.snd_rd_valid(gp_snd_valid), .snd_rd_data(gp_snd_data),
+	.ana_l(joy_analog_0), .ana_r(joy_analog_r0),
 	.reset(game_run & brd[BRD_GPW]),
 	.clk_sys(CLK_CORE),
 
@@ -1693,6 +1701,7 @@ gpw_spr_mem #(.BASE(28'h0C80000)) gpw_spr_ddr
     .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_index(ioctl_index),
     .ioctl_wait(gpw_ioctl_wait),
     .rd_req(gp_spr_req), .rd_addr(gp_spr_addr), .rd_valid(gp_spr_valid), .rd_data(gp_spr_data),
+    .snd_req(gp_snd_req), .snd_addr(gp_snd_addr), .snd_valid(gp_snd_valid), .snd_data(gp_snd_data),
     .mem_addr(gp_mem_addr), .mem_din(gp_mem_din), .mem_be(gp_mem_be), .mem_we(gp_mem_we),
     .mem_req(gp_mem_req), .mem_ack(gp_mem_ack), .mem_dout(gp_mem_dout)
 );

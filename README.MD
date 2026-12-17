@@ -185,6 +185,8 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Cliff Hanger | `cliffhgr.zip` |
 | Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` |
 
+GP World steers with the D-pad or the left stick (the stick turns harder the further it goes), and the gas and brake are buttons A and B or the right stick (up = gas, down = brake, both proportional).
+
 ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player. GP World always uses the built-in model: at boot it sends the player a command the real firmware never takes, and would stop before its coin check. Its launcher says so (`<rom index="1">` byte 2 = `04`), and `laserdisc_setup.sh` writes it into every GP World launcher, so the OSD **LD-V1000 Player** option can stay on Firmware for the other games.
 
 A **Daphne video set** is the folder you already use with Daphne or Hypseus:
@@ -214,6 +216,7 @@ The script still installs a game when something it needs to play fully is missin
 | It says | What to do |
 |---------|-----------|
 | `m3target.bin ... was not found` | M.A.C.H. 3 only. The game's target data, which the real board reads from the disc's audio track. Without it the attract mode plays, but after a coin the game stops at the CHECKLIST screen. Copy `m3target.bin` (971,776 bytes, from Daphne's `mach3` ROM set) into the game folder, or put Daphne's `mach3.zip` that contains it in `games/mame`, and run the script again. It adds the file to the game's `.tar`, also to one packed earlier. |
+| `gpwsound.bin could not be made` | GP World only. The cabinet's race sounds came from an analog sound board that no emulator reproduces; like Hypseus, the core plays samples instead (Hypseus's own, which it calls non-authentic). Copy `gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav` and `gr_alarm4.wav` from Hypseus's `sound` folder into `games/LaserdiscGames/sound` (or the GP World game folder) and run the script again. It converts them into `gpwsound.bin` in the game's `.tar`. Without it the race has disc audio only, which the player mutes whenever the disc is not at 1x. |
 | `ROM zip ... is not in games/mame` | The launcher can't start the game without its ROMs. Put the zip the `.mra` names in `games/mame`. |
 
 ### Converting HD sets

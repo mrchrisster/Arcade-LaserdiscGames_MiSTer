@@ -354,7 +354,10 @@ static void handle_video_mount(void)
             activate_tar_segment(seg0, seg0_idx, 1);
         }
         SYS_DBG_SCRATCH = 0x5C000000U | ((tar_num_segments() & 0xFFU) << 16) | (g_total_pics & 0xFFFFU);
-        g_tgt_size = (((LD_STAT >> 24) & 0xFFU) == 7U) ? load_member("m3target.bin", DDR2_M3TARGET, 0x100000U) : 0U;
+        uint32_t gm_t = (LD_STAT >> 24) & 0xFFU;
+        g_tgt_size = (gm_t == 7U) ? load_member("m3target.bin", DDR2_M3TARGET, 0x100000U) : 0U;
+        /* GP World race sound samples (gpwsound.bin, made by laserdisc_setup.sh), read by gpw_sound.sv */
+        if (gm_t == 10U) (void)load_member("gpwsound.bin", DDR2_GPWSOUND, 0x40000U);
         g_singe_pending = 1;
         return;
     }

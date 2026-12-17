@@ -12,7 +12,8 @@
 // IRQ:     once per field, after the NMI; cleared by the interrupt acknowledge.
 // Video:   tiles 2bpp 8x8, visible columns 19-63 = 360 px, drawn over 4bpp
 //          sprites (gpw_sprites.sv, graphics in DDR via gpw_spr_mem.sv).
-// Sound:   discrete analog on the sound board, not implemented (disc audio only).
+// Sound:   the board is discrete analog (undocumented); gpw_sound.sv plays Hypseus-style
+//          samples on the same writes, if gpwsound.bin is in the .tar.
 //============================================================================
 
 module GPWorld
@@ -29,6 +30,8 @@ module GPWorld
     input          [3:0] cab,          // {coin2, coin1, start2, start1} active HIGH
     input                service,
     input         [15:0] dsw,          // dsw[7:0] = DSW1, dsw[15:8] = DSW2
+    input         [15:0] ana_l,        // left stick  {Y, X}, -127..127: X steers
+    input         [15:0] ana_r,        // right stick {Y, X}: Y up = gas, down = brake
 
     output signed [15:0] sound_l,
     output signed [15:0] sound_r,
@@ -46,6 +49,12 @@ module GPWorld
     output        [17:0] spr_rd_addr,
     input                spr_rd_valid,
     input         [15:0] spr_rd_data,
+
+    // ---- sound samples (DDR, same port) ----
+    output               snd_rd_req,
+    output        [17:1] snd_rd_addr,
+    input                snd_rd_valid,
+    input         [15:0] snd_rd_data,
 
     input                pause,
     input                disc_hold,
@@ -212,9 +221,21 @@ module GPWorld
     wire [7:0] in0 = {3'b111, gear_low, 4'b1111};
     wire [7:0] in1 = ~{3'b000, cab[0], service, p1[7], cab[3], cab[2]};
 
-    // Wheel, active LOW: b3..b0 right slight..fierce, b4..b7 left slight..fierce.
-    // Digital stick drives the "strong" positions, as Daphne does.
-    wire [7:0] wheel = ~{1'b0, p1[2], 3'b000, p1[3], 2'b00};
+    // Wheel, active LOW: two 4-bit counts of wheel travel since the last read, right in
+    // [3:0], left in [7:4]. The ROM (0870) adds 2*(right - left) to the steering, clamped
+    // to +/-10 in the race (3BE6), so amounts above 5 steer no harder.
+    // The D-pad gives 4 each way, as before; the left stick X gives 0..5 past a dead zone.
+    function [7:0] mag(input [7:0] v);           // |v| of a -128..127 axis
+        mag = v[7] ? ((v == 8'h80) ? 8'd127 : (~v + 8'd1)) : v;
+    endfunction
+    wire [7:0] ax_m = mag(ana_l[7:0]);
+    wire [2:0] ax_amt = (ax_m < 8'd12) ? 3'd0 : (ax_m < 8'd35) ? 3'd1 : (ax_m < 8'd58) ? 3'd2 :
+                        (ax_m < 8'd81) ? 3'd3 : (ax_m < 8'd104) ? 3'd4 : 3'd5;
+    wire [2:0] ar   = ana_l[7] ? 3'd0 : ax_amt;
+    wire [2:0] al   = ana_l[7] ? ax_amt : 3'd0;
+    wire [2:0] st_r = (p1[3] && ar < 3'd4) ? 3'd4 : ar;
+    wire [2:0] st_l = (p1[2] && al < 3'd4) ? 3'd4 : al;
+    wire [7:0] wheel = ~{1'b0, st_l, 1'b0, st_r};
 
     // 8255 (control $98): A in = wheel, B out = sound, C low out (b0 pedal select).
     reg [7:0] ppi_b, ppi_c;
@@ -238,8 +259,15 @@ module GPWorld
         endcase
     end
 
-    // Pedals: b0 of port C selects gas (1) or brake (0). Digital buttons, full travel.
-    wire [7:0] pedal = ppi_c[0] ? {8{p1[4]}} : {8{p1[5]}};
+    // Pedals: b0 of port C selects gas (1) or brake (0); 8-bit ADC at 0xDA20.
+    // The race (3817) takes gas = ADC - 0x10 up to 0x7F, brake = 4 steps of ADC[7:5].
+    // Buttons give full travel; the right stick Y gives 0x10 + 1.125 * (travel past 12).
+    wire [7:0] ay_m = mag(ana_r[15:8]);
+    wire [7:0] ay_d = (ay_m < 8'd12) ? 8'd0 : ay_m - 8'd12;
+    wire [7:0] ay_adc = (ay_d == 8'd0) ? 8'd0 : 8'h10 + ay_d + (ay_d >> 3);
+    wire [7:0] gas_adc   = p1[4] ? 8'hFF :  ana_r[15] ? ay_adc : 8'h00;    // stick up
+    wire [7:0] brake_adc = p1[5] ? 8'hFF : ~ana_r[15] ? ay_adc : 8'h00;    // stick down
+    wire [7:0] pedal = ppi_c[0] ? gas_adc : brake_adc;
 
     //--------------------------------------------------------- LD player -----
     wire [7:0] ld_status;
@@ -296,8 +324,28 @@ module GPWorld
     assign ld_frame_o = ldp_0_o.curr_frame;  assign ld_playing_o = ldp_0_o.playing;
 
     //--------------------------------------------------------- sound ---------
-    assign sound_l = 16'sd0;
-    assign sound_r = 16'sd0;
+    // One pulse per CPU write (the T80 holds WR_n across several clock enables).
+    reg  mw_q, iow_q;
+    wire mw  = mem_access & ~n_wr;
+    wire iow = io_access & ~n_wr;
+    always @(posedge clk_sys) begin mw_q <= mw; iow_q <= iow; end
+    wire mw_go  = mw  & ~mw_q;
+    wire iow_go = iow & ~iow_q;
+
+    wire signed [15:0] snd;
+    gpw_sound #(.CLK_HZ(CLK_HZ)) u_snd (
+        .clk(clk_sys), .reset_n(reset),
+        .da01_wr(mw_go && cpu_A == 16'hDA01 && cpu_Dout != 8'hFF),
+        .dac_wr (mw_go && (cpu_A == 16'hDAC0 || cpu_A == 16'hDAE0)),
+        .ign_clr(iow_go && io_A == 8'h01 && cpu_Dout == 8'h00),
+        .gear_evt(p1[6] & ~gear_q),
+        .wr_data(cpu_Dout),
+        .gear_low(gear_low),
+        .rd_req(snd_rd_req), .rd_addr(snd_rd_addr), .rd_valid(snd_rd_valid), .rd_data(snd_rd_data),
+        .sound(snd)
+    );
+    assign sound_l = snd;
+    assign sound_r = snd;
 
     //--------------------------------------------------------- CPU read mux --
     always @(*) begin

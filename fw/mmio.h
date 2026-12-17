@@ -13,6 +13,7 @@
 #define DDR2_SECTOR_CACHE   0x20280000UL  /* 2 MB: .m2v/.ogg/.tar buffers */
 #define MAX_FRAME_POS       262144U
 #define DDR2_M3TARGET       0x20D00000UL  /* 1 MB: M.A.C.H. 3 target data (m3target.bin, 949 KB) */
+#define DDR2_GPWSOUND       0x20E00000UL  /* 256 KB: GP World sound samples (gpwsound.bin); GP DDR port byte 0x1E00000 */
 
 /* SYS MMIO (0x4000_0000) */
 #define SYS_MTIME_LO        REG32(0x40000000UL)
