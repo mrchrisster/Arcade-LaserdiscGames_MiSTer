@@ -99,7 +99,9 @@ def wav_to_s8(path):
 
 def gpw_sound_bin(idx, dirs):
     """-> (gpwsound.bin bytes or None, names of the .wav files not found)."""
-    where = [os.path.join(d, "sound") for d in dirs] + list(dirs)
+    # games/LaserdiscGames/sound wherever the game itself is (games/Laser, a USB drive, ...)
+    dirs = list(dirs) + [os.path.join(os.path.dirname(os.path.normpath(d)), "LaserdiscGames") for d in dirs]
+    where = [os.path.join(d, "sound") for d in dirs] + dirs
     found = {}
     for name in GPW_SOUNDS:
         p = (idx or {}).get(name)
@@ -488,6 +490,23 @@ def rom_zips_missing(template, mame_dirs):
     return miss
 
 # ---- launchers -------------------------------------------------------------------------------
+def load_generated(out_dir):
+    """Setnames that already have a launcher this script wrote, in _Arcade/_Laserdisc Games."""
+    have = set()
+    if not os.path.isdir(out_dir):
+        return have
+    for f in os.listdir(out_dir):
+        if not f.lower().endswith(".mra"):
+            continue
+        try:
+            txt = open(os.path.join(out_dir, f), encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        m = re.search(r"<setname[^>]*>\s*([^<\s]+)\s*</setname>", txt)
+        if m and "<rbf>LaserdiscGames</rbf>" in txt:
+            have.add(m.group(1))
+    return have
+
 def load_templates(arcade, out_dir):
     tmpl = {}
     if not os.path.isdir(arcade):
@@ -658,6 +677,7 @@ def main_run(a, scan, templates, games_root, out_dir, mame_dirs, quick, delete, 
 def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delete, zip_of,
                results, tars_made, temp_dirs):
     zip_dirs = list(mame_dirs) + sorted({f[1] for f in found})
+    generated = load_generated(out_dir)
     for kind, d, p, idx, ff in found:
         if kind != "folder":
             continue
@@ -769,7 +789,7 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
         if ffn and not setname:
             problems.append("could not tell which game this is. Rename it to one of: "
                             + ", ".join(t + ".tar" for t in TITLES))
-        elif setname and setname not in templates:
+        elif setname and setname not in templates and setname not in generated:
             problems.append("no %s launcher in _Arcade. Install the core's .mra files first" % TITLES[setname])
         need, append = [], []
         for member, src, why in (find_extra(setname, None, zip_dirs) if setname else []):
@@ -850,6 +870,13 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
             except OSError as e:
                 say("    FAILED to add %s: %s" % (member, e))
         rel = os.path.relpath(r["tar"], games_root)
+        if r["setname"] not in templates:
+            # packed earlier; its launcher is in _Laserdisc Games and there is no _Arcade .mra to rebuild it from
+            say("    launcher: kept the one in _Arcade/_Laserdisc Games (no %s .mra in _Arcade to rebuild it from)"
+                % TITLES[r["setname"]])
+            ok += 1
+            say()
+            continue
         tname, ttxt = templates[r["setname"]]
         mra, qb = make_mra(ttxt, r["title"], rel, r["setname"], quick, mame_dirs)
         dest = os.path.join(out_dir, safe_filename(r["title"]) + ".mra")
