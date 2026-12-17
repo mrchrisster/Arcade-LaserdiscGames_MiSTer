@@ -51,7 +51,7 @@ module vld(clk, clk_en, rst,
   progressive_sequence, progressive_frame, repeat_first_field, top_field_first,             // interface with resample
   first_field_top,                                                                          // DVD-FORK FIX (field-coded field order): which field DISPLAYS first
   vld_err,                                                                                  // asserted when vld code parse error
-  drop_pic_req, drop_pic_ack, drop_pic_rff, drop_pic_field,                                 // DVD-FORK (frame-drop governor O[19] + field-pair drop)
+  drop_pic_req, drop_pic_ack, drop_pic_rff, drop_pic_field, drop_gop_req, gop_skip_o,                                 // DVD-FORK (frame-drop governor O[19] + field-pair drop)
   dbg_drop_probe,                                                                           // DVD-FORK DEBUG (2026-08-05): in-vld drop-path probe (Thayer drops=0)
   flags_commit,                                                                             // DVD-FORK (round 11): per-picture display flags are valid (coding ext parsed)
   pic_informative, informative_commit,                                                      // DVD-FORK (film evidence gate): this picture carried real evidence
@@ -105,6 +105,11 @@ module vld(clk, clk_en, rst,
    *   the expensive VLC + IDCT + motion-comp work is. The governor simply repeats the
    *   previous frame in the dropped B's display slot. See docs/motcomp_throughput.md. */
   input            drop_pic_req;
+  /* LD variable speed (GP World 4x-5x, beyond what B drops reach): drop every picture but the
+   * next I. Once a P has gone the reference chain is broken, so gop_skip_arm keeps dropping
+   * until an I header, whatever the request does meanwhile. Frame pictures only. */
+  input            drop_gop_req;
+  output           gop_skip_o;      // 1 while dropping on to the next I
   output reg       drop_pic_ack;
   output reg       drop_pic_rff;  // DVD-FORK (film-aware drop cost): rff of the DROPPED picture, valid with drop_pic_ack
   output reg       drop_pic_field; // DVD-FORK (field-pair drop): dropped picture was a FIELD (cost 1), valid with drop_pic_ack
@@ -436,10 +441,22 @@ module vld(clk, clk_en, rst,
    *    per cell transition worst case, accepted. */
   (* keep *) wire drop_ps_field = (drop_ps_lat == 2'd1) || (drop_ps_lat == 2'd2);
   (* preserve *) reg drop_pair_arm;
-  assign drop_now_comb = (state == STATE_PICTURE_HEADER) && drop_hdr_is_b &&
-                         ( (drop_pic_req &&
-                            (drop_ps_frame || (drop_ps_field && second_field)))
-                           || drop_pair_arm );
+  wire   drop_hdr_is_i = (getbits[13:11] == I_TYPE);
+  reg    gop_skip_arm;
+  assign gop_skip_o = gop_skip_arm;
+  wire   drop_gop_now  = (state == STATE_PICTURE_HEADER) && ~drop_hdr_is_i && drop_ps_frame &&
+                         (drop_gop_req || gop_skip_arm);
+  always @(posedge clk)
+    if (~rst) gop_skip_arm <= 1'b0;
+    else if (vbuf_flush) gop_skip_arm <= 1'b0;   // a seek starts a fresh chain
+    else if (clk_en && (state == STATE_PICTURE_HEADER))
+      gop_skip_arm <= drop_hdr_is_i ? 1'b0 : (gop_skip_arm || (drop_gop_now && ~drop_hdr_is_b));
+    else gop_skip_arm <= gop_skip_arm;
+  assign drop_now_comb = ((state == STATE_PICTURE_HEADER) && drop_hdr_is_b &&
+                          ( (drop_pic_req &&
+                             (drop_ps_frame || (drop_ps_field && second_field)))
+                            || drop_pair_arm ))
+                         || drop_gop_now;
   always @(posedge clk)
     if (~rst) drop_pair_arm <= 1'b0;
     else if (clk_en && (state == STATE_PICTURE_HEADER))

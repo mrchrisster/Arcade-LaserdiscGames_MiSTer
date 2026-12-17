@@ -80,6 +80,8 @@ module mpeg2video #(
     input            disp_keep,
     output           disp_quiesced,
     input            preroll_load,            // 1-cycle pulse: load preroll_cnt & arm seek landing
+    input       [4:0]spd_q4,                  // LD variable speed: PLAY speed, q4 (4 = 1x), synchronised to clk
+    input       [7:0]adv_cnt,                 // LD variable speed: wrapping count of disc frames PLAY advanced
     input       [5:0]preroll_cnt_in,          // number of decoded pictures to discard (0..63)
     output           preroll_active,          // 1 while preroll_cnt > 0
     output reg       preroll_done,            // 1 once target picture is decoded & latched into display
@@ -387,6 +389,10 @@ module mpeg2video #(
   wire       resample_output_frame_valid;
   wire       resample_output_frame_rd;
   wire       vld_realign_drop;
+  wire       spd_drop_req;      // LD variable speed: ask the vld to drop the next B picture
+  wire       spd_drop_ack;      // ... it did
+  wire       spd_gop_req;       // LD variable speed: far behind -- drop everything up to the next I
+  wire       spd_gop_skip;      // ... and the vld is still dropping on to that I
   wire       output_progressive_sequence;
   wire       output_progressive_frame;
   wire       output_top_field_first;
@@ -770,8 +776,10 @@ module mpeg2video #(
     .repeat_first_field(repeat_first_field),
     .first_field_top(first_field_top),
     .vld_err(vld_err),
-    .drop_pic_req(1'b0),
-    .drop_pic_ack(),
+    .drop_pic_req(spd_drop_req),
+    .drop_gop_req(spd_gop_req),
+    .gop_skip_o(spd_gop_skip),
+    .drop_pic_ack(spd_drop_ack),
     .drop_pic_rff(),
     .drop_pic_field(),
     .dbg_drop_probe(),
@@ -1130,8 +1138,81 @@ module mpeg2video #(
                      vbr_rd_empty, vbr_wr_full, vbw_wr_full, flush_vbuf_eff,               // 15:12
                      mvec_wr_almost_full, rld_wr_almost_full, sync_rst, vbuf_rst,          // 11:8
                      2'd0, preroll_cnt};                                                   // 7:0
-  assign     resample_output_frame_valid = output_frame_valid && ~preroll_skipping && (~preroll_armed || recon_drained);
-  assign     picbuf_output_frame_rd      = preroll_skipping ? preroll_rd : resample_output_frame_rd;
+
+  /* =========================================================================
+   * LD variable-speed lock (GP World's LD-V1000 A0-A7: 0, 1/4 .. 5x)
+   * -------------------------------------------------------------------------
+   * At 1x the cadence above paces the display, unchanged. At any other speed the
+   * picture follows the transport instead: spd_owed counts disc frames PLAY has
+   * advanced (adv_cnt) minus pictures consumed. A picture is picked up for display
+   * only while at least one frame is owed (1/2x, 1/4x hold each picture), and while
+   * two or more are owed the vld drops B pictures before decoding them (the
+   * frame-drop governor), each paying one frame. With two B per reference (M=3)
+   * that keeps up exactly to 3x. Decoded pictures are never thrown away at picbuf's
+   * output: picbuf assumes the display holds the last picture until it takes the
+   * next, so a read without a pickup frees the slot still on screen and the next B
+   * paints into it (torn raster in sim/run_m8_sim.py). Daphne's VLDP shows one
+   * frame and skips N-1 (ldp.cpp pre_change_speed). A seek, flush or return to 1x
+   * clears the count.
+   * ========================================================================= */
+  reg  [7:0] spd_adv_prev;
+  reg signed [8:0] spd_owed;      // display side: frames advanced - pictures shown or dropped
+  reg signed [8:0] spd_dec;       // decoder side: frames advanced - pictures parsed (kept or dropped)
+  reg        upb_q;
+  wire       spd_kept      = update_picture_buffers && ~upb_q;   // one per kept picture header
+  reg        spd_rd;
+  reg        spd_ack_wait;
+  wire       spd_mode      = (spd_q4 != 5'd4) && (spd_q4 != 5'd0);
+  /* Still active after a return to 1x until the picture has caught up, then the cadence takes over. */
+  wire       spd_active    = spd_mode || (spd_owed >= 9'sd2) || (spd_owed < 9'sd0) || spd_gop_skip;
+  wire       spd_owed_pos  = (spd_owed >= 9'sd1);
+  wire       spd_owed_more = (spd_owed >= 9'sd2);
+  wire       spd_discard   = 1'b0;
+  wire       spd_skipping  = 1'b0;
+  /* Drop decisions use the decoder-side count: pictures already decoded and waiting for the
+   * display are not behind, and counting them as owed made the GOP skip overshoot by the
+   * pipeline depth (sim/run_m8_sim.py: I64 shown with I48 still queued). */
+  assign     spd_drop_req  = spd_active && (spd_dec >= 9'sd1) && ~preroll_armed;
+  /* B drops reach 3x (two B per reference). Faster, the picture falls behind: past 12 frames
+   * owed the vld drops everything up to the next I (a GOP is 16), as Daphne's VLDP skips. Once a
+   * P has gone the vld must drop on to the I, so the count may overshoot below zero: the picture
+   * is then ahead of the disc and holds until the disc catches up. */
+  assign     spd_gop_req   = spd_active && (spd_dec >= 9'sd12) && ~preroll_armed;
+  wire [7:0] spd_adv_d     = adv_cnt - spd_adv_prev;
+  wire signed [9:0] spd_next = $signed({spd_owed[8], spd_owed}) + $signed({2'b00, spd_adv_d})
+                             - $signed({9'd0, gov_pickup_tick && ~preroll_landing_allow})
+                             - $signed({9'd0, spd_discard}) - $signed({9'd0, spd_drop_ack});
+
+  wire signed [9:0] spd_dec_next = $signed({spd_dec[8], spd_dec}) + $signed({2'b00, spd_adv_d})
+                                 - $signed({9'd0, spd_kept}) - $signed({9'd0, spd_drop_ack});
+  always @(posedge clk) upb_q <= update_picture_buffers;
+
+  always @(posedge clk) begin
+    if (~sync_rst || flush_vbuf_eff || preroll_load || ~spd_active) begin
+      spd_adv_prev <= adv_cnt;
+      spd_owed     <= 9'sd0;
+      spd_dec      <= -9'sd2;   // the decoder normally runs about two pictures ahead of the display
+      spd_rd       <= 1'b0;
+      spd_ack_wait <= 1'b0;
+    end else begin
+      spd_adv_prev <= adv_cnt;
+      spd_rd       <= spd_discard;
+      if (spd_discard)              spd_ack_wait <= 1'b1;
+      else if (~output_frame_valid) spd_ack_wait <= 1'b0;
+      spd_owed <= (spd_next > 10'sd127) ? 9'sd127 : (spd_next < -10'sd64) ? -9'sd64 : spd_next[8:0];
+      spd_dec  <= (spd_dec_next > 10'sd127) ? 9'sd127 : (spd_dec_next < -10'sd64) ? -9'sd64 : spd_dec_next[8:0];
+    end
+  end
+
+  /* In speed mode the display waits on the decoder, so it would take a picture the moment
+   * picbuf flags it -- while reconstruction is still writing its last macroblocks (the
+   * same drain race the seek landing guards with recon_drained; seen in sim/run_m8_sim.py
+   * as a B with luma from one picture and chroma from another). picbuf holds the vld at
+   * the next update until this picture is taken, so waiting for the drain cannot deadlock. */
+  assign     resample_output_frame_valid = output_frame_valid && ~preroll_skipping && (~preroll_armed || recon_drained) &&
+                                           ~spd_skipping && (~spd_active || recon_drained);
+  assign     picbuf_output_frame_rd      = preroll_skipping ? preroll_rd :
+                                           spd_skipping     ? spd_rd     : resample_output_frame_rd;
 
   always @(posedge clk) begin
     if (~hard_rst) begin
@@ -1174,7 +1255,10 @@ module mpeg2video #(
   reg         ld_cad_started;
   wire [23:0] ld_period_24 = ({1'b0, ld_frame_period} >> CAD_SIM_SHIFT);
   wire [23:0] ld_cap_24    = ({ld_frame_period, 1'b0} >> CAD_SIM_SHIFT);
-  wire        ld_sched_due = ~ld_cad_started || (ld_cad_acc >= ld_period_24) || preroll_landing_allow;
+  // Variable speed keeps the 1x cadence (at most one pickup per disc frame, as the display path
+  // expects) and adds "a frame is owed": 1/2x and 1/4x hold, faster speeds skip by B drops.
+  wire        ld_cad_due   = ~ld_cad_started || (ld_cad_acc >= ld_period_24);
+  wire        ld_sched_due = (ld_cad_due && (~spd_active || spd_owed_pos)) || preroll_landing_allow;
   wire        resample_pause = pause && ~preroll_landing_allow;
 
   always @(posedge clk) begin

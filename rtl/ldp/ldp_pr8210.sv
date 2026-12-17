@@ -45,6 +45,11 @@ module ldp_pr8210
     input             alt_bit,          // 1 = BIT_ONE_US_ALT
 
     input             blip,             // 1-cyc pulse per blip from the game
+    // A whole command byte from a board that writes it to a register (M.A.C.H. 3 at 0x5805),
+    // decoded as the word {byte, 2'b00} exactly as Daphne's mach3.cpp hands it to
+    // pr8210_command(). Same framing and repeat suppression as a word of blips.
+    input             word_in_stb,
+    input      [7:0]  word_in,
 
     // ---- transport ----
     output reg        cmd_action,
@@ -152,6 +157,17 @@ module ldp_pr8210
             number <= 17'd0; seek_received <= 1'b0; have_digits <= 1'b0;
             word_cmd <= 5'd0; word_raw <= 10'd0;
         end else if (!pause) begin
+            // ---- a whole word from the board's command register ----
+            if (word_in_stb) begin
+                if (({word_in, 2'b00} & 10'h383) == 10'h080 &&
+                    (!have_last || ({word_in, 2'b00} != last_word))) begin
+                    word_raw <= {word_in, 2'b00};
+                    word_cmd <= word_in[4:0];
+                    word_stb <= 1'b1;
+                end
+                last_word <= {word_in, 2'b00};
+                have_last <= 1'b1;
+            end
             // ---- blip interval timing ----
             // The bit belongs to the interval BEFORE this blip, so a blip that
             // arrives after the timeout contributes nothing and just resets the

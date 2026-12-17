@@ -122,6 +122,13 @@ module rv32_subsys #(
     input  wire [31:0] ld_dbg_host, // MMIO 0x043C: last non-FF game command byte {cnt, byte} (trace)
     // Last disc frame of the loaded clip (clk_core, quasi-static): MMIO LD_CLIP_END 0x0414
     output reg  [16:0] clip_end,
+    // M.A.C.H. 3 target-data buffer (clk_rv): MMIO 0x4000_3000..37FF writes 2 KB as 512 words;
+    // TGT_CTRL 0x0440 [1] bank, [0] toggle = "a new packet is in that bank"
+    output reg         tgt_we,
+    output reg   [8:0] tgt_waddr,
+    output reg  [31:0] tgt_wdata,
+    output reg         tgt_start_tgl,
+    output reg         tgt_bank,
     // Direct laserdisc transport ops for Singe (clk_core): MMIO LD_DIRECT 0x0410
     output reg         ldx_act,
     output reg   [3:0] ldx_op,
@@ -957,6 +964,7 @@ module rv32_subsys #(
         icache_inv_all <= 1'b0;
         ovl_pal_we     <= 1'b0;
         sfx_wr         <= 1'b0;
+        tgt_we         <= 1'b0;
 
         if (rst_rv) begin
             mtime              <= 64'd0;
@@ -1002,6 +1010,8 @@ module rv32_subsys #(
             rv_aud_clr_ur_tgl  <= 1'b0;
             ovl_enable         <= 1'b0;
             ovl_front          <= 1'b0;
+            tgt_start_tgl      <= 1'b0;
+            tgt_bank           <= 1'b0;
         end else begin
             mtime <= mtime + 64'd1;
 
@@ -1015,8 +1025,16 @@ module rv32_subsys #(
                         2'd2: hdr_wdata <= d_hwdata[23:16];
                         2'd3: hdr_wdata <= d_hwdata[31:24];
                     endcase
+                end else if (mmio_off[15:11] == 5'b0011_0) begin   // 0x3000-0x37FF: target buffer
+                    tgt_we    <= 1'b1;
+                    tgt_waddr <= mmio_off[10:2];
+                    tgt_wdata <= d_hwdata;
                 end else begin
                     case (mmio_off)
+                        16'h0440: begin                             // TGT_CTRL
+                            tgt_bank <= d_hwdata[1];
+                            if (d_hwdata[0]) tgt_start_tgl <= ~tgt_start_tgl;
+                        end
                         // SYS
                         16'h0008: dbg_scratch    <= d_hwdata;
                         16'h000C: begin

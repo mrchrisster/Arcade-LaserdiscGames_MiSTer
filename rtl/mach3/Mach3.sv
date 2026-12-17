@@ -54,6 +54,8 @@ module Mach3
 
     // ---- laserdisc ----
     output               ld_blip,         // 1-cyc pulse per bit boundary -> ldp_pr8210
+    output reg           ld_cmd_stb,      // 1-cyc: a byte was written to the LD command register
+    output reg     [7:0] ld_cmd_byte,     //   ... this byte (ldp_pr8210 decodes it whole)
     input         [16:0] ld_frame,        // transport curr_frame
     input                ld_video_active, // disc producing a picture
     output               ld_overlay_en,   // genlock: 1 = show the disc picture
@@ -61,11 +63,12 @@ module Mach3
     output               spritebank,      // $5803 b1
     output               video_en,        // $5803 b2: 0 = game layer black
 
-    // ---- target data (m3target.bin, served 1KB per 53 frames) ----
-    output        [19:0] tgt_addr,
-    input          [7:0] tgt_data,
-    output               tgt_rd,
-    input                tgt_ready,
+    // ---- target data (m3target.bin: the firmware loads one 1 KB packet per 53 disc frames
+    //      into a 2 KB double buffer; this board only reads it) ----
+    output        [10:0] tgt_addr,        // byte in the buffer: {bank, 1 + read counter}
+    input          [7:0] tgt_data,        // registered by the buffer; tgt_addr is stable long before a read
+    input                tgt_start,       // 1-cyc: a new packet is in bank tgt_bank
+    input                tgt_bank,
 
     // ---- sound latch -> rev-2 board ----
     output         [7:0] snd_data,
@@ -322,13 +325,33 @@ module Mach3
     end
     assign ld_blip = ld_blip_r;
 
+    // A PR-8210 blanks its video while it searches; the games' disc self-tests look for
+    // that. Our seeks take 20-170 ms, so as Daphne (MACH3_SEARCH_PERIOD) the board reports
+    // the signal lost for 60 display frames after every search command (byte & 0x1F = 0x1A).
+    reg [5:0] ld_sig_loss;
+    always @(posedge core_clk)
+        if (!reset_n)                                    ld_sig_loss <= 6'd0;
+        else if (ld_cmd_wr && req_wdata[4:0] == 5'h1A)   ld_sig_loss <= 6'd60;
+        else if (nmi_pulse && ld_sig_loss != 6'd0)       ld_sig_loss <= ld_sig_loss - 6'd1;
+
+    // The byte itself, for ldp_pr8210's whole-word input. The blips above framed badly: the
+    // game sends each command twice and then a zero with no gap longer than the decoder's
+    // timeout, so the 12-blip frames ran into each other, the 10-bit words drifted off their
+    // framing and nearly every command was lost (searches all landed on frame 1). Daphne
+    // passes the written byte straight to the player; so does this. The serialiser still
+    // times the ready bit the game polls.
+    always @(posedge core_clk) begin
+        ld_cmd_stb <= ld_cmd_wr;
+        if (ld_cmd_wr) ld_cmd_byte <= req_wdata;
+    end
+
     //--------------------------------------------------- LD readback ---------
     // 5805/5806 return the low and middle BCD digit pairs of the disc frame;
     // 5807 returns the top digit plus status when select=1, else target data.
     reg  ld_select;
     reg [3:0] vctrl;
     always @(posedge core_clk) begin
-        if (!reset_n) begin ld_select <= 1'b0; vctrl <= 4'b1100; end
+        if (!reset_n) begin ld_select <= 1'b1; vctrl <= 4'b1100; end   // Daphne: frame decoder selected at power-up
         else begin
             if (req & req_ack & is_memwr & in_io & (io_a == 3'd6))
                 ld_select <= req_wdata[0];
@@ -371,8 +394,15 @@ module Mach3
         end
     end
 
-    wire [7:0] ld_status = {2'b00,                // audio clock lost / break
-                            ld_video_active,      // b5 disc ready
+    reg  [9:0] tgt_off;                   // target-data read counter (below)
+    reg        tgt_bank_q, tgt_ready;
+    // As Daphne's mach3.cpp: "audio clock lost" before the target-data area (frame 53*44) and
+    // while searching; "disc ready" only with a picture AND a frame number (0 = player busy).
+    wire       ld_no_audio  = (ld_frame < 17'd2332) | ~ld_video_active | (ld_sig_loss != 6'd0);
+    wire       ld_disc_rdy  = ld_video_active & (ld_frame != 17'd0) & (ld_sig_loss == 6'd0);
+    wire [7:0] ld_status = {ld_no_audio,          // b7 audio clock lost
+                            1'b0,                 // b6 audio clock
+                            ld_disc_rdy,          // b5 disc ready
                             ld_tx_ready,          // b4 ready for a new command
                             tgt_ready,            // b3 target buffer ready
                             fbcd[18:16]};         // b0-2 frame MSN
@@ -395,8 +425,37 @@ module Mach3
             default: io_rdata = ld_select ? ld_status : tgt_data;
         endcase
     end
-    assign tgt_addr = 20'd0;                      // driven by the target server
-    assign tgt_rd   = req & req_ack & is_memrd & in_io & (io_a == 3'd7) & ~ld_select;
+    // Target data, as Daphne's mach3.cpp: every 53 disc frames from frame 53*44 the board's
+    // audio decoder has a fresh 1 KB packet. A packet start raises "buffer ready" (b3) for at
+    // least one full field and rewinds the read counter; each 5807 read with the target data
+    // selected returns the next byte (bytes 1..0x3FF of the packet, then wrap). A PAUSE command
+    // (0x24, first of the pair) past frame 53*44 does the same without a new packet: the
+    // player's break-in-transmission detector resets the buffer.
+    wire       tgt_rd = req & req_ack & is_memrd & in_io & (io_a == 3'd7) & ~ld_select;
+    reg  [1:0] tgt_rdy_nmi;
+    reg  [7:0] ld_prev_cmd;
+    wire       ld_bot = ld_cmd_wr && (req_wdata == 8'h24) && (ld_prev_cmd != 8'h24) && (ld_frame > 17'd2332);
+    always @(posedge core_clk) begin
+        if (!reset_n) begin
+            tgt_off <= 10'd0; tgt_bank_q <= 1'b0; tgt_ready <= 1'b0; tgt_rdy_nmi <= 2'd0;
+            ld_prev_cmd <= 8'd0;
+        end else begin
+            if (ld_cmd_wr) ld_prev_cmd <= req_wdata;
+            if (tgt_start | ld_bot) begin
+                if (tgt_start) tgt_bank_q <= tgt_bank;
+                tgt_off     <= 10'd0;
+                tgt_ready   <= 1'b1;
+                tgt_rdy_nmi <= 2'd2;
+            end else begin
+                if (tgt_rd) tgt_off <= (tgt_off == 10'h3FE) ? 10'd0 : tgt_off + 10'd1;
+                if (nmi_pulse && tgt_rdy_nmi != 2'd0) begin
+                    tgt_rdy_nmi <= tgt_rdy_nmi - 2'd1;
+                    if (tgt_rdy_nmi == 2'd1) tgt_ready <= 1'b0;
+                end
+            end
+        end
+    end
+    assign tgt_addr = {tgt_bank_q, tgt_off + 10'd1};
 
     //--------------------------------------------------- response ------------
     // Every memory here is dpram_dc, which REGISTERS its output: the address

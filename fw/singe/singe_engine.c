@@ -265,6 +265,11 @@ static uint8_t pal[768];
 static uint8_t *ovl;            /* back buffer for this update */
 static uint8_t *ovl_front;      /* last buffer shown (for scripts that do not clear) */
 static int ovl_fresh;           /* back buffer prepared (cleared or copied) this update */
+/* Set while catch-up runs the updates for frames the disc already passed: only the LAST
+ * update's drawing is ever shown, so the drawing calls of the others are skipped. Without
+ * this, a heavy level (Mad Dog's Bank) spent as long catching up N frames as N frames take,
+ * fell behind again, and starved the audio for seconds. */
+static int drawing_off;
 static uint8_t fg_index = 255, bg_index = 0;
 
 /* Dirty rectangles per overlay buffer. On the core the buffers live in DDR behind a
@@ -443,6 +448,7 @@ static int l_noop(lua_State *l) { (void)l; return 0; }
 static int l_overlayClear(lua_State *l)
 {
     (void)l;
+    if (drawing_off) return 0;
     dirty_t *d = dirty_of(ovl);
     if (bg_index != 0 || d->full) {
         memset(ovl, bg_index, OVW * OVH);
@@ -516,7 +522,13 @@ static const sprite_t *sprite_arg(lua_State *l, int i)
     if (id < 0 || id >= nspr) luaL_error(l, "bad sprite %d", id);
     return &spr[id];
 }
-static int l_spriteDraw(lua_State *l) { if (!nums(l, 2) || !is_sprite(l, 3)) return 0; blit(sprite_arg(l, 3), argi(l, 1), argi(l, 2)); return 0; }
+static int l_spriteDraw(lua_State *l)
+{
+    if (drawing_off || !nums(l, 2) || !is_sprite(l, 3)) return 0;
+    if (H->pump) H->pump();          /* keep the audio fed through a long draw */
+    blit(sprite_arg(l, 3), argi(l, 1), argi(l, 2));
+    return 0;
+}
 static int l_spriteGetWidth(lua_State *l) { if (!is_sprite(l, 1)) return 0; return ret_int(l, sprite_arg(l, 1)->w); }
 static int l_spriteGetHeight(lua_State *l) { if (!is_sprite(l, 1)) return 0; return ret_int(l, sprite_arg(l, 1)->h); }
 
@@ -544,7 +556,8 @@ static int l_fontSelect(lua_State *l)
 }
 static int l_fontPrint(lua_State *l)
 {
-    if (curfont < 0 || !nums(l, 2) || !lua_isstring(l, 3)) return 0;
+    if (drawing_off || curfont < 0 || !nums(l, 2) || !lua_isstring(l, 3)) return 0;
+    if (H->pump) H->pump();
     ovl_prepare();
     int tx = argi(l, 1), ty = argi(l, 2);
     int tw = text_draw(&fonts[curfont], luaL_checkstring(l, 3), tx, ty, ovl, OVW, OVH, fg_index);
@@ -881,7 +894,39 @@ static int err_where(lua_State *l)
     return 1;   /* the message, unchanged */
 }
 
-static void pump_hook(lua_State *l, lua_Debug *ar) { (void)l; (void)ar; H->pump(); }
+/* Profiler, sampled from the same hook: which script function was running, by source and
+ * the line it is defined at. Every 5 s the busiest are logged ("prof:"), then the counts reset.
+ * Finds the Lua work behind long updates on hardware, where the harness is too fast to show it. */
+#define PROF_N 48
+static struct { const char *src; int line; uint32_t n; } prof[PROF_N];
+static uint32_t prof_t, prof_total;
+static void prof_sample(lua_State *l)
+{
+    lua_Debug d;
+    if (!lua_getstack(l, 0, &d) || !lua_getinfo(l, "S", &d)) return;
+    prof_total++;
+    int i, free_i = -1;
+    for (i = 0; i < PROF_N; i++) {
+        if (prof[i].n && prof[i].line == d.linedefined && prof[i].src == d.source) { prof[i].n++; break; }
+        if (!prof[i].n && free_i < 0) free_i = i;
+    }
+    if (i == PROF_N && free_i >= 0) { prof[free_i].src = d.source; prof[free_i].line = d.linedefined; prof[free_i].n = 1; }
+    uint32_t now = H->millis();
+    if (now - prof_t < 5000u) return;
+    prof_t = now;
+    for (int k = 0; k < 4; k++) {            /* the four busiest, then forget */
+        int b = -1;
+        for (i = 0; i < PROF_N; i++) if (prof[i].n && (b < 0 || prof[i].n > prof[b].n)) b = i;
+        if (b < 0) break;
+        const char *s = prof[b].src, *sl = strrchr(s, '/');
+        logf_("prof: %s:%d %lu%% of %lu", sl ? sl + 1 : s, prof[b].line,
+              (unsigned long)(prof[b].n * 100u / (prof_total ? prof_total : 1)), (unsigned long)prof_total);
+        prof[b].n = 0;
+    }
+    memset(prof, 0, sizeof prof);
+    prof_total = 0;
+}
+static void pump_hook(lua_State *l, lua_Debug *ar) { (void)ar; H->pump(); prof_sample(l); }
 
 static int call_cb(const char *fn, int nargs, int *result)
 {
@@ -960,12 +1005,19 @@ void singe_main(const struct singe_hal *hal)
     int16_t mx = 0, my = 0, pmx = -1, pmy = -1;
     int32_t last_frame = -1;
     uint32_t still_passes = 0;
+    /* The collector does its work in a per-pass slice (below), not inside the updates: with
+     * pause 100 it ran continuously during every update, catch-up included, walking the big
+     * hitbox tables, and that (not the script's instructions, which a profile showed at ~1%
+     * of the CPU) made each Mad Dog Bank update ~20 ms. */
+    lua_gc(L, LUA_GCSTOP, 0);
+    uint32_t gc_ms_logged = 0;
     for (;;) {
         H->wait_frame();
         /* Catch up: one update for each frame the playing disc moved past since the last one.
          * Runs before input is delivered, so shots are tested against the newest frame,
          * the picture the player is aiming at. */
         int32_t f = (int32_t)H->disc_frame();
+        uint32_t t_pass = H->millis(), n_caught = 0;
         /* Up to CATCHUP_MAX frames: a single update can stall for a third of a second on
          * hardware (10 frames seen in Mad Dog's tutorial), and a frame skipped then is a
          * missed exact-frame test. Longer gaps are logged, not caught up. */
@@ -995,7 +1047,10 @@ void singe_main(const struct singe_hal *hal)
                 override_cmds = disc_cmds;
                 ovl_fresh = 0;
                 int dummy = 1;
+                drawing_off = 1;
                 if (call_cb("onOverlayUpdate", 0, &dummy)) return;
+                drawing_off = 0;
+                n_caught++;
             }
             caught_up += (uint32_t)(f - last_frame - 1);
         }
@@ -1025,8 +1080,31 @@ void singe_main(const struct singe_hal *hal)
         pmx = mx; pmy = my;
         ovl_fresh = 0;
         int updated = 1;
+        uint32_t t_upd = H->millis();
         if (has_fn("onOverlayUpdate") && call_cb("onOverlayUpdate", 0, &updated)) return;
         frame_override = -1;
+        /* Garbage collection: a ~4 ms slice per pass, in small steps. If memory still runs high
+         * (engine heap past 8 MB of the 10 MB), collect fully at once and say so. */
+        uint32_t t_gc = H->millis();
+        if (heap_used > (8u << 20)) {
+            lua_gc(L, LUA_GCCOLLECT, 0);
+            logf_("singe: heap past 8 MB, full collection took %lu ms (%lu KB in use now)",
+                  (unsigned long)(H->millis() - t_gc), (unsigned long)(heap_used >> 10));
+        } else {
+            while (H->millis() - t_gc < 4u)
+                if (lua_gc(L, LUA_GCSTEP, 16)) break;   /* 1: a cycle just finished */
+        }
+        gc_ms_logged = H->millis() - t_gc;
+        {   /* a pass over 100 ms, at most once a second: where its time went */
+            static uint32_t slow_logged;
+            uint32_t now = H->millis();
+            if (now - t_pass > 100u && now - slow_logged > 1000u) {
+                slow_logged = now;
+                logf_("singe: slow pass %lu ms: %lu catch-up updates in %lu ms, update %lu ms, gc %lu ms, lua %d KB",
+                      (unsigned long)(now - t_pass), (unsigned long)n_caught, (unsigned long)(t_upd - t_pass),
+                      (unsigned long)(t_gc - t_upd), (unsigned long)gc_ms_logged, lua_gc(L, LUA_GCCOUNT, 0));
+            }
+        }
         last_frame = (disc_cmds == override_cmds) ? f : (int32_t)H->disc_frame();
         last_cmds = disc_cmds;
         if (updated && ovl_fresh) {

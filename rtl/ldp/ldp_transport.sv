@@ -50,6 +50,10 @@ module ldp_transport
     output reg        play_end_o,       // 1-cyc when playback stops by any mechanism
     output            playing,          // gates the .dlv audio ring
     output            disc_moving_o,    // the disc is advancing: video runs only while this is 1
+    // Variable-speed PLAY for the video decoder: the speed (q4: 4 = 1x, 2 = 1/2x, 8 = 2x, ...) and a
+    // wrapping count of disc frames PLAY has advanced, so the picture can follow the frame counter.
+    output     [4:0]  spd_q4_o,
+    output reg [7:0]  adv_cnt_o,
     output reg [16:0] dbg_seek_frame,
     output      [1:0] audio_en          // {channel 1, channel 2} on: the game picks a disc soundtrack per scene
 );
@@ -62,6 +66,7 @@ module ldp_transport
     reg         audio_en1, audio_en2;
     reg  [4:0]  play_speed_q4;
     reg  [1:0]  speed_acc;
+    assign spd_q4_o = play_speed_q4;
     reg  [3:0]  seek_tail_cnt;
     // STOP TAIL: the MPEG picture trails curr_frame by a few frames (decode pipeline), so a
     // stop at the end of a clip froze it short of the clip's last pictures -- Dragon's Lair
@@ -174,6 +179,7 @@ module ldp_transport
             disc_moving_q <= 1'b0;
             audio_en1 <= 1'b1; audio_en2 <= 1'b1;
             play_speed_q4 <= 5'd4; speed_acc <= 2'd0;
+            adv_cnt_o <= 8'd0;
             seek_tail_cnt <= 4'd0;
             stop_tail_cnt <= 4'd0;
             skip_frame <= 17'd0; skip_land <= 1'b0;
@@ -195,6 +201,7 @@ module ldp_transport
             // stay on frame_tick -- they are wall-clock, not disc motion.
             if (film_tick && (mode == M_PLAY) && !disc_hold) begin
                 curr_frame <= curr_frame + {14'd0, speed_adv};
+                adv_cnt_o  <= adv_cnt_o + {5'd0, speed_adv};
                 speed_acc  <= speed_rem;
                 if (stop_valid && ((curr_frame + {14'd0, speed_adv}) >= stop_frame)) begin
                     mode <= M_STOP;

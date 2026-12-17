@@ -448,6 +448,8 @@ module m3_rv32_seek_tb;
         .disp_keep              (mpeg_disp_keep_dec),
         .disp_quiesced          (mpeg_disp_quiesced_dec),
         .preroll_load           (mpeg_preroll_load_dec),
+        .spd_q4                 (5'd4),
+        .adv_cnt                (8'd0),
         .preroll_cnt_in         (mpeg_preroll_cnt_dec),
         .preroll_active         (mpeg_preroll_active_dec),
         .preroll_done           (mpeg_preroll_done_dec),

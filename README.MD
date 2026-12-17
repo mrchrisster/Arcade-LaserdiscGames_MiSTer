@@ -94,6 +94,20 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 
 Boards for Astron Belt, Cobra Command, GP World, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
 
+### GP World (in progress)
+
+GP World boots, takes coins and races; its launcher is in [`releases/Not Working`](releases/Not%20Working) while it is being tested. The road follows the car's speed, and the core always runs it on its built-in LD-V1000 model (the launcher sets this).
+
+**Sound.** The cabinet made its engine, tire and crash sounds with an analog sound board that no emulator reproduces, so out of the box a race only has the disc's audio, and the player mutes that whenever the car is not at exactly 1x speed. For race sounds the core plays samples on the same game events [Hypseus](https://github.com/DirtBagXon/hypseus-singe) does, using Hypseus's own sample files (Hypseus calls them non-authentic; they are not included here):
+
+1. Get the `sound` folder from a Hypseus install or release download.
+2. Copy these ten files from it to `games/LaserdiscGames/sound` on the SD card: `gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav`, `gr_alarm4.wav`.
+3. Run `laserdisc_setup.sh` again. It converts them into `gpwsound.bin` and adds it to GP World's `.tar`, also to one packed earlier. It says `added gpwsound.bin`; until then it lists it under `MISSING:`.
+
+The sounds follow the OSD board-sound volume and speaker settings.
+
+**Controls.** Steer with the D-pad or the left stick (the stick turns harder the further you push it). A is gas and B is brake, or use the right stick: up for gas, down for brake, both proportional. X shifts between LO and HI gear (shown at the bottom left).
+
 **Singe games (American Laser Games), in progress:** Mad Dog McCree, Mad Dog II, Crime Patrol, Crime Patrol 2: Drug Wars, The Last Bounty Hunter, Space Pirates and Who Shot Johnny Rock? run from their Daphne Singe sets. See [Singe games](#singe-games-american-laser-games) for setup, controls and status.
 
 ---
@@ -185,7 +199,7 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Cliff Hanger | `cliffhgr.zip` |
 | Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` |
 
-ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player.
+ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player. GP World always uses the built-in model: at boot it sends the player a command the real firmware never takes, and would stop before its coin check. Its launcher says so (`<rom index="1">` byte 2 = `04`), and `laserdisc_setup.sh` writes it into every GP World launcher, so the OSD **LD-V1000 Player** option can stay on Firmware for the other games.
 
 A **Daphne video set** is the folder you already use with Daphne or Hypseus:
 
@@ -206,6 +220,16 @@ A **Daphne video set** is the folder you already use with Daphne or Hypseus:
 | `could not tell which game this is` | Rename the folder after the game, for example `Space Ace`. |
 | `no ... launcher in _Arcade` | Install the core's `.mra` files first (step 1). |
 | `not enough free space` | Free some space, or run the script on a PC with `--sd`. |
+
+### Missing files
+
+The script still installs a game when something it needs to play fully is missing, but it lists each such file under the game as `MISSING:` and again at the end:
+
+| It says | What to do |
+|---------|-----------|
+| `m3target.bin ... was not found` | M.A.C.H. 3 only. The game's target data, which the real board reads from the disc's audio track. Without it the attract mode plays, but after a coin the game stops at the CHECKLIST screen. Copy `m3target.bin` (971,776 bytes, from Daphne's `mach3` ROM set) into the game folder, or put Daphne's `mach3.zip` that contains it in `games/mame`, and run the script again. It adds the file to the game's `.tar`, also to one packed earlier. |
+| `gpwsound.bin could not be made` | GP World only. The cabinet's race sounds came from an analog sound board that no emulator reproduces; like Hypseus, the core plays samples instead (Hypseus's own, which it calls non-authentic). Copy `gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav` and `gr_alarm4.wav` from Hypseus's `sound` folder into `games/LaserdiscGames/sound` (or the GP World game folder) and run the script again. It converts them into `gpwsound.bin` in the game's `.tar`. Without it the race has disc audio only, which the player mutes whenever the disc is not at 1x. |
+| `ROM zip ... is not in games/mame` | The launcher can't start the game without its ROMs. Put the zip the `.mra` names in `games/mame`. |
 
 ### Converting HD sets
 
@@ -251,6 +275,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Thayer's Quest | Choice 1 | Choice 2 | Choice 3 | Choice 4 | Items | Drop Item | Pause |
 | Cliff Hanger | Hand | Foot | | | 1 Player Start | 2 Player Start | Pause |
 | Super Don Quix-ote | Action | | | | 1 Player Start | 2 Player Start | Pause |
+| GP World | Gas | Brake | Gear LO/HI | Test | 1 Player Start | 2 Player Start | Pause |
 
 The D-Pad or joystick moves. Thayer's Quest is played with a **USB keyboard**: the real machine has a full keypad, and the four pad buttons above only cover the numbered choice keys. Keep the sound on: the game asks its questions by voice. After coins, wait for "Press any key to continue", type your name a letter at a time and press Enter, then answer Yes with **F1** (No is **F10**). Keys pressed while it is speaking are ignored.
 

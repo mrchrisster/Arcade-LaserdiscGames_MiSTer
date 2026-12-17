@@ -264,6 +264,8 @@ module m1_mpeg2_bringup_tb;
         .disp_keep              (1'b0),
         .disp_quiesced          (),
         .preroll_load           (1'b0),
+        .spd_q4                 (5'd4),
+        .adv_cnt                (8'd0),
         .preroll_cnt_in         (6'd0),
         .preroll_active         (),
         .preroll_done           (),

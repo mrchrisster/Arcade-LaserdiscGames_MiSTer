@@ -12,6 +12,8 @@
 #define DDR2_FRAME_POS      0x20180000UL  /* 1 MB: uint32_t frame_pos[262144] */
 #define DDR2_SECTOR_CACHE   0x20280000UL  /* 2 MB: .m2v/.ogg/.tar buffers */
 #define MAX_FRAME_POS       262144U
+#define DDR2_M3TARGET       0x20D00000UL  /* 1 MB: M.A.C.H. 3 target data (m3target.bin, 949 KB) */
+#define DDR2_GPWSOUND       0x20E00000UL  /* 256 KB: GP World sound samples (gpwsound.bin); GP DDR port byte 0x1E00000 */
 
 /* SYS MMIO (0x4000_0000) */
 #define SYS_MTIME_LO        REG32(0x40000000UL)
@@ -93,6 +95,8 @@
 #define SAVE_REQ            REG32(0x4000042CUL)  /* w: ask MiSTer Main to save the NVRAM now */
 #define SINGE_NVRAM         ((volatile uint32_t *)0x40002000UL)  /* 4 KB save area (MRA nvram index 4) */  /* w: [31:24] palette index, [23:0] RGB */
 #define SINGE_ANALOG        REG32(0x40000420UL)  /* joystick 0 left stick: Y [15:8], X [7:0], -127..127 */
+#define TGT_BUF             ((volatile uint32_t *)0x40003000UL)  /* w: M.A.C.H. 3 target buffer, 2 banks x 256 words */
+#define TGT_CTRL            REG32(0x40000440UL)  /* w: [1] bank, [0] 1 = a new packet is in that bank */
 #define LD_DIRECT           REG32(0x40000410UL)  /* Singe: [20:17] transport op, [16:0] arg */
 #define LDX_OP_SEARCH       1U
 #define LDX_OP_PLAY         2U

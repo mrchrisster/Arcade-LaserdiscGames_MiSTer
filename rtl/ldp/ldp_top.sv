@@ -66,6 +66,8 @@ module ldp_top
     input             disc_hold,
     output            playing,
     output            disc_moving,      // disc advancing (PLAY, speed > 0, or tail drain) -> video gate
+    output      [4:0] spd_q4,           // PLAY speed, q4 (4 = 1x), for the video decoder
+    output      [7:0] adv_cnt,          // wrapping count of disc frames PLAY advanced
     output      [1:0] audio_en,         // {channel 1, channel 2} on, from the transport
     output     [16:0] dbg_seek_frame,
     output     [19:0] dbg_end_frame,
@@ -158,6 +160,7 @@ module ldp_top
         .pause(pause), .disc_hold(disc_hold), .post_seek_frames(post_seek_frames), .stop_tail_frames(stop_tail_frames), .clip_end_frame(clip_end_frame),
         .disc_2997(disc_2997), .park_frame(park_frame),
         .search_cmd_o(search_cmd_o), .seek_target_o(seek_target_o), .play_end_o(play_end_o), .playing(playing), .disc_moving_o(disc_moving),
+        .spd_q4_o(spd_q4), .adv_cnt_o(adv_cnt),
         .dbg_seek_frame(dbg_seek_frame),
         .audio_en(audio_en)
     );
@@ -235,6 +238,7 @@ module ldp_top
     ldp_pr8210 #(.CLK_HZ(CLK_HZ), .BIT_ONE_US(BIT_ONE_US), .BIT_ONE_US_ALT(BIT_ONE_US_555)) u_pr8210 (
         .clk(clk), .reset_n(reset_n), .pause(pause), .sel(sel_pr8210), .alt_bit(pr8210_555),
         .blip(blip),
+        .word_in_stb(cmd_stb & pr8210_555), .word_in(cmd_byte),   // M.A.C.H. 3: whole bytes
         .cmd_action(act_pr82), .cmd_op(op_pr82), .cmd_arg(arg_pr82),
         .mode(mode),
         .frame_valid(fvalid_pr82), .dbg_word(word_pr82)

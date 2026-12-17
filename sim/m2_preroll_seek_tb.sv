@@ -314,6 +314,8 @@ module m2_preroll_seek_tb;
         .disp_keep              (1'b0),
         .disp_quiesced          (),
         .preroll_load           (preroll_load),
+        .spd_q4                 (5'd4),
+        .adv_cnt                (8'd0),
         .preroll_cnt_in         (preroll_cnt_in),
         .preroll_active         (preroll_active),
         .preroll_done           (preroll_done),

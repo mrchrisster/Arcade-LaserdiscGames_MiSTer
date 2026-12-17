@@ -255,6 +255,7 @@ wire  [7:0] ioctl_din;
 
 wire [15:0] joystick_0, joystick_1;
 wire [15:0] joy_analog_0;     // left stick / lightgun as analog: Y [15:8], X [7:0], -127..127
+wire [15:0] joy_analog_r0;    // right stick, same format (GP World pedals)
 wire [24:0] ps2_mouse;        // [24] toggles per packet, [7:0] status, [15:8] dX, [23:16] dY
 wire [15:0] joy = joystick_0 | joystick_1;
 
@@ -310,6 +311,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
 	.joystick_l_analog_0(joy_analog_0),
+	.joystick_r_analog_0(joy_analog_r0),
 	.ps2_mouse(ps2_mouse),
 	.ps2_key(ps2_key),
 
@@ -720,6 +722,8 @@ reg [3:0] post_seek_frames_r = 4'd0;
 // MRA index 1, byte 2: LD player override, 0 = DIP decides, 1 = LD-V1000, 2 = PR-7820.
 // Cleared at byte 0 so an MRA without byte 2 never inherits the previous game's override.
 reg [1:0] ld_player_r = 2'd0;
+// Byte 2 bit 2: run the LD-V1000 HLE instead of its real firmware, whatever the OSD says (GP World).
+reg       ldv_hle_mra = 1'b0;
 // MRA index 1, bytes 3..4: disc frame the standalone .m2v starts at, little-endian -- the number in
 // Daphne's framefile. Valid only when byte 4 arrives; cleared at byte 0 like ld_player_r. Absent, the
 // firmware uses its per-game default (Dragon's Lair 150, others 0).
@@ -743,6 +747,8 @@ always @(posedge CLK_CORE) begin
         if (ioctl_addr == 25'd0) game_mod          <= ioctl_dout;
         if (ioctl_addr == 25'd0) ld_player_r       <= 2'd0;
         if (ioctl_addr == 25'd2) ld_player_r       <= ioctl_dout[1:0];
+        if (ioctl_addr == 25'd0) ldv_hle_mra       <= 1'b0;
+        if (ioctl_addr == 25'd2) ldv_hle_mra       <= ioctl_dout[2];
         if (ioctl_addr == 25'd1) post_seek_frames_r <= ioctl_dout[3:0];
         if (ioctl_addr == 25'd0) leader_ovr_v       <= 1'b0;
         if (ioctl_addr == 25'd3) leader_ovr_r[7:0]  <= ioctl_dout;
@@ -971,6 +977,8 @@ wire  [7:0] ldp_0_status, ldp_0_tx_byte, ldp_0_glyph, ldp_0_tx, ldp_0_ty;
 wire        ldp_0_sstb, ldp_0_cstb, ldp_0_ready_n, ldp_0_fvalid, ldp_0_tx_valid;
 wire        ldp_0_search, ldp_0_end, ldp_0_playing, ldp_0_twe, ldp_0_ton;
 wire        ldp_0_moving;    // disc advancing -> mpeg2video runs only while 1 (Daphne vldp still frame)
+wire  [4:0] ldp_0_spd_q4;    // variable-speed PLAY (GP World A0-A7) -> mpeg2video, see the decoder's speed lock
+wire  [7:0] ldp_0_adv_cnt;
 wire [16:0] ldp_0_frame, ldp_0_seek_f;
 wire [16:0] ldp_0_seek_tgt;   // commanded seek target (Daphne-style), -> rv32 LD_SEEK_FRAME
 wire [19:0] ldp_0_end_f;
@@ -980,7 +988,10 @@ wire  [1:0] ldp_0_line;
 wire  [5:0] ldp_0_col;
 
 // LD-V1000 runs its real firmware (ROM = ioctl index 5, ldv1000.zip) unless the OSD selects the HLE, or the
-// MRA carried no ROM.  Settings = the simulation-validated set (verilator/ldv1000_fw/README.md, 2026-10-18):
+// MRA carried no ROM, or the MRA asks for the HLE (index 1, byte 2 bit 2; GP World: at boot, $00DF, it sends
+// the undocumented 0xF2 and waits for the player to drop READY before it writes FF; the real firmware never
+// does, so the game never got past its boot to the coin check. The HLE, as Daphne/Hypseus, takes any unknown
+// byte and clears READY).  Settings = the simulation-validated set (verilator/ldv1000_fw/README.md, 2026-10-18):
 // film pulldown phase 2, VSYNC only with the spindle running, live host port, ~3 s full-disc search.
 chip_pool_pkg::z80_i_t z80_1_i;
 chip_pool_pkg::z80_o_t z80_1_o;
@@ -1000,6 +1011,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .frame_valid(ldp_0_fvalid), .tx_valid(ldp_0_tx_valid), .tx_byte(ldp_0_tx_byte), .tx_pop(ldp_0_i.tx_pop),
     .search_cmd_o(ldp_0_search), .seek_target_o(ldp_0_seek_tgt), .play_end_o(ldp_0_end), .curr_frame(ldp_0_frame),
     .pause(ldp_0_i.pause), .disc_hold(ldp_0_i.disc_hold), .playing(ldp_0_playing), .disc_moving(ldp_0_moving), .audio_en(ldp_0_aud_en),
+    .spd_q4(ldp_0_spd_q4), .adv_cnt(ldp_0_adv_cnt),
     .dbg_seek_frame(ldp_0_seek_f), .dbg_end_frame(ldp_0_end_f), .dbg_flags(ldp_0_flags),
     .post_seek_frames(ldp_0_i.post_seek_frames), .disc_2997(ldp_0_i.disc_2997),
     // Dragon's Lair / Space Ace stop at a clip's end and expect its last picture on screen
@@ -1008,7 +1020,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
-    .ldv_fw_en(~status[27]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
+    .ldv_fw_en(~status[27] & ~ldv_hle_mra), .cmd_oe(ldp_0_i.cmd_oe), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
     .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
@@ -1260,6 +1272,9 @@ wire        [12:0] gp_chr_a;
 wire               gp_spr_req, gp_spr_valid;
 wire        [17:0] gp_spr_addr;
 wire        [15:0] gp_spr_data;
+wire               gp_snd_req, gp_snd_valid;
+wire        [17:1] gp_snd_addr;
+wire        [15:0] gp_snd_data;
 
 GPWorld #(.CLK_HZ(CORE_CLK_HZ)) gpw_inst
 (
@@ -1267,6 +1282,9 @@ GPWorld #(.CLK_HZ(CORE_CLK_HZ)) gpw_inst
 	.chr_rom_a(gp_chr_a), .chr_rom_q(gfx_chr_q),
 	.spr_rd_req(gp_spr_req), .spr_rd_addr(gp_spr_addr),
 	.spr_rd_valid(gp_spr_valid), .spr_rd_data(gp_spr_data),
+	.snd_rd_req(gp_snd_req), .snd_rd_addr(gp_snd_addr),
+	.snd_rd_valid(gp_snd_valid), .snd_rd_data(gp_snd_data),
+	.ana_l(joy_analog_0), .ana_r(joy_analog_r0),
 	.reset(game_run & brd[BRD_GPW]),
 	.clk_sys(CLK_CORE),
 
@@ -1514,6 +1532,8 @@ wire signed [15:0] audio_l_m3 = 16'sd0, audio_r_m3 = 16'sd0;
 wire        [16:0] ld_frame_m3;
 wire               seek_pulse_m3, play_end_m3, ld_playing_m3;
 wire               m3_blip, m3_overlay_en, m3_bg_pri, m3_sprbank, m3_video_en;
+wire               m3_ld_cmd_stb;   // byte written to the LD command register (whole-word PR-8210 input)
+wire         [7:0] m3_ld_cmd_byte;
 wire        [11:0] m3_vram_a, m3_chram_a;
 wire         [7:0] m3_vram_d, m3_spram_a, m3_spram_d;
 wire               m3_pal_we;
@@ -1521,8 +1541,32 @@ wire         [4:0] m3_pal_wa;
 wire         [7:0] m3_pal_wd;
 wire         [7:0] m3_snd_data;
 wire               m3_snd_stb;
-wire        [19:0] m3_tgt_addr;
-wire               m3_tgt_rd;
+// M.A.C.H. 3 target data: 2 KB double buffer the RV32 firmware fills from m3target.bin
+// (one 1 KB packet per 53 disc frames, fw/main.c). Written in CLK_RV as 512 words, read in
+// CLK_CORE a byte at a time. The packet-start toggle and its bank cross as a pair: the bank
+// is written in the same RV store as the toggle and is then quiet for ~1.7 s.
+wire               m3t_we;
+wire         [8:0] m3t_waddr;
+wire        [31:0] m3t_wdata;
+wire               m3t_start_tgl, m3t_bank;
+wire        [10:0] m3_tgt_addr;
+reg         [31:0] m3t_ram [0:511];
+reg         [31:0] m3t_q;
+reg          [1:0] m3t_bsel;
+reg          [7:0] m3_tgt_data;
+always @(posedge CLK_RV) if (m3t_we) m3t_ram[m3t_waddr] <= m3t_wdata;
+always @(posedge CLK_CORE) begin
+	m3t_q       <= m3t_ram[m3_tgt_addr[10:2]];
+	m3t_bsel    <= m3_tgt_addr[1:0];
+	m3_tgt_data <= m3t_q >> {m3t_bsel, 3'b000};
+end
+reg  [2:0] m3t_tgl_s;
+reg  [1:0] m3t_bank_s;
+always @(posedge CLK_CORE) begin
+	m3t_tgl_s  <= {m3t_tgl_s[1:0], m3t_start_tgl};
+	m3t_bank_s <= {m3t_bank_s[0], m3t_bank};
+end
+wire m3_tgt_start = m3t_tgl_s[2] ^ m3t_tgl_s[1];
 
 // IN1: b0 SERVICE is active LOW, b5 TILT is active LOW, the rest active HIGH.
 wire [7:0] m3_in1 = {m_start2, m_start1, 1'b1, 1'b0, m_coin2, m_coin1, m_skill3, ~m_service};
@@ -1539,11 +1583,11 @@ Mach3 #(.CLK_HZ(CORE_CLK_HZ)) mach3_inst
     .track_h(8'hFF), .track_v(8'hFF),     // trackball unused by all three games
     .ioctl_addr(ioctl_addr), .ioctl_data(ioctl_dout),
     .ioctl_wr(ioctl_wr), .ioctl_index(ioctl_index),
-    .ld_blip(m3_blip), .ld_frame(ld_frame_m3),
+    .ld_blip(m3_blip), .ld_cmd_stb(m3_ld_cmd_stb), .ld_cmd_byte(m3_ld_cmd_byte), .ld_frame(ld_frame_m3),
     .ld_video_active(~fb_seek_hold),      // no picture while the seek holds the framebuffer
     .ld_overlay_en(m3_overlay_en),
     .bg_priority(m3_bg_pri), .spritebank(m3_sprbank), .video_en(m3_video_en),
-    .tgt_addr(m3_tgt_addr), .tgt_data(8'hFF), .tgt_rd(m3_tgt_rd), .tgt_ready(1'b0),
+    .tgt_addr(m3_tgt_addr), .tgt_data(m3_tgt_data), .tgt_start(m3_tgt_start), .tgt_bank(m3t_bank_s[1]),
     .snd_data(m3_snd_data), .snd_stb(m3_snd_stb),
     .vram_rd_a(m3_vram_a), .vram_rd_d(m3_vram_d),
     .chram_rd_a(m3_chram_a), .chram_rd_d(),   // char RAM unused: tiles come from ROM
@@ -1580,8 +1624,9 @@ mach3_video mach3_gfx
 // Mach 3's player is the shared ldp_0, as a PR-8210 driven by Gottlieb's 555 (1497 us bit boundary).
 assign m3_ldp_0_i.player_sel = 4'd2;                       // PLAYER_PR8210
 assign m3_ldp_0_i.pr8210_555 = 1'b1;
-assign m3_ldp_0_i.cmd_stb = 1'b0;  assign m3_ldp_0_i.cmd_byte = 8'd0;
-assign m3_ldp_0_i.blip = m3_blip;  assign m3_ldp_0_i.tx_pop = 1'b0;
+assign m3_ldp_0_i.cmd_stb = m3_ld_cmd_stb;  assign m3_ldp_0_i.cmd_byte = m3_ld_cmd_byte;
+assign m3_ldp_0_i.blip = 1'b0;     // decoded from whole bytes instead (m3_ld_cmd_*), see Mach3.sv
+assign m3_ldp_0_i.tx_pop = 1'b0;
 assign m3_ldp_0_i.pause = pause_cpu;  assign m3_ldp_0_i.disc_hold = fb_seek_hold;
 assign m3_ldp_0_i.post_seek_frames = post_seek_eff;  assign m3_ldp_0_i.disc_2997 = disc_2997_w;
 assign m3_ldp_0_i.park_frame = ld_leader_w;  assign m3_ldp_0_i.status_rd = 1'b0;
@@ -1656,6 +1701,7 @@ gpw_spr_mem #(.BASE(28'h0C80000)) gpw_spr_ddr
     .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_index(ioctl_index),
     .ioctl_wait(gpw_ioctl_wait),
     .rd_req(gp_spr_req), .rd_addr(gp_spr_addr), .rd_valid(gp_spr_valid), .rd_data(gp_spr_data),
+    .snd_req(gp_snd_req), .snd_addr(gp_snd_addr), .snd_valid(gp_snd_valid), .snd_data(gp_snd_data),
     .mem_addr(gp_mem_addr), .mem_din(gp_mem_din), .mem_be(gp_mem_be), .mem_we(gp_mem_we),
     .mem_req(gp_mem_req), .mem_ack(gp_mem_ack), .mem_dout(gp_mem_dout)
 );
@@ -1833,7 +1879,13 @@ wire        rv_ddr2_dout_ready, rv_ddr2_busy;
 
 ram2_arbiter u_ram2_arb (
     .clk_rv           (CLK_RV),
-    .reset            (reset),
+    .reset            (RESET | buttons[1]),   // NOT on ioctl_download, NOT on status[0]: GP World's sprite ROM
+                                         // is written THROUGH this arbiter during the download, and MiSTer
+                                         // Main holds status[0] (reset) for the whole MRA load. Held in
+                                         // reset the arbiter never acked: gpw_spr_mem held ioctl_wait until
+                                         // its 1 ms write timeout on every one of the 192 KB of sprite
+                                         // bytes (a ~200 s load) and no sprite byte reached DDR. The RV32
+                                         // is in reset then (reset above), so it cannot hold the bus.
 
     .rv_addr          (rv_ddr2_addr),
     .rv_burstcnt      (rv_ddr2_burstcnt),
@@ -1946,6 +1998,11 @@ rv32_subsys #(
     .fb_seek_hold             (fb_seek_hold),
     .game_mod                 (game_mod),
     .clip_end                 (rv_clip_end),
+    .tgt_we                   (m3t_we),
+    .tgt_waddr                (m3t_waddr),
+    .tgt_wdata                (m3t_wdata),
+    .tgt_start_tgl            (m3t_start_tgl),
+    .tgt_bank                 (m3t_bank),
     .singe_pos                (singe_pos),
     .singe_btn                (singe_btn),
     .singe_ana                (singe_ana),
@@ -2147,6 +2204,16 @@ always @(posedge clk_dec_81) begin
     pause_dec_s1 <= pause_cpu | fb_seek_hold | ~ldp_0_moving;
     pause_dec_s2 <= pause_dec_s1;
 end
+// Variable-speed PLAY into the decoder domain. Both change at most once per disc frame (~33 ms), so
+// a two-stage synchroniser plus "same value two clocks running" hands over a whole, settled word.
+reg  [4:0] spd_q4_s1, spd_q4_s2, spd_q4_dec = 5'd4;
+reg  [7:0] adv_s1, adv_s2, adv_dec = 8'd0;
+always @(posedge clk_dec_81) begin
+    spd_q4_s1 <= ldp_0_spd_q4;  spd_q4_s2 <= spd_q4_s1;
+    adv_s1    <= ldp_0_adv_cnt; adv_s2    <= adv_s1;
+    if (spd_q4_s2 == spd_q4_s1) spd_q4_dec <= spd_q4_s2;
+    if (adv_s2 == adv_s1)       adv_dec    <= adv_s2;
+end
 
 // Sub-720 horizontal stretch (<720 -> 720) on 15 kHz analog rasters, and vertical scaling for 240p/480i
 wire       hfill_dec  = ml_15k && (mpeg_hsz_dec != 14'd0) && (mpeg_hsz_dec < 14'd720);
@@ -2196,6 +2263,8 @@ mpeg2video u_mpeg2video (
     .disp_keep              (rv_disp_keep_dec),
     .disp_quiesced          (mpeg_disp_quiesced_dec),
     .preroll_load           (rv_preroll_load_dec),
+    .spd_q4                 (spd_q4_dec),
+    .adv_cnt                (adv_dec),
     .preroll_cnt_in         (rv_preroll_cnt_dec),
     .preroll_active         (mpeg_preroll_active_dec),
     .preroll_done           (mpeg_preroll_done_dec),
