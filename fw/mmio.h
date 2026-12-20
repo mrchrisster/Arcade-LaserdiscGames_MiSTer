@@ -128,4 +128,16 @@
 #define AUD_CTRL_FLUSH      (1U << 0)
 #define AUD_CTRL_CLR_UR     (1U << 1)
 
+/* IOCTL Injector MMIO (0x4000_0600) — self-contained .tar ROM/DIP loader */
+#define IOCTL_CTRL          REG32(0x40000600UL)
+#define IOCTL_ADDR          REG32(0x40000604UL)
+#define IOCTL_DATA          REG32(0x40000608UL)
+#define IOCTL_STAT          REG32(0x4000060CUL)
+
+#define IOCTL_DL            (1U << 0)
+#define IOCTL_SELF_RST      (1U << 16)
+#define IOCTL_BUSY          (1U << 0)
+#define IOCTL_HPS_DIP_VALID (1U << 1)
+#define IOCTL_HPS_DL        (1U << 2)
+
 #endif /* MMIO_H */

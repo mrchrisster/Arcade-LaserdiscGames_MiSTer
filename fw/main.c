@@ -31,6 +31,7 @@ static const uint16_t k_mpeg_fpks[16] = {
 static uint32_t g_indexed     = 0;
 static int      g_cur_tar_seg = -1;
 static int      g_singe_pending;   /* a .tar mounted: look for singe/engine.bin */
+static int      g_in_singe;        /* 1 once singe_boot() has entered engine.bin */
 /* M.A.C.H. 3 target data (Daphne's m3target.bin, in the disc .tar): its size once loaded into
  * DDR3, the packet last handed to the board, and the bank it went into. */
 static uint32_t g_tgt_size, g_tgt_pkt, g_tgt_bank, g_tgt_inwin;
@@ -331,6 +332,28 @@ static void activate_tar_segment(const tar_seg_t *seg, int seg_idx, int fresh)
     }
 }
 
+/* Stream a sector-aligned .tar member into the arcade board ioctl_* bus. */
+static void ioctl_stream_member(const char *name, uint32_t idx)
+{
+    uint32_t off, size;
+    if (!tar_find_member(name, &off, &size) || size == 0U || (off & 511U))
+        return;
+    IOCTL_CTRL = IOCTL_DL | ((idx & 0xFFU) << 8);
+    IOCTL_ADDR = 0U;
+    for (uint32_t done = 0; done < size; done += 4096U) {
+        uint32_t rem  = size - done;
+        uint32_t n    = (rem > 4096U) ? 4096U : rem;
+        uint32_t nsec = (n + 511U) >> 9;
+        sd_read_blocks(0U, (off + done) >> 9, nsec);
+        for (uint32_t i = 0; i < n; i++) {
+            uint8_t b = SD_BUF_BASE[i];
+            while (IOCTL_STAT & IOCTL_BUSY) { }
+            IOCTL_DATA = b;
+        }
+    }
+    while (IOCTL_STAT & IOCTL_BUSY) { }
+}
+
 static void handle_video_mount(void)
 {
     MPEG_CMD = MPEG_CMD_DMA_STOP;
@@ -344,25 +367,50 @@ static void handle_video_mount(void)
         return;
     }
 
-    configure_game_defaults();
-
     /* Check for uncompressed POSIX .tar with embedded Daphne .txt framefile */
     if (tar_try_mount(sc0_size)) {
+        OVL_CTRL = 0U;
+        uint32_t idx1_off, idx1_sz;
+        int has_roms = tar_find_member("idx1.bin", &idx1_off, &idx1_sz) && (idx1_sz > 0U);
+        if (has_roms) {
+            while (IOCTL_STAT & IOCTL_HPS_DL) { }
+            IOCTL_CTRL = IOCTL_DL | (1U << 8);        /* hold boards in reset */
+            ioctl_stream_member("idx1.bin", 1U);      /* sets game_mod + brd (clears hps_dip_valid if mod changed) */
+            if (!(IOCTL_STAT & IOCTL_HPS_DIP_VALID)) {
+                ioctl_stream_member("dip.bin", 254U); /* factory DIPs on direct load / game switch */
+            }
+            ioctl_stream_member("idx0.bin", 0U);
+            ioctl_stream_member("idx2.bin", 2U);
+            /* Index 5: stream if present; else pulse empty so ldv1000_fw clears stale rom_ok */
+            uint32_t i5_off, i5_sz;
+            if (tar_find_member("idx5.bin", &i5_off, &i5_sz) && i5_sz > 0U) {
+                ioctl_stream_member("idx5.bin", 5U);
+            } else {
+                IOCTL_CTRL = IOCTL_DL | (5U << 8);
+                delay_cycles(8U);
+            }
+            IOCTL_CTRL = IOCTL_DL;                    /* index -> 0 so ldv1000_fw sees rom_dl falling edge */
+        }
+        configure_game_defaults();                    /* now reads the UPDATED game_mod! */
         int seg0_idx = 0;
         const tar_seg_t *seg0 = tar_find_segment(0, &seg0_idx);
         if (seg0) {
             activate_tar_segment(seg0, seg0_idx, 1);
         }
-        SYS_DBG_SCRATCH = 0x5C000000U | ((tar_num_segments() & 0xFFU) << 16) | (g_total_pics & 0xFFFFU);
         uint32_t gm_t = (LD_STAT >> 24) & 0xFFU;
         g_tgt_size = (gm_t == 7U) ? load_member("m3target.bin", DDR2_M3TARGET, 0x100000U) : 0U;
         /* GP World race sound samples (gpwsound.bin, made by laserdisc_setup.sh), read by gpw_sound.sv */
         if (gm_t == 10U) (void)load_member("gpwsound.bin", DDR2_GPWSOUND, 0x40000U);
-        g_singe_pending = 1;
+        if (has_roms) {
+            IOCTL_CTRL = 0U;                          /* release board reset! */
+        }
+        SYS_DBG_SCRATCH = 0x5C000000U | ((tar_num_segments() & 0xFFU) << 16) | (g_total_pics & 0xFFFFU);
+        g_singe_pending = (gm_t == 12U) ? 1 : 0;
         return;
     }
 
     /* Standalone .m2v on SC0 + optional .dat on SC2 */
+    configure_game_defaults();
     g_m2v_base = 0U;
     g_m2v_size = sc0_size;
     capture_seq_hdr_at(0U, g_m2v_size);
@@ -570,6 +618,11 @@ static void service(void)
 {
         uint32_t sd_st = SD_STATUS;
         if (sd_st & (SD_STAT_EVT_0 | SD_STAT_EVT_2)) {
+            if (g_in_singe && (sd_st & SD_STAT_EVT_0)) {
+                OVL_CTRL   = 0U;
+                IOCTL_CTRL = IOCTL_SELF_RST;
+                for (;;) { /* wait for rv_self_rst to reboot RV32 cleanly */ }
+            }
             SD_STATUS = SD_STAT_EVT_0 | SD_STAT_EVT_2;
             if (sd_st & SD_STAT_MOUNTED_0) {
                 handle_video_mount();
@@ -702,6 +755,7 @@ static void singe_boot(void)
     if (size == 0U) return;
     SYS_DCACHE_INV = 3U;
     trace_put(TR_SINGE, size, 0U, 0U, 0U, 0U, 0U);
+    g_in_singe = 1;
     ((void (*)(const struct singe_rom_api *))SINGE_LOAD_ADDR)(&k_rom_api);
 }
 

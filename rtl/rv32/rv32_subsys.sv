@@ -143,7 +143,18 @@ module rv32_subsys #(
     output wire signed [15:0] pcm_r,
 
     // Debug scratch register (for simulation & bring-up)
-    output reg  [31:0] dbg_scratch
+    output reg  [31:0] dbg_scratch,
+
+    // ---- RV32 -> Arcade Board ioctl_* Injector (CLK_CORE, registered) ----
+    output reg         rv_ioctl_download,
+    output reg   [7:0] rv_ioctl_index,
+    output reg  [24:0] rv_ioctl_addr,
+    output reg   [7:0] rv_ioctl_dout,
+    output reg         rv_ioctl_wr,
+    input  wire        ext_ioctl_wait,
+    input  wire        hps_dip_valid,
+    input  wire        hps_ioctl_download,
+    output reg         rv_self_rst
 );
 
     assign DDRAM2_CLK = clk_rv;
@@ -624,6 +635,19 @@ module rv32_subsys #(
         nv_upload_req <= (nv_req_cnt != 17'd0);
     end
 
+    // RV32 self-reset pulse: MMIO 0x0600[16] write -> 15 clk_core cycles of rv_self_rst
+    // (used when switching away from a running Singe game to a newly mounted .tar).
+    // rv_self_rst_tgl is NOT reset by rst_rv so resetting RV32 cannot cause a second pulse.
+    reg        rv_self_rst_tgl = 1'b0;
+    reg  [2:0] c_self_rst_s    = 3'd0;
+    reg  [3:0] c_self_rst_cnt  = 4'd0;
+    always @(posedge clk_core) begin
+        c_self_rst_s <= {c_self_rst_s[1:0], rv_self_rst_tgl};
+        if (c_self_rst_s[2] ^ c_self_rst_s[1]) c_self_rst_cnt <= 4'd15;
+        else if (c_self_rst_cnt != 4'd0)       c_self_rst_cnt <= c_self_rst_cnt - 4'd1;
+        rv_self_rst <= (c_self_rst_cnt != 4'd0);
+    end
+
     reg [31:0] sd_buf_rd_q;
     always @(posedge clk_rv) begin
         if (d_hready) begin
@@ -809,50 +833,86 @@ module rv32_subsys #(
 
     reg        c_hdr_wr_q, c_dma_start_q, c_dma_stop_q, c_cdc_flush_q;
     reg        c_sd_req_q, c_sd_clr_q, c_clr_seek_q, c_set_vrdy_q, c_clr_vrdy_q;
+    reg        rv_ioctl_dl_r;
+    reg  [7:0] rv_ioctl_idx_r;
+    reg [24:0] rv_ioctl_addr_r;
+    reg        rv_ioctl_addr_tgl;
+    reg  [7:0] rv_ioctl_dout_r;
+    reg        rv_ioctl_wr_tgl;
+    reg        c_ioctl_addr_q, c_ioctl_wr_q;
+    reg  [1:0] c_ioctl_hold;
     reg        seek_pending;
     reg [16:0] seek_frame_lat;
 
     always @(posedge clk_core) begin
-        hdr_wr    <= 1'b0;
-        dma_start <= 1'b0;
-        dma_stop  <= 1'b0;
-        cdc_flush <= 1'b0;
+        hdr_wr      <= 1'b0;
+        dma_start   <= 1'b0;
+        dma_stop    <= 1'b0;
+        cdc_flush   <= 1'b0;
+        rv_ioctl_wr <= 1'b0;
 
         if (reset) begin
-            sd_mount_evt   <= sd_mounted;
-            cpu_sd_busy    <= 1'b0;
-            cpu_sd_sec_idx <= 4'd0;
-            sd_arb         <= ARB_IDLE;
-            seek_pending   <= 1'b0;
-            seek_frame_lat <= 17'd0;
-            video_ready    <= 1'b1;
+            sd_mount_evt      <= sd_mounted;
+            cpu_sd_busy       <= 1'b0;
+            cpu_sd_sec_idx    <= 4'd0;
+            sd_arb            <= ARB_IDLE;
+            seek_pending      <= 1'b0;
+            seek_frame_lat    <= 17'd0;
+            video_ready       <= 1'b1;
 
-            c_hdr_wr_q     <= 1'b0;
-            c_dma_start_q  <= 1'b0;
-            c_dma_stop_q   <= 1'b0;
-            c_cdc_flush_q  <= 1'b0;
-            c_sd_req_q     <= 1'b0;
-            c_sd_clr_q     <= 1'b0;
-            c_clr_seek_q   <= 1'b0;
-            c_set_vrdy_q   <= 1'b0;
-            c_clr_vrdy_q   <= 1'b0;
-            c_aud_wr_q     <= 1'b0;
-            c_aud_flush_q  <= 1'b0;
-            c_aud_clr_ur_q <= 1'b0;
+            c_hdr_wr_q        <= 1'b0;
+            c_dma_start_q     <= 1'b0;
+            c_dma_stop_q      <= 1'b0;
+            c_cdc_flush_q     <= 1'b0;
+            c_sd_req_q        <= 1'b0;
+            c_sd_clr_q        <= 1'b0;
+            c_clr_seek_q      <= 1'b0;
+            c_set_vrdy_q      <= 1'b0;
+            c_clr_vrdy_q      <= 1'b0;
+            c_aud_wr_q        <= 1'b0;
+            c_aud_flush_q     <= 1'b0;
+            c_aud_clr_ur_q    <= 1'b0;
+
+            rv_ioctl_download <= 1'b0;
+            rv_ioctl_index    <= 8'd0;
+            rv_ioctl_addr     <= 25'd0;
+            rv_ioctl_dout     <= 8'd0;
+            c_ioctl_addr_q    <= 1'b0;
+            c_ioctl_wr_q      <= 1'b0;
+            c_ioctl_hold      <= 2'd0;
         end else begin
             // Synchronous 40->80 MHz toggle-to-1-cycle-pulse bridges
-            c_hdr_wr_q     <= rv_hdr_wr_tgl;
-            c_dma_start_q  <= rv_dma_start_tgl;
-            c_dma_stop_q   <= rv_dma_stop_tgl;
-            c_cdc_flush_q  <= rv_cdc_flush_tgl;
-            c_sd_req_q     <= rv_sd_req_tgl;
-            c_sd_clr_q     <= rv_sd_clr_tgl;
-            c_clr_seek_q   <= rv_clr_seek_tgl;
-            c_set_vrdy_q   <= rv_set_vrdy_tgl;
-            c_clr_vrdy_q   <= rv_clr_vrdy_tgl;
-            c_aud_wr_q     <= rv_aud_wr_tgl;
-            c_aud_flush_q  <= rv_aud_flush_tgl;
-            c_aud_clr_ur_q <= rv_aud_clr_ur_tgl;
+            c_hdr_wr_q        <= rv_hdr_wr_tgl;
+            c_dma_start_q     <= rv_dma_start_tgl;
+            c_dma_stop_q      <= rv_dma_stop_tgl;
+            c_cdc_flush_q     <= rv_cdc_flush_tgl;
+            c_sd_req_q        <= rv_sd_req_tgl;
+            c_sd_clr_q        <= rv_sd_clr_tgl;
+            c_clr_seek_q      <= rv_clr_seek_tgl;
+            c_set_vrdy_q      <= rv_set_vrdy_tgl;
+            c_clr_vrdy_q      <= rv_clr_vrdy_tgl;
+            c_aud_wr_q        <= rv_aud_wr_tgl;
+            c_aud_flush_q     <= rv_aud_flush_tgl;
+            c_aud_clr_ur_q    <= rv_aud_clr_ur_tgl;
+
+            // Registered RV32 -> arcade board ioctl_* injector
+            rv_ioctl_download <= rv_ioctl_dl_r;
+            rv_ioctl_index    <= rv_ioctl_idx_r;
+            c_ioctl_addr_q    <= rv_ioctl_addr_tgl;
+            c_ioctl_wr_q      <= rv_ioctl_wr_tgl;
+
+            if (rv_ioctl_wr)
+                rv_ioctl_addr <= rv_ioctl_addr + 25'd1;
+            if (rv_ioctl_addr_tgl ^ c_ioctl_addr_q)
+                rv_ioctl_addr <= rv_ioctl_addr_r;
+
+            if (rv_ioctl_wr_tgl ^ c_ioctl_wr_q) begin
+                rv_ioctl_wr   <= 1'b1;
+                rv_ioctl_dout <= rv_ioctl_dout_r;
+                c_ioctl_hold  <= 2'd2;
+            end else if (c_ioctl_hold != 2'd0) begin
+                c_ioctl_hold  <= c_ioctl_hold - 2'd1;
+            end
 
             if (rv_hdr_wr_tgl    ^ c_hdr_wr_q)    hdr_wr    <= 1'b1;
             if (rv_dma_start_tgl ^ c_dma_start_q) dma_start <= 1'b1;
@@ -959,6 +1019,19 @@ module rv32_subsys #(
         end
     end
 
+    // Track pending IOCTL_DATA write locally in clk_rv so IOCTL_STAT[0] (BUSY) is
+    // 100% race-free on the very next instruction after writing IOCTL_DATA.
+    reg rv_ioctl_wr_pend;
+    always @(posedge clk_rv) begin
+        if (rst_rv) begin
+            rv_ioctl_wr_pend <= 1'b0;
+        end else if (mmio_we && mmio_off == 16'h0608) begin
+            rv_ioctl_wr_pend <= 1'b1;
+        end else if (c_ioctl_hold != 2'd0) begin
+            rv_ioctl_wr_pend <= 1'b0;
+        end
+    end
+
     always @(posedge clk_rv) begin
         dcache_inv_all <= 1'b0;
         icache_inv_all <= 1'b0;
@@ -1012,6 +1085,13 @@ module rv32_subsys #(
             ovl_front          <= 1'b0;
             tgt_start_tgl      <= 1'b0;
             tgt_bank           <= 1'b0;
+
+            rv_ioctl_dl_r      <= 1'b0;
+            rv_ioctl_idx_r     <= 8'd0;
+            rv_ioctl_addr_r    <= 25'd0;
+            rv_ioctl_addr_tgl  <= 1'b0;
+            rv_ioctl_dout_r    <= 8'd0;
+            rv_ioctl_wr_tgl    <= 1'b0;
         end else begin
             mtime <= mtime + 64'd1;
 
@@ -1118,6 +1198,21 @@ module rv32_subsys #(
                             sfx_wr      <= 1'b1;
                             sfx_wr_data <= d_hwdata;
                         end
+
+                        // IOCTL Injector (0x0600..0x060C)
+                        16'h0600: begin                             // IOCTL_CTRL
+                            rv_ioctl_dl_r  <= d_hwdata[0];
+                            rv_ioctl_idx_r <= d_hwdata[15:8];
+                            if (d_hwdata[16]) rv_self_rst_tgl <= ~rv_self_rst_tgl;
+                        end
+                        16'h0604: begin                             // IOCTL_ADDR
+                            rv_ioctl_addr_r   <= d_hwdata[24:0];
+                            rv_ioctl_addr_tgl <= ~rv_ioctl_addr_tgl;
+                        end
+                        16'h0608: begin                             // IOCTL_DATA
+                            rv_ioctl_dout_r <= d_hwdata[7:0];
+                            rv_ioctl_wr_tgl <= ~rv_ioctl_wr_tgl;
+                        end
                         default: ;
                     endcase
                 end
@@ -1163,6 +1258,11 @@ module rv32_subsys #(
 
                 16'h0500: mmio_rdata = {16'd0, aud_underrun, aud_primed, aud_full, aud_level};
                 16'h0510: mmio_rdata = {20'd0, sfx_level};
+
+                16'h0600: mmio_rdata = {16'd0, rv_ioctl_idx_r, 7'd0, rv_ioctl_dl_r};
+                16'h0604: mmio_rdata = {7'd0, rv_ioctl_addr};
+                16'h060C: mmio_rdata = {29'd0, hps_ioctl_download, hps_dip_valid,
+                                        (rv_ioctl_wr_pend | (c_ioctl_hold != 2'd0) | ext_ioctl_wait)};
 
                 default:  mmio_rdata = 32'd0;
             endcase

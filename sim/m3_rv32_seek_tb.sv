@@ -347,7 +347,16 @@ module m3_rv32_seek_tb;
         .aud_primed               (aud_primed),
         .pcm_l                    (pcm_l),
         .pcm_r                    (pcm_r),
-        .dbg_scratch              (dbg_scratch)
+        .dbg_scratch              (dbg_scratch),
+        .rv_ioctl_download        (),
+        .rv_ioctl_index           (),
+        .rv_ioctl_addr            (),
+        .rv_ioctl_dout            (),
+        .rv_ioctl_wr              (),
+        .ext_ioctl_wait           (1'b0),
+        .hps_dip_valid            (1'b0),
+        .hps_ioctl_download       (1'b0),
+        .rv_self_rst              ()
     );
 
     wire [7:0] es_wr_data;

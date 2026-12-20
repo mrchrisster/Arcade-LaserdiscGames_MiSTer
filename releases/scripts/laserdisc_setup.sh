@@ -20,7 +20,7 @@ exec python3 -u -c "$(sed -n '/^#__PYTHON__$/,$p' "$0")" "$@"
 exit 1
 
 #__PYTHON__
-import argparse, array, os, re, shutil, subprocess, sys, tempfile, wave, zipfile, zlib
+import argparse, array, os, re, shutil, subprocess, sys, tempfile, wave, xml.etree.ElementTree as ET, zipfile, zlib
 
 # ---- games the core can play: setname -> (title, detection patterns) -------------------------
 # Patterns are matched (case-insensitive) against the folder name, the framefile name and the
@@ -508,6 +508,175 @@ def rom_zips_missing(template, mame_dirs):
             miss.append(" or ".join(names))
     return miss
 
+# ---- self-contained .tar ROM flattener -------------------------------------------------------
+def _find_rom_part(zip_names, part_name, part_crc, zip_dirs, idx):
+    """Resolve one <part crc=... name=...> from listed zips, any zip in zip_dirs, or loose files."""
+    want_crc = int(part_crc, 16) if part_crc else None
+    want_low = part_name.lower() if part_name else None
+
+    def check_zip(zpath):
+        try:
+            with zipfile.ZipFile(zpath) as zf:
+                by_name = None
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    if want_crc is not None and info.CRC == want_crc:
+                        return zf.read(info)
+                    if want_low and os.path.basename(info.filename).lower() == want_low and by_name is None:
+                        by_name = info
+                if by_name is not None and want_crc is None:
+                    return zf.read(by_name)
+                if by_name is not None:
+                    data = zf.read(by_name)
+                    if (zlib.crc32(data) & 0xFFFFFFFF) == want_crc:
+                        return data
+        except (OSError, zipfile.BadZipFile):
+            pass
+        return None
+
+    # 1. Listed MRA zips in zip_dirs
+    for zn in zip_names:
+        for d in zip_dirs:
+            zp = os.path.join(d, zn)
+            if os.path.isfile(zp):
+                data = check_zip(zp)
+                if data is not None:
+                    return data
+
+    # 2. Loose file in the game folder
+    if idx:
+        if want_low and want_low in idx:
+            try:
+                data = open(idx[want_low], "rb").read()
+                if want_crc is None or (zlib.crc32(data) & 0xFFFFFFFF) == want_crc:
+                    return data
+            except OSError:
+                pass
+        if want_crc is not None:
+            for p in idx.values():
+                try:
+                    if os.path.getsize(p) <= (4 << 20):
+                        data = open(p, "rb").read()
+                        if (zlib.crc32(data) & 0xFFFFFFFF) == want_crc:
+                            return data
+                except OSError:
+                    pass
+
+    # 3. Fallback: any .zip in zip_dirs (e.g. renamed ROM zip)
+    if want_crc is not None:
+        tried = set(z.lower() for z in zip_names)
+        for d in zip_dirs:
+            if not os.path.isdir(d):
+                continue
+            for fn in os.listdir(d):
+                if fn.lower().endswith(".zip") and fn.lower() not in tried:
+                    data = check_zip(os.path.join(d, fn))
+                    if data is not None:
+                        return data
+    return None
+
+def _flatten_rom_elem(rom_el, zip_dirs, idx):
+    """Flatten one <rom index="..."> XML element -> (bytes or None, missing description or None)."""
+    zip_attr = rom_el.attrib.get("zip", "")
+    zip_names = [z.strip() for z in zip_attr.split("|") if z.strip()]
+    buf = bytearray()
+    for ch in rom_el:
+        if ch.tag == "part":
+            rep = int(ch.attrib.get("repeat", "1"), 0)
+            if "name" in ch.attrib or "crc" in ch.attrib:
+                pname = ch.attrib.get("name", "")
+                pcrc = ch.attrib.get("crc", "")
+                data = _find_rom_part(zip_names, pname, pcrc, zip_dirs, idx)
+                if data is None:
+                    zdesc = " or ".join(zip_names) if zip_names else "ROM zip"
+                    return None, "%s (CRC %s, from %s)" % (pname or "part", pcrc or "?", zdesc)
+                buf += data * rep
+            else:
+                tokens = (ch.text or "").split()
+                if tokens:
+                    buf += bytes(int(h, 16) for h in tokens) * rep
+        elif ch.tag == "patch":
+            off = int(ch.attrib["offset"], 0)
+            raw = bytes(int(h, 16) for h in (ch.text or "").split())
+            if off + len(raw) <= len(buf):
+                buf[off:off + len(raw)] = raw
+    return bytes(buf), None
+
+def build_tar_roms(template_txt, setname, quick, zip_dirs, idx=None):
+    """Parse an MRA template and build self-contained rom/* tar members.
+    -> (members, missing_msgs, has_required, qb_status)
+       members = [(member_path, size, bytes), ...]"""
+    txt = template_txt
+    if setname in LDV_HLE:
+        txt = set_ldv_hle(txt)
+    qb = "off"
+    q = QUICK_BOOT.get(setname)
+    if quick and q:
+        part = re.search(r'<part[^>]*crc="%s"[^>]*/>' % q["crc"], txt, re.I)
+        zm = re.search(r'<rom index="0"[^>]*zip="([^"|]+)', txt)
+        if part and zm and rom_bytes_ok(zip_dirs, zm.group(1).split("|")[0], q["file"], q["patches"]):
+            lines = "".join('\n        <patch offset="0x%04x">%02X</patch>' % p for p in q["patches"])
+            last_part = list(re.finditer(r'<part[^>]*/>', txt[:txt.find("</rom>", part.start())]))[-1]
+            txt = txt[:last_part.end()] + lines + txt[last_part.end():]
+            qb = "on"
+        else:
+            qb = "off (ROM not the expected version)"
+    try:
+        root = ET.fromstring(txt)
+    except ET.ParseError:
+        return [], ["could not parse MRA template XML"], False, qb
+
+    roms = {}
+    for el in root.findall("rom"):
+        ix = el.attrib.get("index")
+        if ix in ("0", "1", "2", "5"):
+            roms[ix] = el
+
+    members, missing = [], []
+    # rom/idx1.bin (always required to mark a self-contained .tar)
+    if "1" in roms:
+        idx1, _ = _flatten_rom_elem(roms["1"], zip_dirs, idx)
+    else:
+        idx1 = b"\x00"
+    if not idx1:
+        idx1 = b"\x00"
+    members.append(("rom/idx1.bin", len(idx1), idx1))
+
+    # rom/dip.bin (optional: factory default DIP switches)
+    sw = root.find("switches")
+    if sw is not None and sw.attrib.get("default"):
+        dip_bytes = bytes(int(h.strip(), 16) for h in sw.attrib["default"].split(",") if h.strip())
+        if dip_bytes:
+            members.append(("rom/dip.bin", len(dip_bytes), dip_bytes))
+
+    # rom/idx0.bin (required for all arcade boards; absent for Singe)
+    has_req = True
+    if "0" in roms:
+        idx0, miss0 = _flatten_rom_elem(roms["0"], zip_dirs, idx)
+        if idx0 is not None:
+            members.append(("rom/idx0.bin", len(idx0), idx0))
+        else:
+            has_req = False
+            missing.append("ROM %s not found in games/mame (needed to pack self-contained .tar)" % miss0)
+
+    # rom/idx2.bin (Thayer's Quest COP421 MCU ROM)
+    if "2" in roms:
+        idx2, miss2 = _flatten_rom_elem(roms["2"], zip_dirs, idx)
+        if idx2 is not None:
+            members.append(("rom/idx2.bin", len(idx2), idx2))
+        else:
+            has_req = False
+            missing.append("MCU ROM %s not found in games/mame" % miss2)
+
+    # rom/idx5.bin (optional Pioneer LD-V1000 firmware; HLE fallback if missing)
+    if "5" in roms:
+        idx5, _ = _flatten_rom_elem(roms["5"], zip_dirs, idx)
+        if idx5 is not None:
+            members.append(("rom/idx5.bin", len(idx5), idx5))
+
+    return members, missing, has_req, qb
+
 # ---- launchers -------------------------------------------------------------------------------
 def load_generated(out_dir):
     """Setnames that already have a launcher this script wrote, in _Arcade/_Laserdisc Games."""
@@ -563,22 +732,28 @@ def rom_bytes_ok(mame_dirs, zipname, member, patches):
             pass
     return False
 
-def make_mra(template, title, media_rel, setname, quick, mame_dirs):
+def make_mra(template, title, media_rel, setname, quick, mame_dirs, romless=False):
     txt = re.sub(r"[ \t]*<file\b[^>]*type=\"s\"[^>]*/>[ \t]*\r?\n?", "", template)
     txt = re.sub(r"<name>.*?</name>", "<name>%s</name>" % title.replace("&", "&amp;"), txt, count=1)
     qb = "off"
-    q = QUICK_BOOT.get(setname)
-    if quick and q:
-        part = re.search(r'<part[^>]*crc="%s"[^>]*/>' % q["crc"], txt, re.I)
-        zm = re.search(r'<rom index="0"[^>]*zip="([^"|]+)', txt)
-        if part and zm and rom_bytes_ok(mame_dirs, zm.group(1).split("|")[0], q["file"], q["patches"]):
-            lines = "".join('\n        <patch offset="0x%04x">%02X</patch>' % p for p in q["patches"])
-            note = "\n        <!-- quick boot, added by laserdisc_setup.sh: shorter start-up waits -->"
-            last_part = list(re.finditer(r'<part[^>]*/>', txt[:txt.find("</rom>", part.start())]))[-1]
-            txt = txt[:last_part.end()] + note + lines + txt[last_part.end():]
-            qb = "on"
-        else:
-            qb = "off (ROM not the expected version)"
+    if romless:
+        # ROMs (index 0, 2, 5) are already bundled inside the .tar; strip them from the launcher
+        # while keeping <switches>, <buttons>, <nvram>, <rom index="1">, and <file type="s">.
+        txt = re.sub(r'[ \t]*<rom\b[^>]*index="(?:0|2|5)"[^>]*>.*?</rom>[ \t]*\r?\n?', "", txt, flags=re.S)
+        txt = re.sub(r'[ \t]*<rom\b[^>]*index="(?:0|2|5)"[^>]*/>[ \t]*\r?\n?', "", txt)
+    else:
+        q = QUICK_BOOT.get(setname)
+        if quick and q:
+            part = re.search(r'<part[^>]*crc="%s"[^>]*/>' % q["crc"], txt, re.I)
+            zm = re.search(r'<rom index="0"[^>]*zip="([^"|]+)', txt)
+            if part and zm and rom_bytes_ok(mame_dirs, zm.group(1).split("|")[0], q["file"], q["patches"]):
+                lines = "".join('\n        <patch offset="0x%04x">%02X</patch>' % p for p in q["patches"])
+                note = "\n        <!-- quick boot, added by laserdisc_setup.sh: shorter start-up waits -->"
+                last_part = list(re.finditer(r'<part[^>]*/>', txt[:txt.find("</rom>", part.start())]))[-1]
+                txt = txt[:last_part.end()] + note + lines + txt[last_part.end():]
+                qb = "on"
+            else:
+                qb = "off (ROM not the expected version)"
     if setname in LDV_HLE:
         txt = set_ldv_hle(txt)
     line = '    <file type="s" index="0" delay="1" root="games" path="%s"/>\n' % media_rel.replace("&", "&amp;")
@@ -768,6 +943,14 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                 else:
                     members[1:1] = smembers       # right after the framefile, before the clips
         need = []
+        self_contained, tar_qb = False, "off"
+        if setname and setname in templates:
+            rom_members, rom_miss, has_req, tar_qb = build_tar_roms(templates[setname][1], setname, quick, zip_dirs, idx)
+            if has_req:
+                members[1:1] = rom_members        # right after the framefile
+                self_contained = True
+            else:
+                need.extend(rom_miss)
         for member, src, why in find_extra(setname, idx, zip_dirs):
             if src is None:
                 need.append(why)
@@ -789,7 +972,7 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
         tar = os.path.join(d, name + ".tar")
         results.append(dict(kind="folder", name=name, src=p, setname=setname, tar=tar, members=members, size=size,
                             problems=problems, warnings=warnings, clips=len(clips), dat=n_dat, need=need,
-                            append=[]))
+                            append=[], self_contained=self_contained, tar_qb=tar_qb))
         tars_made.add(os.path.abspath(tar))
 
     for kind, d, p, _, _ in found:
@@ -800,7 +983,7 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
         try:
             ffn, entries, _names = read_tar_framefile(p)
         except (OSError, ValueError):
-            ffn, entries = None, []
+            ffn, entries, _names = None, [], []
         if not ffn:
             problems.append("no Daphne framefile (.txt) inside; not a laserdisc bundle")
         setname = detect(name, ffn or "", [c for _, c in entries],
@@ -811,6 +994,24 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
         elif setname and setname not in templates and setname not in generated:
             problems.append("no %s launcher in _Arcade. Install the core's .mra files first" % TITLES[setname])
         need, append = [], []
+        self_contained, tar_qb = False, "off"
+        if setname and setname in templates:
+            rom_members, rom_miss, has_req, tar_qb = build_tar_roms(templates[setname][1], setname, quick, zip_dirs)
+            if has_req:
+                for mpath, _, mdata in rom_members:
+                    if os.path.basename(mpath).lower() not in _names:
+                        append.append((mpath, mdata))
+                self_contained = True
+            else:
+                # Already self-contained from a previous run even if /games/mame was later removed?
+                has_idx1 = "idx1.bin" in _names
+                has_idx0 = "idx0.bin" in _names or setname in SINGE
+                if has_idx1 and has_idx0:
+                    self_contained = True
+                else:
+                    need.extend(rom_miss)
+        elif setname:
+            self_contained = ("idx1.bin" in _names) and ("idx0.bin" in _names or setname in SINGE)
         for member, src, why in (find_extra(setname, None, zip_dirs) if setname else []):
             if member in _names:
                 continue
@@ -820,7 +1021,7 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                 append.append((member, src))
         results.append(dict(kind="tar", name=name, src=None, setname=setname, tar=p, members=None,
                             size=os.path.getsize(p), problems=problems, warnings=[], clips=len(entries), dat=None,
-                            need=need, append=append))
+                            need=need, append=append, self_contained=self_contained, tar_qb=tar_qb))
 
     # launcher names: plain title, or "Title (folder)" when one game has several sets
     per_game = {}
@@ -833,7 +1034,7 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
 
     ok, missing_all = 0, []
     for r in results:
-        if r["setname"] in templates:
+        if r["setname"] in templates and not r.get("self_contained"):
             for z in rom_zips_missing(templates[r["setname"]][1], mame_dirs):
                 r["need"].append("ROM zip %s is not in games/mame. The launcher cannot start the game without it "
                                  "(build it from your MAME set; the .mra lists the files and CRCs)" % z)
@@ -888,7 +1089,7 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                 say("    added %s to %s" % (member, os.path.basename(r["tar"])))
             except OSError as e:
                 say("    FAILED to add %s: %s" % (member, e))
-        rel = os.path.relpath(r["tar"], games_root)
+        rel = os.path.relpath(r["tar"], games_root).replace("\\", "/")
         if r["setname"] not in templates:
             # packed earlier; its launcher is in _Laserdisc Games and there is no _Arcade .mra to rebuild it from
             say("    launcher: kept the one in _Arcade/_Laserdisc Games (no %s .mra in _Arcade to rebuild it from)"
@@ -897,17 +1098,21 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
             say()
             continue
         tname, ttxt = templates[r["setname"]]
-        mra, qb = make_mra(ttxt, r["title"], rel, r["setname"], quick, mame_dirs)
+        romless = bool(r.get("self_contained"))
+        mra, qb = make_mra(ttxt, r["title"], rel, r["setname"], quick, mame_dirs, romless=romless)
+        if romless:
+            qb = r.get("tar_qb", "off")
         dest = os.path.join(out_dir, safe_filename(r["title"]) + ".mra")
+        tag = "self-contained, quick boot %s" % qb if romless else "quick boot %s" % qb
         if a.dry_run:
-            say("    would write launcher: _Arcade/_Laserdisc Games/%s (quick boot %s)" % (os.path.basename(dest), qb))
+            say("    would write launcher: _Arcade/_Laserdisc Games/%s (%s)" % (os.path.basename(dest), tag))
         else:
             os.makedirs(out_dir, exist_ok=True)
             old = open(dest, encoding="utf-8", errors="replace").read() if os.path.isfile(dest) else None
             if old != mra:
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(mra)
-            say("    launcher: _Arcade/_Laserdisc Games/%s (quick boot %s)" % (os.path.basename(dest), qb))
+            say("    launcher: _Arcade/_Laserdisc Games/%s (%s)" % (os.path.basename(dest), tag))
             if rel.startswith(".."):
                 say("    note: the game is outside %s; if it does not load, move it to games/LaserdiscGames on the SD card" % games_root)
         ok += 1

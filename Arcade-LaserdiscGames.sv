@@ -199,7 +199,7 @@ assign VIDEO_ARY = (!ar) ? 13'd3 : 13'd0;
 `include "build_id.v"
 localparam CONF_STR = {
 	"LaserdiscGames;;",
-	"SC0,M2VTAR,Load Video (.m2v/.tar);",
+	"SC0,M2VTAR,Load Game (.tar/.m2v);",
 	"SC1,OGG,Load Audio (.ogg);",
 	"SC2,DAT,Load Index (.dat);",
 	"H1O9,Disc Side,Side 1,Side 2;",
@@ -242,16 +242,32 @@ wire  [1:0] buttons;
 wire [63:0] status;   // DIAG: widened for the SDRAM options at O[38:32]
 wire [10:0] ps2_key;
 
-wire        ioctl_download;
+wire        hps_ioctl_download;
+wire  [7:0] hps_ioctl_index;
+wire        hps_ioctl_wr;
+wire [24:0] hps_ioctl_addr;
+wire  [7:0] hps_ioctl_dout;
+
+wire        rv_ioctl_download;
+wire  [7:0] rv_ioctl_index;
+wire [24:0] rv_ioctl_addr;
+wire  [7:0] rv_ioctl_dout;
+wire        rv_ioctl_wr;
+wire        rv_self_rst;
+
+wire        rv_ioctl_sel   = rv_ioctl_download & ~hps_ioctl_download;
+wire        ioctl_download = hps_ioctl_download | rv_ioctl_download;
+wire  [7:0] ioctl_index    = rv_ioctl_sel ? rv_ioctl_index : hps_ioctl_index;
+wire [24:0] ioctl_addr     = rv_ioctl_sel ? rv_ioctl_addr  : hps_ioctl_addr;
+wire  [7:0] ioctl_dout     = rv_ioctl_sel ? rv_ioctl_dout  : hps_ioctl_dout;
+wire        ioctl_wr       = rv_ioctl_sel ? rv_ioctl_wr    : hps_ioctl_wr;
+
 wire        gpw_ioctl_wait;         // GP World sprite ROM -> DDR download stall
 wire        d2_sd_ioctl_wait;       // DIAG-REVERT-2026-10-15: new, delete on revert. DL2 ROM -> SDRAM stall
 wire        d2_cal_hold;            // DIAG-REVERT-2026-10-15: new, delete on revert. SDRAM phase sweep holds DL2
+wire        ext_ioctl_wait = gpw_ioctl_wait | (brd[BRD_DL2] & d2_sd_ioctl_wait);
 wire        ioctl_upload;
 wire        ioctl_upload_req;
-wire  [7:0] ioctl_index;
-wire        ioctl_wr;
-wire [24:0] ioctl_addr;
-wire  [7:0] ioctl_dout;
 wire  [7:0] ioctl_din;
 
 wire [15:0] joystick_0, joystick_1;
@@ -295,18 +311,18 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.status(status),
 	.status_menumask({~is_gpw, ~is_gtg, direct_video}),
 
-	.ioctl_download(ioctl_download),
+	.ioctl_download(hps_ioctl_download),
 	.ioctl_upload(ioctl_upload),
 	.ioctl_upload_req(ioctl_upload_req),
 	.ioctl_upload_index(8'd4),
-	.ioctl_wr(ioctl_wr),
-	.ioctl_addr(ioctl_addr),
-	.ioctl_dout(ioctl_dout),
+	.ioctl_wr(hps_ioctl_wr),
+	.ioctl_addr(hps_ioctl_addr),
+	.ioctl_dout(hps_ioctl_dout),
 	.ioctl_din(ioctl_din),
-	.ioctl_index(ioctl_index),
+	.ioctl_index(hps_ioctl_index),
 	// DIAG-REVERT-2026-10-15: original below
 	// .ioctl_wait(gpw_ioctl_wait),
-	.ioctl_wait(gpw_ioctl_wait | (brd[BRD_DL2] & d2_sd_ioctl_wait)),   // DIAG: DL2 ROM bytes also land in SDRAM
+	.ioctl_wait(ext_ioctl_wait),   // DIAG: DL2 ROM bytes also land in SDRAM
 
 
 	.joystick_0(joystick_0),
@@ -473,7 +489,8 @@ always @(posedge CLK_CORE) begin
 end
 wire ldv_model_rst = (ldv_model_rst_cnt != 16'd0);
 
-wire reset = RESET | status[0] | buttons[1] | ioctl_download | ldv_model_rst;
+wire rv32_reset = RESET | status[0] | buttons[1] | hps_ioctl_download | ldv_model_rst | rv_self_rst;
+wire reset      = rv32_reset | rv_ioctl_download;
 
 ///////////////////         Keyboard           //////////////////
 
@@ -705,12 +722,20 @@ wire [23:0] ovl_bus_rgb    = sg_op_g ? singe_ovl_rgb :
                              ast_op_g ? ast_ovl_rgb : m3_op_g  ? m3_ovl_rgb : ovl_rgb;
 wire        ovl_bus_opaque = d2_lit_g | cliff_op_g | sdq_op_g | m3_op_g | gpw_op_g | ast_op_g | sg_op_g;
 
-// DIP switches arrive from the OSD via ioctl index 254.  dsw[7:0] = DSW1 (AY port A),
-// dsw[15:8] = DSW2 (AY port B).
+// DIP switches arrive from the OSD (or self-contained .tar via RV32) on ioctl index 254.
+// dsw[7:0] = DSW1 (AY port A), dsw[15:8] = DSW2 (AY port B).
+// hps_dip_valid tracks whether MiSTer Main / OSD has written DIPs for the active game_mod so
+// RV32 preserves user OSD DIPs when launching via .mra, but loads rom/dip.bin on direct .tar
+// load or live game switch.
 reg [7:0] dip_sw[8] = '{8'h00,8'h00,8'h00,8'h00,8'h00,8'h00,8'h00,8'h00};
+reg       hps_dip_valid = 1'b0;
 always @(posedge CLK_CORE) begin
 	if (ioctl_wr && (ioctl_index == 8'd254) && !ioctl_addr[24:3])
 		dip_sw[ioctl_addr[2:0]] <= ioctl_dout;
+	if (hps_ioctl_wr && (hps_ioctl_index == 8'd254))
+		hps_dip_valid <= 1'b1;
+	else if (rv_ioctl_sel && rv_ioctl_wr && (rv_ioctl_index == 8'd1) && (rv_ioctl_addr == 25'd0) && (rv_ioctl_dout != game_mod))
+		hps_dip_valid <= 1'b0;
 end
 wire [15:0] dsw = {dip_sw[1], dip_sw[0]};
 
@@ -1924,7 +1949,7 @@ rv32_subsys #(
 ) u_rv32 (
     .clk_core                 (CLK_CORE),
     .clk_rv                   (CLK_RV),
-    .reset                    (reset),
+    .reset                    (rv32_reset),
     .clk_dec                  (clk_dec_81),
     .mpeg_rst_n               (mpeg_rst_n),
 
@@ -2010,12 +2035,12 @@ rv32_subsys #(
     .ld_squelch               (ldp_0_squelch),
     .ld_dbg_op                (ldp_0_dbg_op),
     .ld_dbg_host              (ldp_0_dbg_host),
-    .nv_ioctl_download        (ioctl_download),
+    .nv_ioctl_download        (hps_ioctl_download),
     .nv_ioctl_upload          (ioctl_upload),
-    .nv_ioctl_index           (ioctl_index),
-    .nv_ioctl_addr            (ioctl_addr),
-    .nv_ioctl_dout            (ioctl_dout),
-    .nv_ioctl_wr              (ioctl_wr),
+    .nv_ioctl_index           (hps_ioctl_index),
+    .nv_ioctl_addr            (hps_ioctl_addr),
+    .nv_ioctl_dout            (hps_ioctl_dout),
+    .nv_ioctl_wr              (hps_ioctl_wr),
     .nv_ioctl_din             (nv_ioctl_din),
     .nv_upload_req            (nv_upload_req),
     .ovl_hraw                 (rr_hpos[9:0]),
@@ -2035,7 +2060,17 @@ rv32_subsys #(
     .aud_primed               (rv_aud_primed),
     .pcm_l                    (pcm_l),
     .pcm_r                    (pcm_r),
-    .dbg_scratch              ()
+    .dbg_scratch              (),
+
+    .rv_ioctl_download        (rv_ioctl_download),
+    .rv_ioctl_index           (rv_ioctl_index),
+    .rv_ioctl_addr            (rv_ioctl_addr),
+    .rv_ioctl_dout            (rv_ioctl_dout),
+    .rv_ioctl_wr              (rv_ioctl_wr),
+    .ext_ioctl_wait           (ext_ioctl_wait),
+    .hps_dip_valid            (hps_dip_valid),
+    .hps_ioctl_download       (hps_ioctl_download),
+    .rv_self_rst              (rv_self_rst)
 );
 
 // ---- Hardware SD -> ES-FIFO DMA Streamer (CLK_CORE 80 MHz) -> vidfeed_cdc -> mpeg2video ----
@@ -2045,7 +2080,7 @@ wire       es_wr_ready;
 
 m2v_es_streamer u_m2v_strm (
     .clk                (CLK_CORE),
-    .reset              (reset),
+    .reset              (rv32_reset),
     .auto_linear        (rv_auto_linear),
 
     .img_mounted        (sd_img_mounted[0]),

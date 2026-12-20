@@ -36,7 +36,6 @@ def main():
         os.path.join(FW_DIR, "ogg", "framing.c"),
         os.path.join(FW_DIR, "tremor", "block.c"),
         os.path.join(FW_DIR, "tremor", "codebook.c"),
-        os.path.join(FW_DIR, "tremor", "floor0.c"),
         os.path.join(FW_DIR, "tremor", "floor1.c"),
         os.path.join(FW_DIR, "tremor", "info.c"),
         os.path.join(FW_DIR, "tremor", "mapping0.c"),

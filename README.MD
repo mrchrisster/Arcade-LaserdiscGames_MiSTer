@@ -56,8 +56,8 @@ lair_HD/  ->  Dragon's Lair
 
 - **Recognises your games** from the folder name, the framefile and the clip names. Folders or `.zip` files both work.
 - **Checks before it copies.** If a set will not play, for example a 1080p encode, it says so and why, instead of leaving you with a black screen.
-- **Packs each game** into one uncompressed `.tar` ([why](#why-a-tar)). Nothing is converted or re-encoded.
-- **Writes the launchers** into `/_Arcade/_Laserdisc Games/`, built from the official `.mra` files you installed.
+- **Packs each game** into one self-contained uncompressed `.tar` ([why](#why-a-tar)) containing the video, audio, index, ROMs, board config, and default DIP switches. Nothing is converted or re-encoded.
+- **Writes ROM-less launchers** into `/_Arcade/_Laserdisc Games/`, built from the official `.mra` files you installed — once packed, the `.tar` runs with no files needed in `/games/mame`. You can also launch `LaserdiscGames.rbf` directly and pick any self-contained `.tar` from the OSD (**Load Game (.tar/.m2v)**) or switch games live without reloading the core.
 - **Speeds up Dragon's Lair and Space Ace** so the attract mode starts in about 5 seconds instead of about 30 ([quick boot](#quick-boot)).
 - **Leaves everything else alone.** Your ROMs, your Daphne folders and the core are never modified.
 

@@ -108,7 +108,7 @@ reg  [18:0] ref_wa = 19'd0;
 reg  [15:0] ref_w[4];
 reg         ref_vld = 1'b0;
 always @(posedge clk) begin
-    if (por_reset) ref_vld <= 1'b0;
+    if (por_reset || (ioctl_wr2 && (ioctl_addr[19:0] == 20'd0))) ref_vld <= 1'b0;
     else if (blk_rdy && !ref_vld && blk_distinct) begin
         ref_wa   <= blk_wa;
         ref_w[0] <= blk_w0; ref_w[1] <= blk_w1;
