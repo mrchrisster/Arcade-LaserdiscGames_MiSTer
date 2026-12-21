@@ -63,8 +63,8 @@ module ovl_align_tb;
 
     wire [15:0] core_hraw, core_sx, core_sy, core_sy_nx, core_vrel;
     wire        core_crt_240p, core_ce_pix, core_vblank;
-    wire [23:0] sdq_ovl_rgb, ast_ovl_rgb;
-    wire        sdq_ovl_opaque, ast_ovl_opaque;
+    wire [23:0] sdq_ovl_rgb, ast_ovl_rgb, m3_ovl_rgb;
+    wire        sdq_ovl_opaque, ast_ovl_opaque, m3_ovl_opaque;
 
     ovl_line_cdc u_cdc_sdq (
         .clk_core        (clk_core),
@@ -250,6 +250,49 @@ module ovl_align_tb;
     );
 
     // -------------------------------------------------------------------------
+    // DUT #3: mach3_video (3-stage registered pipeline: vram -> tile_code -> chr_rom)
+    // -------------------------------------------------------------------------
+    reg [7:0] m3_vram    [0:1023];
+    reg [7:0] m3_chr_rom [0:8191];
+    reg [7:0] m3_vram_q  = 8'd0;
+    reg [7:0] m3_chr_q   = 8'd0;
+    wire [11:0] m3_vram_a;
+    wire [12:0] m3_chr_a;
+    reg         m3_pal_we = 1'b0;
+    reg   [4:0] m3_pal_wa = 5'd0;
+    reg   [7:0] m3_pal_wd = 8'd0;
+
+    always @(posedge clk_core) begin
+        m3_vram_q <= m3_vram[m3_vram_a[9:0]];
+        m3_chr_q  <= m3_chr_rom[m3_chr_a];
+    end
+
+    mach3_video u_m3v (
+        .core_clk    (clk_core),
+        .reset_n     (~rst_core),
+        .bg_priority (1'b1),
+        .spritebank  (1'b0),
+        .video_en    (1'b1),
+        .genlock     (1'b1),
+        .pal_we      (m3_pal_we),
+        .pal_wa      (m3_pal_wa),
+        .pal_wd      (m3_pal_wd),
+        .vram_rd_a   (m3_vram_a),
+        .vram_rd_d   (m3_vram_q),
+        .spram_rd_a  (),
+        .spram_rd_d  (8'h00),
+        .ovl_hpos    (core_sx),
+        .ovl_vpos    (core_sy),
+        .ovl_ce_pix  (core_ce_pix),
+        .ovl_rgb     (m3_ovl_rgb),
+        .ovl_opaque  (m3_ovl_opaque),
+        .chr_rom_a   (m3_chr_a),
+        .chr_rom_q   (m3_chr_q),
+        .spr_rom_a   (),
+        .spr_rom_q   (8'h00)
+    );
+
+    // -------------------------------------------------------------------------
     // Helper functions matching SuperDon & Astron RGB decoders
     // -------------------------------------------------------------------------
     function [23:0] sdq_prom_rgb(input [7:0] p);
@@ -273,12 +316,16 @@ module ovl_align_tb;
     reg [7:0] sdq_pal [0:15];
     reg [7:0] ast_pal [0:3];
 
-    integer fail_sdq = 0, fail_ast = 0;
-    integer checked_sdq = 0, checked_ast = 0;
+    integer fail_sdq = 0, fail_ast = 0, fail_m3 = 0;
+    integer checked_sdq = 0, checked_ast = 0, checked_m3 = 0;
     integer check_active = 0;
 
     // Monitor ovl_line_cdc's exact capture strobe (core_wr_en & core_wr_x)
     reg [7:0] sx, sd_sy, sd_code, as_sy, as_code;
+    reg [23:0] m3_sx_mul;
+    reg [7:0]  m3_sx, m3_code, m3_byte;
+    reg [3:0]  m3_pen;
+    reg        exp_m3_op;
     reg [31:0] sd_row32;
     reg [3:0] sd_pix;
     reg [23:0] exp_sd_rgb;
@@ -331,6 +378,23 @@ module ovl_align_tb;
                              core_sy, u_cdc_sdq.core_wr_x, sx, sx[7:3], sx[2:0],
                              ast_ovl_opaque, ast_ovl_rgb, exp_as_op, exp_as_rgb);
                 fail_ast = fail_ast + 1;
+            end
+
+            // --- mach3_video expected pixel (uses core_sx = wr_x * 5 / 8, then m3_sx = core_sx * 205 / 256) ---
+            m3_sx_mul = ((u_cdc_sdq.core_wr_x * 16'd5) >> 3) * 16'd205;
+            m3_sx     = m3_sx_mul[15:8];
+            m3_code   = m3_vram[{core_sy[7:3], m3_sx[7:3]}];
+            m3_byte   = m3_chr_rom[{m3_code, core_sy[2:0], m3_sx[2:1]}];
+            m3_pen    = m3_sx[0] ? m3_byte[3:0] : m3_byte[7:4];
+            exp_m3_op = (m3_pen != 4'd0);
+
+            checked_m3 = checked_m3 + 1;
+            if (m3_ovl_opaque !== exp_m3_op) begin
+                if (fail_m3 < 20)
+                    $display("FAIL [mach3]    y=%0d wr_x=%0d (m3_sx=%0d cell=%0d px=%0d code=%02h): got op=%b rgb=%06h, exp op=%b (pen=%0h)",
+                             core_sy, u_cdc_sdq.core_wr_x, m3_sx, m3_sx[7:3], m3_sx[2:0], m3_code,
+                             m3_ovl_opaque, m3_ovl_rgb, exp_m3_op, m3_pen);
+                fail_m3 = fail_m3 + 1;
             end
         end
     end
@@ -426,7 +490,23 @@ module ovl_align_tb;
             for (c = 0; c < 32; c = c + 1) begin
                 sd_vram[{r[4:0], c[4:0]}] = ((c % 4) + 1);
                 as_fix[{r[4:0], c[4:0]}]  = ((c % 3) + 1);
+                m3_vram[{r[4:0], c[4:0]}] = ((c % 2) + 1);
             end
+        end
+
+        // mach3_video glyphs (4 bytes = 8 px per row, high nibble = even px, pen 0 = transparent):
+        //   glyph 1: [1, 0, 1, 0, 1, 0, 1, 0]  (alternating 1-px vertical stripes)
+        //   glyph 2: [0, 2, 0, 2, 0, 2, 0, 2]  (opposite phase across tile boundary!)
+        for (i = 0; i < 8192; i = i + 1) m3_chr_rom[i] = 8'h00;
+        for (r = 0; r < 8; r = r + 1) begin
+            m3_chr_rom[{8'h01, r[2:0], 2'd0}] = 8'h10;
+            m3_chr_rom[{8'h01, r[2:0], 2'd1}] = 8'h10;
+            m3_chr_rom[{8'h01, r[2:0], 2'd2}] = 8'h10;
+            m3_chr_rom[{8'h01, r[2:0], 2'd3}] = 8'h10;
+            m3_chr_rom[{8'h02, r[2:0], 2'd0}] = 8'h02;
+            m3_chr_rom[{8'h02, r[2:0], 2'd1}] = 8'h02;
+            m3_chr_rom[{8'h02, r[2:0], 2'd2}] = 8'h02;
+            m3_chr_rom[{8'h02, r[2:0], 2'd3}] = 8'h02;
         end
 
         repeat (16) @(posedge clk_core);
@@ -438,6 +518,13 @@ module ovl_align_tb;
         for (i = 0; i < 4; i = i + 1)
             write_prom(25'h11000 + i, ast_pal[i]);
 
+        // Load mach3_video palette (pens 1 & 2 non-zero)
+        for (i = 0; i < 32; i = i + 1) begin
+            @(posedge clk_core);
+            m3_pal_we <= 1'b1; m3_pal_wa <= i[4:0]; m3_pal_wd <= 8'hFF;
+        end
+        @(posedge clk_core); m3_pal_we <= 1'b0;
+
         // Warm up 1 line (hblank prefetches next line cell 0)
         run_dot_line(12'd16);
         check_active = 1;
@@ -448,8 +535,10 @@ module ovl_align_tb;
 
         $display("[OVL-ALIGN] SuperDon checked=%0d pixels, errors=%0d", checked_sdq, fail_sdq);
         $display("[OVL-ALIGN] Astron   checked=%0d pixels, errors=%0d", checked_ast, fail_ast);
-        if (checked_sdq >= 1536 && checked_ast >= 1536 && fail_sdq == 0 && fail_ast == 0)
-            $display("PASS: SuperDon & Astron overlay pixel alignment 100%% exact through ovl_line_cdc!");
+        $display("[OVL-ALIGN] mach3    checked=%0d pixels, errors=%0d", checked_m3,  fail_m3);
+        if (checked_sdq >= 1536 && checked_ast >= 1536 && checked_m3 >= 1536 &&
+            fail_sdq == 0 && fail_ast == 0 && fail_m3 == 0)
+            $display("PASS: SuperDon, Astron & mach3_video overlay pixel alignment 100%% exact through 4-cycle ovl_line_cdc!");
         else
             $display("FAIL: Overlay alignment errors detected!");
         $finish;

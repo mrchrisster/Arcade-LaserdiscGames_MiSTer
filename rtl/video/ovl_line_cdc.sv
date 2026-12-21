@@ -17,13 +17,14 @@
 //
 // 2. On CLK_CORE (80 MHz):
 //    - At each dot_clk hblank start, receives the next active scanline index
-//      and sweeps a 636-pixel virtual line (0..511 active + 512..635 hblank
-//      prefetch window for SuperDon / GPWorld / Astron) at CLK_CORE/3
-//      (26.67 MHz -> 23.85 us/line, finishing comfortably inside both 31.77 us
+//      and sweeps a 576-pixel virtual line (0..511 active + 512..575 hblank
+//      prefetch window for SuperDon / GPWorld / Astron) at CLK_CORE/4
+//      (20.00 MHz -> 28.80 us/line, finishing comfortably inside both 31.77 us
 //      480p lines and 63.55 us 15 kHz lines).
-//    - Exposes core_hraw, core_sx (0..319), core_sy (0..239), core_sy_nx,
-//      core_vrel, core_ce_pix, and core_vblank to all arcade boards with zero
-//      modifications to any board module.
+//    - Pulses core_ce_pix on cycle 3 of each 4-cycle pixel window (after 3
+//      full settle clocks for 3-stage pipelines like mach3_video: vram_rd_a ->
+//      tile_code -> chr_rom_q) and captures into line_bram on the following
+//      clock, so every board's registered output is 100% settled.
 //============================================================================
 
 module ovl_line_cdc (
@@ -31,7 +32,7 @@ module ovl_line_cdc (
     input  wire        clk_core,
     input  wire        rst_core,            // active-high
 
-    output reg  [15:0] core_hraw,           // 0..635 (0..511 active, 512..635 hblank prefetch)
+    output reg  [15:0] core_hraw,           // 0..575 (0..511 active, 512..575 hblank prefetch)
     output wire [15:0] core_sx,             // 0..319 shared Daphne overlay X (core_hraw * 5 / 8)
     output reg  [15:0] core_sy,             // 0..239 shared Daphne overlay Y
     output reg  [15:0] core_sy_nx,          // next line's 0..239 Y (for hblank tile/sprite prefetch)
@@ -184,7 +185,7 @@ module ovl_line_cdc (
     end
 
     // ========================================================================
-    // 4. CLK_CORE Virtual Scanline Renderer (80 MHz / 3 = 26.67 MHz pixel walk)
+    // 4. CLK_CORE Virtual Scanline Renderer (80 MHz / 4 = 20.00 MHz pixel walk)
     // ========================================================================
     reg [2:0] req_tgl_s;
     reg [1:0] vbl_s;
@@ -214,7 +215,7 @@ module ovl_line_cdc (
         if (rst_core) begin
             sweep_run     <= 1'b0;
             ce_div        <= 2'd0;
-            core_hraw     <= 16'd635;
+            core_hraw     <= 16'd575;
             core_sy       <= 16'd0;
             core_sy_nx    <= 16'd0;
             core_vrel     <= 16'd0;
@@ -231,20 +232,21 @@ module ovl_line_cdc (
             core_hraw     <= 16'd0;
             ce_div        <= 2'd0;
             sweep_run     <= 1'b1;
-            core_ce_pix   <= 1'b1;
         end else if (sweep_run) begin
             if (ce_div == 2'd2) begin
+                ce_div      <= 2'd3;
+                core_ce_pix <= 1'b1;
+            end else if (ce_div == 2'd3) begin
                 ce_div <= 2'd0;
-                // Capture pixel rendered during the 3-cycle window for current core_hraw
+                // Capture pixel rendered during the 4-cycle window for current core_hraw
                 if (core_hraw < 16'd512) begin
                     core_wr_en <= 1'b1;
                     core_wr_x  <= core_hraw[8:0];
                 end
-                if (core_hraw == 16'd635) begin
+                if (core_hraw == 16'd575) begin
                     sweep_run <= 1'b0;
                 end else begin
-                    core_hraw   <= core_hraw + 16'd1;
-                    core_ce_pix <= 1'b1;
+                    core_hraw <= core_hraw + 16'd1;
                 end
             end else begin
                 ce_div <= ce_div + 2'd1;

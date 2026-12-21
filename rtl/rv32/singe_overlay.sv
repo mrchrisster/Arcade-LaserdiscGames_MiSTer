@@ -67,7 +67,8 @@ module singe_overlay (
     reg        done_tgl = 1'b0;         // clk_rv
     reg        en_c = 1'b0;
 
-    wire line_start = ce_pix && (hraw == 10'd0);
+    reg        hraw0_d = 1'b0;
+    wire line_start = (hraw == 10'd0) && !hraw0_d;
     wire hit0  = held_v[0] && (held0 == sy);
     wire hit1  = held_v[1] && (held1 == sy);
     wire nx0   = held_v[0] && (held0 == sy_nx);
@@ -75,8 +76,9 @@ module singe_overlay (
     wire done_edge = done_s[1] ^ done_s[0];
 
     always @(posedge clk_core) begin
-        en_c   <= enable;
-        done_s <= {done_s[0], done_tgl};
+        en_c    <= enable;
+        done_s  <= {done_s[0], done_tgl};
+        hraw0_d <= (hraw == 10'd0);
 
         if (done_edge) begin
             fetch_busy <= 1'b0;

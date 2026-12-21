@@ -1597,9 +1597,10 @@ wire m3_tgt_start = m3t_tgl_s[2] ^ m3t_tgl_s[1];
 // IN1: b0 SERVICE is active LOW, b5 TILT is active LOW, the rest active HIGH.
 wire [7:0] m3_in1 = {m_start2, m_start1, 1'b1, 1'b0, m_coin2, m_coin1, m_skill3, ~m_service};
 // IN4: Us vs Them reads THREE buttons at b4-b6; the other two use b5-b6.
+// Cobra Command starts a 1P/2P game from IN4[6:5] (B/A), so OR Start1/Start2 there too.
 wire [7:0] m3_in4 = is_usvs
     ? {1'b0, m_skill2, m_skill1,  m_action1, m_right1, m_left1, m_down1, m_up1}
-    : {1'b0, m_skill1, m_action1, 1'b0,      m_right1, m_left1, m_down1, m_up1};
+    : {1'b0, m_skill1 | (is_cobram3 & m_start1), m_action1 | (is_cobram3 & m_start2), 1'b0, m_right1, m_left1, m_down1, m_up1};
 
 Mach3 #(.CLK_HZ(CORE_CLK_HZ)) mach3_inst
 (

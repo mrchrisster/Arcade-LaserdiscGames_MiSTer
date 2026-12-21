@@ -22,6 +22,7 @@ def main():
         os.path.join(ROOT, "rtl", "video", "ovl_line_cdc.sv"),
         os.path.join(ROOT, "rtl", "superdon", "SuperDon.sv"),
         os.path.join(ROOT, "rtl", "boards", "astron", "Astron.sv"),
+        os.path.join(ROOT, "rtl", "mach3", "mach3_video.sv"),
         os.path.join(SIM_DIR, "ovl_align_tb.sv"),
     ]
     print("[run_ovl_align_sim] Compiling SuperDon + Astron + ovl_line_cdc TB...", flush=True)
