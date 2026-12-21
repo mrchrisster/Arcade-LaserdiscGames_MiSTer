@@ -1,9 +1,10 @@
 """Check firmware player multi-jumps with Icarus Verilog, without ROMs.
 
 Run python sim/run_ldv_skip_sim.py from the project. The full sweep uses
-a reduced clock. Two alignments reproducing observed SDQ short skips
+a reduced clock. Use --full to repeat the sweep at 80 MHz. Two alignments reproducing observed SDQ short skips
 also run with the native 80 MHz counter settings.
 """
+import argparse
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,8 +18,22 @@ SOURCES = [
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full", action="store_true", help="Run all phases at 80 MHz")
+    opts = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        for mhz, args in [(1, []), (80, ["+trace_only"])]:
+        fw = Path("rtl/ldp/ldv1000_fw")
+        pins = Path(tmp) / "tracking.vvp"
+        print("LD-V1000 tracking feedback through the Z80 bus", flush=True)
+        subprocess.run(
+            ["iverilog", "-g2012", "-Irtl/ldp", "-s", "ldv_tracking_tb",
+             "-o", str(pins), "rtl/chip_pool_pkg.sv", fw / "ldv_i8255.sv",
+             fw / "ldv_z80ctc.sv", fw / "ldv_mech.sv", fw / "ldv_follow.sv",
+             fw / "ldv1000_fw.sv", "sim/ldv_tracking_tb.sv"],
+            cwd=ROOT, check=True,
+        )
+        subprocess.run(["vvp", "-N", str(pins)], cwd=ROOT, check=True)
+        for mhz, args in [(1, []), (80, [] if opts.full else ["+trace_only"])]:
             image = Path(tmp) / f"ldv_skip_{mhz}.vvp"
             print(f"LD-V1000 jump timing at {mhz} MHz", flush=True)
             subprocess.run(

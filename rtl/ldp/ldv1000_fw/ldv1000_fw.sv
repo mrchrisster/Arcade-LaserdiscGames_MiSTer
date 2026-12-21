@@ -202,7 +202,7 @@ module ldv1000_fw
     wire [7:0] counter;
     wire       vsync, vbiready, at_min, at_max, trg_min, trg_max, fetch_done, frame_valid;
     wire [16:0] frame, track;
-    wire       fieldnum;
+    wire       fieldnum, tracking_open;
     wire [19:0] vbi_bcd;
     wire [16:0] pic_code;
     wire [7:0] vbi_byte;
@@ -212,7 +212,7 @@ module ldv1000_fw
         .clk(clk), .reset_n(z80_rst_n), .run(run), .film(film), .field_tick(field_tick),
         .last_frame((disc_last_frame != 17'd0) ? disc_last_frame : LAST_FRAME),
         .ppi0_pa(ppi0_pa), .ppi0_pc(ppi0_pc), .ppi1_pb(ppi1_pb),
-        .counter(counter), .vsync(vsync), .vbiready(vbiready),
+        .counter(counter), .tracking_open(tracking_open), .vsync(vsync), .vbiready(vbiready),
         .vbi_consume(dec_re && (portsel == 8'd4)), .vbi_byte(vbi_byte),
         .at_min(at_min), .at_max(at_max), .trg_min(trg_min), .trg_max(trg_max),
         .track(track), .fieldnum(fieldnum), .fetch_done(fetch_done),
@@ -225,7 +225,10 @@ module ldv1000_fw
     // PPI1: PA in <- /FOCS LOCK, /SPDL LOCK, INSIDE, OUTSIDE, MOTOR STOP, +5V, /INT LOCK, 8"
     //   PB out -> mechanics; PC out -> AUD1, AUD2, AUDEN, /VIDEO SQ, COMMAND, STATUS, SIZE, /LED CAV
     wire [7:0] ppi0_do, ppi1_do;
-    wire [7:0] ppi0_pc_in = {2'b00, ~vbiready, ~vsync, 4'h0};
+    // PPI0 PC6 (TRKG LOOP). The VYW-053 timer ISR at 0x0EDF waits
+    // for this to clear before checking the residual counter. Reading
+    // it mid-jump can reverse PB5 with tracks still left to travel.
+    wire [7:0] ppi0_pc_in = {1'b0, tracking_open, ~vbiready, ~vsync, 4'h0};
     // MOTOR STOP (JCAB Z6 4/4 -> N31-4, scan p.42): 1 when the spindle has run down.  The spindle is
     // commanded by PPI1 PB1 (/SPDL RUN); power-up = stopped.  MOTOR_STOP_MS = 0 keeps MAME's constant 0.
     localparam [31:0] MS_CLKS = CLK_HZ / 32'd1000;

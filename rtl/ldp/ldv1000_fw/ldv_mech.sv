@@ -76,6 +76,7 @@ module ldv_mech
     input       [7:0] ppi0_pc,
     input       [7:0] ppi1_pb,
 
+    output            tracking_open, // PPI0 PC6: tracking loop open during a multi-jump
     output reg  [7:0] counter,        // -> PPI0 PB
     output reg        vsync,          // -> PPI0 PC4 inverted by caller
     output reg        vbiready,       // -> PPI0 PC5 inverted by caller
@@ -167,6 +168,7 @@ module ldv_mech
 
     // ---- multi-jump / scan state ----
     reg        mj_active;
+    assign tracking_open = mj_active;
     // VBI stays on its field schedule. The transport must only see the
     // landing position, never a sample taken between two 50 us steps.
     reg        follow_pending;
