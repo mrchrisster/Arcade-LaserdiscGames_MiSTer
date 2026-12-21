@@ -561,7 +561,7 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
     if (g_indexed && g_total_pics > 0U) {
         uint32_t t0 = SYS_MTIME_LO;
         while (!(MPEG_STAT & MPEG_STAT_PREROLL_DONE)) {
-            if ((uint32_t)(SYS_MTIME_LO - t0) > 20000000U) { tr_preroll = 0x80000000U; break; }
+            if ((uint32_t)(SYS_MTIME_LO - t0) > 12000000U) { tr_preroll = 0x80000000U; break; }
         }
         tr_preroll |= (SYS_MTIME_LO - t0) & 0x7FFFFFFFU;
         /* A flush-only seek whose target never landed: trace why (MPEG_DBG_SEEK), then do the

@@ -323,6 +323,9 @@ module SuperDon
     assign vram_rd_A = vram_A_r;
     assign char_A    = char_A_r;
 
+    wire adopt_now = done_valid && h_act && (src_x[7:3] == done_cell) && (src_y == done_py) &&
+                     ((src_x[7:3] != cur_cell) || (src_y != cur_py));
+
     always @(posedge clk_sys) begin
         if (!reset) begin
             // Rows reset to all-Fs, not zero: pen 15 is transparent and pen 0 is
@@ -368,8 +371,7 @@ module SuperDon
             // Testing pf_* instead samples a fetch in flight: the row then holds
             // bytes from two different cells, and because the FSM's phase drifts
             // against the raster the mix changes every cell and every frame.
-            if (done_valid && h_act && (src_x[7:3] == done_cell) && (src_y == done_py) &&
-                ((src_x[7:3] != cur_cell) || (src_y != cur_py))) begin
+            if (adopt_now) begin
                 cur_row  <= done_row;
                 cur_cell <= src_x[7:3];
                 cur_py   <= src_y;
@@ -377,11 +379,13 @@ module SuperDon
         end
     end
 
+    wire [31:0] eff_row = adopt_now ? done_row : cur_row;
+
     // Pixel 0 sits in the high nibble of the first byte.
     wire  [4:0] shift    = {2'd0, ~src_x[2:0]} << 2;
-    wire [31:0] row_shft = cur_row >> shift;
+    wire [31:0] row_shft = eff_row >> shift;
     wire  [3:0] pix      = row_shft[3:0];
-    wire [4:0] pal_i = {color_bank, pix};
+    wire  [4:0] pal_i    = {color_bank, pix};
     // Daphne superd::palette_calculate, weights 0x24/0x4a/0x91 low-to-high:
     // red bit7 is the MSB, green bit4, blue bit1 -- and blue's low bit is tied 0.
     wire [2:0] c_r = prom_D[7:5];
@@ -392,14 +396,24 @@ module SuperDon
     // Pen 15 is the transparent one, NOT pen 0: Daphne superd.cpp sets
     // palette_set_transparency(0,false) with the comment "color 0 is yellow",
     // and SUPERDON_TRANSPARENT_COLOR is 15. Most of this game's text IS pen 0.
-
+    // u_prom (dpram_dc) has 1-cycle registered read latency: align pix_q/in_win_q
+    // with prom_D and update outputs every clk_sys cycle so they are 100% settled
+    // before ovl_line_cdc captures on ce_div == 2 (2 cycles after core_hraw steps).
+    reg [3:0] pix_q;
+    reg       in_win_q;
     always @(posedge clk_sys) begin
-        if (!reset) begin ovl_rgb <= 24'd0; ovl_opaque <= 1'b0; end
-        else if (ovl_ce_pix) begin
+        if (!reset) begin
+            pix_q      <= 4'd15;
+            in_win_q   <= 1'b0;
+            ovl_rgb    <= 24'd0;
+            ovl_opaque <= 1'b0;
+        end else begin
+            pix_q      <= pix;
+            in_win_q   <= in_win;
             ovl_rgb    <= { c_r, c_r, c_r[2:1],
                             c_g, c_g, c_g[2:1],
                             c_b, c_b, c_b[2:1] };
-            ovl_opaque <= in_win && (pix != 4'd15);
+            ovl_opaque <= in_win_q && (pix_q != 4'd15);
         end
     end
 

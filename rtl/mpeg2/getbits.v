@@ -179,7 +179,12 @@ module getbits_fifo (clk, clk_en, rst,
    */
 
   always @(posedge clk)
-    if (~rst) vld_en <= 1'b1;
+    /* LD-FORK FIX (rapid-seek rld_fifo overflow): keep vld_en LOW while getbits_fifo is in
+     * reset (vbuf_rst=0 during flush-only seeks). Holding vld_en=1 during vbuf_rst=0 clocked
+     * vld for ~5 consecutive cycles on getbits=0 ignoring rld_wr_almost_full, mvec_wr_almost_full,
+     * motcomp_busy, and wait_state, overflowing rld_fifo and permanently desynchronizing
+     * idct/motcomp block counts (deadlocking recon_drained at preroll landing with STAT 0x0018). */
+    if (~rst) vld_en <= 1'b0;
     // enable vld when getbits, rld, and motcomp ready, and not a wait state
     else if (clk_en && vld_en) vld_en <= (next == STATE_READY) && ~wait_state && ~rld_wr_almost_full && ~mvec_wr_almost_full && ~motcomp_busy;
     else if (clk_en) vld_en <= (next == STATE_READY) && ~rld_wr_almost_full && ~mvec_wr_almost_full && ~motcomp_busy;                

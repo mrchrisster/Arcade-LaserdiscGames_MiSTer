@@ -36,6 +36,7 @@ def main():
         os.path.join(FW_DIR, "ogg", "framing.c"),
         os.path.join(FW_DIR, "tremor", "block.c"),
         os.path.join(FW_DIR, "tremor", "codebook.c"),
+        os.path.join(FW_DIR, "tremor", "floor0.c"),
         os.path.join(FW_DIR, "tremor", "floor1.c"),
         os.path.join(FW_DIR, "tremor", "info.c"),
         os.path.join(FW_DIR, "tremor", "mapping0.c"),
@@ -52,7 +53,7 @@ def main():
     # The audio decode inner loops run at -O2: at -Os the 40 MHz core decodes 44.1 kHz stereo
     # slower than real time on hardware. Everything else stays -Os to fit the 64 KB ROM.
     hot = {os.path.join(FW_DIR, *p.split("/")) for p in (
-        "ogg/bitwise.c", "tremor/block.c", "tremor/codebook.c", "tremor/floor1.c",
+        "ogg/bitwise.c", "tremor/block.c", "tremor/codebook.c", "tremor/floor0.c", "tremor/floor1.c",
         "tremor/mapping0.c", "tremor/mdct.c", "tremor/res012.c", "tremor/synthesis.c",
         "tremor/window.c",
     )}

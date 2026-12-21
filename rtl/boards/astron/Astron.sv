@@ -357,6 +357,9 @@ module Astron
     assign fix_rd_A  = fix_A_r;
     assign chr_rom_a = char_A_r;
 
+    wire adopt_now = done_valid && h_act && (src_x[7:3] == done_cell) && (src_y == done_py) &&
+                     ((src_x[7:3] != cur_cell) || (src_y != cur_py));
+
     always @(posedge clk_sys) begin
         if (!reset) begin
             fs <= 3'd0; done_valid <= 1'b0;
@@ -397,8 +400,7 @@ module Astron
             // DIAG-REVERT-2026-10-16: original below
             // if (done_valid && (src_x[7:3] == done_cell) && (src_y == done_py) &&
             //     ((src_x[7:3] != cur_cell) || (src_y != cur_py))) begin
-            if (done_valid && h_act && (src_x[7:3] == done_cell) && (src_y == done_py) &&   // DIAG
-                ((src_x[7:3] != cur_cell) || (src_y != cur_py))) begin
+            if (adopt_now) begin
                 cur_p0   <= done_p0;
                 cur_p1   <= done_p1;
                 cur_code <= done_code;
@@ -408,11 +410,15 @@ module Astron
         end
     end
 
+    wire [7:0] eff_p0   = adopt_now ? done_p0   : cur_p0;
+    wire [7:0] eff_p1   = adopt_now ? done_p1   : cur_p1;
+    wire [7:0] eff_code = adopt_now ? done_code : cur_code;
+
     // MSB is the leftmost pixel. PROM 5279: A0-1 pixel, A2-6 code[7:3], A7 CHC,
     // A8 = jumper (0, as Daphne).
     wire [2:0] bsel = ~src_x[2:0];
-    wire [1:0] pix  = {cur_p1[bsel], cur_p0[bsel]};
-    assign prom_rd_A = {1'b0, chc, cur_code[7:3], pix};
+    wire [1:0] pix  = {eff_p1[bsel], eff_p0[bsel]};
+    assign prom_rd_A = {1'b0, chc, eff_code[7:3], pix};
 
     // FCD0-2 -> red bits 1-3, FCD3-5 -> green bits 1-3, FCD6-7 -> blue bits 2-3.
     // Per gun: bit3 220R, bit2 470R, bit1 1K, bit0 2.2K -> 8F/43/1F/0E (as Daphne).
@@ -425,11 +431,19 @@ module Astron
     wire [7:0] t_b = dac({prom_D[7:6], 2'b00});
 
     // Overlay keys over the disc wherever the colour is non-zero (PLY, sheet 6).
+    // u_prom (dpram_dc) has 1-cycle registered read latency: pipeline in_win_q
+    // to match prom_D and update outputs every clk_sys cycle so they are 100%
+    // settled before ovl_line_cdc captures on ce_div == 2.
+    reg in_win_q;
     always @(posedge clk_sys) begin
-        if (!reset) begin ovl_rgb <= 24'd0; ovl_opaque <= 1'b0; end
-        else if (ovl_ce_pix) begin
+        if (!reset) begin
+            in_win_q   <= 1'b0;
+            ovl_rgb    <= 24'd0;
+            ovl_opaque <= 1'b0;
+        end else begin
+            in_win_q   <= in_win;
             ovl_rgb    <= {t_r, t_g, t_b};
-            ovl_opaque <= in_win && (prom_D != 8'd0);
+            ovl_opaque <= in_win_q && (prom_D != 8'd0);
         end
     end
 
