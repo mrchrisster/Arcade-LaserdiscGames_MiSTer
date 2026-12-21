@@ -167,6 +167,10 @@ module ldv_mech
 
     // ---- multi-jump / scan state ----
     reg        mj_active;
+    // VBI stays on its field schedule. The transport must only see the
+    // landing position, never a sample taken between two 50 us steps.
+    reg        follow_pending;
+    reg  [1:0] mj_settle;
     reg [31:0] mj_cnt;
     reg [31:0] scan_acc;
 
@@ -219,7 +223,7 @@ module ldv_mech
     always @(posedge clk) begin
         fetch_done <= 1'b0;
         if (!reset_n) begin
-            fd_q <= 3'd0;
+            fd_q <= 3'd0; follow_pending <= 1'b0; mj_settle <= 2'b00;
             track <= 17'd1; fieldnum <= 1'b0;
             fpos <= 32'd0; fpos_run <= 1'b0;
             vsync <= 1'b0; vbiready <= 1'b0;
@@ -253,7 +257,17 @@ module ldv_mech
                 fieldnum <= ~fieldnum;
             // track updates with the fetch; the frame pipeline settles 3 clocks later
             fd_q <= {fd_q[1:0], fetch_now};
-            if (fd_q[2]) fetch_done <= 1'b1;
+            // The last step updates track on this edge. Wait for trk_q
+            // and ff*_r before publishing the frame to ldv_follow.
+            mj_settle <= {mj_settle[0], mj_active};
+            if (fd_q[2] || follow_pending) begin
+                if (mj_start || mj_active || (|mj_settle)) begin
+                    follow_pending <= 1'b1;
+                end else begin
+                    fetch_done <= 1'b1;
+                    follow_pending <= 1'b0;
+                end
+            end
             // latch the code for the field just read, once the pipeline has settled
             if (fd_q[2]) begin
                 // fieldnum has already toggled: it is the field being read now
