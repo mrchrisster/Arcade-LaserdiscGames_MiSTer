@@ -33,3 +33,10 @@ back to attract) was followed in that C++ model, not in the RTL simulation.
 
 The HD (Hypseus Singe) video has its scenes in another order, runs at 30 fps and has a dashboard, a score and turn arrows
 painted in. `tools/roadblaster_hd` rebuilds it on the disc's frame numbers and takes the painted dashboard out.
+In the dissolves in and out of driving scenes the disc picture is used, because the painted dashboard shows there before
+the disc has gone black.
+
+## Checked on a MiSTer (2026-12-22)
+
+Attract mode, coin, start, stage 1, crash, retry and game over. With nothing, turbo or brake held the gauges read the same
+as in the C++ model. Later stages and the sound effects have not been checked by ear or eye.

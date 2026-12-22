@@ -285,7 +285,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | GP World | Gas | Brake | Gear LO/HI | Test | 1 Player Start | 2 Player Start | Pause |
 | Road Blaster | Turbo | Brake | | | 1 Player Start | 2 Player Start | Pause |
 
-The D-Pad or joystick moves. Thayer's Quest is played with a **USB keyboard**: the real machine has a full keypad, and the four pad buttons above only cover the numbered choice keys. Keep the sound on: the game asks its questions by voice. After coins, wait for "Press any key to continue", type your name a letter at a time and press Enter, then answer Yes with **F1** (No is **F10**). Keys pressed while it is speaking are ignored.
+The D-Pad or joystick moves. On a keyboard, Road Blaster uses the arrow keys, Ctrl (turbo), Left Shift (brake), 5 (coin) and 1 (start). Thayer's Quest is played with a **USB keyboard**: the real machine has a full keypad, and the four pad buttons above only cover the numbered choice keys. Keep the sound on: the game asks its questions by voice. After coins, wait for "Press any key to continue", type your name a letter at a time and press Enter, then answer Yes with **F1** (No is **F10**). Keys pressed while it is speaking are ignored.
 
 ---
 

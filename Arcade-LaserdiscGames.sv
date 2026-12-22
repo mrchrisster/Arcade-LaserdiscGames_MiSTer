@@ -1421,7 +1421,7 @@ wire         [7:0] gfx_spr_q;
 RoadBlaster #(.CLK_HZ(CORE_CLK_HZ)) roadblaster_inst
 (
 	.reset(game_run & brd[BRD_RB]), .clk_sys(CLK_CORE),
-	.p1({m_skill2, m_skill1, m_action1, m_right1, m_left1, m_up1, m_down1}),   // A turbo, B brake
+	.p1({m_skill2, m_skill1 | btn_fire2, m_action1, m_right1, m_left1, m_up1, m_down1}),   // A / Ctrl turbo, B / Left Shift brake
 	.cab({m_coin2, m_coin1, m_start2, m_start1}),
 	.dsw(dsw),
 	.sound_l(audio_l_rb), .sound_r(audio_r_rb),

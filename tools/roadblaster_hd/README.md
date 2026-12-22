@@ -15,4 +15,4 @@ Needs numpy and ffmpeg. In a work folder with the disc set in `o/` and the HD se
     cat p0.m2v p1.m2v p2.m2v p3.m2v > roadblaster.m2v
 
 Then index it with `releases/scripts/make_dat.py`. Check: against the disc's thumbnails the correlation is 0.98 at
-zero shift and falls off evenly to both sides.
+zero shift (upper part of the picture) and falls off evenly to both sides.

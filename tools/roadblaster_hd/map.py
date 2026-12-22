@@ -41,3 +41,14 @@ for s,e in zip(br[:-1],br[1:]):
 np.save('use2.npy',use); v=use>=0
 f=lambda x: x[:,18:23,3:29].astype(np.float32); ob=f(ro).mean((1,2)); hb=np.zeros(n); hd=np.zeros(n); q=f(rh)[use[v]]; hb[v]=q.mean((1,2)); hd[v]=q.std((1,2))
 d=v&(ob<26)&(hd>14)&(hb>ob+12); np.save('dash.npy',(np.convolve(d.astype(int),np.ones(7,int),'same')>3)&v)
+
+# third pass: in the few dissolve frames around a driving scene the disc is not black yet, so the mask misses the
+# painted dashboard. Where the lower part does not look like the disc's, take the disc's picture.
+dash=np.load('dash.npy'); v=use>=0
+lo=lambda x: x[:,17:23,3:29].astype(np.float32).reshape(len(x),-1)
+O=lo(ro); H=np.zeros_like(O); H[v]=lo(rh)[use[v]]; so2,sh2=O.std(1),H.std(1)
+c=((H-H.mean(1,keepdims=True))*(O-O.mean(1,keepdims=True))).mean(1)/(so2*sh2+1e-3)
+near=np.convolve(dash.astype(int),np.ones(25,int),'same')>0
+bad=v&~dash&(sh2>8)&((c<.6)|(near&(c<.9)))
+bad=np.convolve(bad.astype(int),np.ones(3,int),'same')>0
+use[bad]=-1; dash&=use>=0; print('third pass: %d frames from the disc'%bad.sum()); np.save('use2.npy',use); np.save('dash.npy',dash)
