@@ -93,6 +93,7 @@ module ldp_top
     input             ldv_fw_en,       // sampled while reset_n is low
     input             cmd_oe,          // host is driving the LD bus (else it floats: pull-ups -> FF)
     input             ldv_f2_ack,      // firmware player: answer F2 outside the firmware (Astron Belt)
+    input             ldv_f2_mode,     // built-in player: F2 mode as the firmware has it (Badlands)
     output            ldv_fw,
     output      [2:0] ldv_squelch,     // firmware player's {video, audio[1:0]} squelch (trace only, not applied yet)
     output reg  [31:0] dbg_op,         // trace: {count[7:0], 3'b0, op[3:0], arg[16:0]} of the last transport action
@@ -191,7 +192,7 @@ module ldp_top
     assign digits_ldv  = use_fw ? digits_fw  : digits_hle;
 
     ldp_ldv1000 #(.CLK_HZ(CLK_HZ)) u_ldv1000 (
-        .clk(clk), .reset_n(reset_n), .pause(pause), .sel(sel_ldv1000 & ~use_fw),
+        .clk(clk), .reset_n(reset_n), .pause(pause), .sel(sel_ldv1000 & ~use_fw), .f2_mode_en(ldv_f2_mode),
         .cmd_stb(cmd_stb), .cmd_byte(cmd_byte),
         .cmd_action(act_hle), .cmd_op(op_hle), .cmd_arg(arg_hle),
         .search_done(search_done), .autostop_done(autostop_done), .field_phase(field_phase),

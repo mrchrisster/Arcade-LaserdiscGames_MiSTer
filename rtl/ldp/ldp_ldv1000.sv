@@ -21,6 +21,7 @@ module ldp_ldv1000
     input             reset_n,
     input             pause,
     input             sel,              // this front-end drives the transport
+    input             f2_mode_en,       // Badlands: F2 = accept a byte every field, READY never drops (as the firmware, 847E bit 1)
 
     input             cmd_stb,          // 1-cyc: a byte was strobed out by the CPU
     input      [7:0]  cmd_byte,
@@ -45,6 +46,7 @@ module ldp_ldv1000
 
     reg [7:0] status_r;                 // player state byte, behind the 0xC2 queue
     reg       search_pend;              // SEARCH accepted, transport not yet landed
+    reg       f2_on;                    // F2 seen, FA clears it
 
     // ---- status codes (ldv1000hle.h) ----
     localparam [7:0] ST_PARK=8'h7c, ST_PLAY=8'h64, ST_STOP=8'h65,
@@ -64,6 +66,10 @@ module ldp_ldv1000
                      CMD_SKIP_FWD_40=8'hb4, CMD_SKIP_FWD_50=8'hb5, CMD_SKIP_FWD_60=8'hb6,
                      CMD_SKIP_FWD_70=8'hb7, CMD_SKIP_FWD_80=8'hb8, CMD_SKIP_FWD_90=8'hb9,
                      CMD_SKIP_FWD_100=8'hba,
+                     CMD_REV_X0=8'h20,
+                     CMD_SKIP_REV_10=8'h31, CMD_SKIP_REV_20=8'h32, CMD_SKIP_REV_30=8'h33, CMD_SKIP_REV_40=8'h34,
+                     CMD_SKIP_REV_50=8'h35, CMD_SKIP_REV_60=8'h36, CMD_SKIP_REV_70=8'h37, CMD_SKIP_REV_80=8'h38,
+                     CMD_SKIP_REV_90=8'h39, CMD_SKIP_REV_100=8'h3a,
                      // known-inert group (matches MAME's own unimplemented stubs)
                      CMD_STORE=8'hf5, CMD_RECALL=8'h7f, CMD_DISPLAY=8'hf1,
                      CMD_DISPLAY_ENABLE=8'hce, CMD_DISPLAY_DISABLE=8'hcd,
@@ -116,6 +122,7 @@ module ldp_ldv1000
                 CMD_STEP_FWD: cmd_op = OP_STEP_FWD;
                 CMD_STEP_REV: cmd_op = OP_STEP_REV;
                 CMD_REJECT:   cmd_op = OP_PARK;
+                CMD_REV_X0,
                 CMD_FWD_X0:   begin cmd_op = OP_PLAY_SPD; cmd_arg = 17'd0;  end
                 CMD_FWD_X1_4: begin cmd_op = OP_PLAY_SPD; cmd_arg = 17'd1;  end
                 CMD_FWD_X1_2: begin cmd_op = OP_PLAY_SPD; cmd_arg = 17'd2;  end
@@ -135,6 +142,9 @@ module ldp_ldv1000
                 CMD_SKIP_FWD_80:  begin cmd_op = OP_SKIP; cmd_arg = 17'd81;  end
                 CMD_SKIP_FWD_90:  begin cmd_op = OP_SKIP; cmd_arg = 17'd91;  end
                 CMD_SKIP_FWD_100: begin cmd_op = OP_SKIP; cmd_arg = 17'd101; end
+                CMD_SKIP_REV_10, CMD_SKIP_REV_20, CMD_SKIP_REV_30, CMD_SKIP_REV_40, CMD_SKIP_REV_50,
+                CMD_SKIP_REV_60, CMD_SKIP_REV_70, CMD_SKIP_REV_80, CMD_SKIP_REV_90, CMD_SKIP_REV_100:
+                    begin cmd_op = OP_SKIP; cmd_arg = 17'd0 - ({13'd0, cmd_byte[3:0]} * 17'd10); end
                 default: ;   // CLEAR, the inert group and unrecognized bytes: OP_NOP
             endcase
         end
@@ -190,7 +200,7 @@ module ldp_ldv1000
             status_strobe <= 1'b1; command_strobe <= 1'b1;
             number <= 17'd0; has_digit <= 1'b0;
             dig_sr <= 20'd0; dig_latched <= 20'd0;
-            search_pend <= 1'b0;
+            search_pend <= 1'b0; f2_on <= 1'b0;
         end else if (!pause) begin
             status_strobe  <= ~(field_phase < STAT_LOW);
             command_strobe <= ~((field_phase >= CMD_LO_S) & (field_phase < CMD_LO_E));
@@ -240,7 +250,7 @@ module ldp_ldv1000
                                                                : (ST_STOP | ST_READY);
                             number <= 17'd0;
                         end
-                        CMD_FWD_X0, CMD_FWD_X1_4, CMD_FWD_X1_2, CMD_FWD_X1,
+                        CMD_REV_X0, CMD_FWD_X0, CMD_FWD_X1_4, CMD_FWD_X1_2, CMD_FWD_X1,
                         CMD_FWD_X2, CMD_FWD_X3, CMD_FWD_X4, CMD_FWD_X5: begin
                             status_r <= ST_FORWARD; number <= 17'd0;
                         end
@@ -260,6 +270,9 @@ module ldp_ldv1000
                         default: ;
                     endcase
                 end
+                if (accepted && cmd_byte == 8'hF2) f2_on <= f2_mode_en;
+                if (accepted && cmd_byte == 8'hFA) f2_on <= 1'b0;
+                if (f2_on && accepted && cmd_byte != CMD_SEARCH) status_r[7] <= 1'b1;
             end
         end
     end

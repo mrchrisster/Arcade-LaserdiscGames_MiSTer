@@ -102,4 +102,17 @@ set_multicycle_path -from [get_keepers -nowarn {emu:emu|ldp_top:ldp_0|ldv1000_fw
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|CliffHanger:cliff_inst|tms9928a_regs:u_tms|regs*}] -setup 2
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|CliffHanger:cliff_inst|tms9928a_regs:u_tms|regs*}] -hold 1
 
+# Board select (one bit per game, written once while a game loads and its board is in reset): static in play
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|brd[*]*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|brd[*]*}] -hold 1
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|game_mod[*]*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|game_mod[*]*}] -hold 1
 
+# Badlands 6809 (E = 1-in-44 CEN): its registers step on E, its outputs are taken 8 clocks later, its data input
+# is written 13 clocks after E and used at Q (33) and E (44)
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -setup 4
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -hold 3
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|di[*]}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -setup 4
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|di[*]}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -hold 3
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|a[*] emu:emu|Badlands:badlands_inst|dq[*] emu:emu|Badlands:badlands_inst|rw emu:emu|Badlands:badlands_inst|rom_addr[*]}] -setup 4
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|a[*] emu:emu|Badlands:badlands_inst|dq[*] emu:emu|Badlands:badlands_inst|rw emu:emu|Badlands:badlands_inst|rom_addr[*]}] -hold 3

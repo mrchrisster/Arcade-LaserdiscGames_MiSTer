@@ -1,0 +1,62 @@
+<misterromdescription>
+    <name>Badlands</name>
+    <region>World</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version></version>
+    <alternative></alternative>
+    <platform></platform>
+    <series></series>
+    <year>1984</year>
+    <manufacturer>Konami (Centuri license)</manufacturer>
+    <category>LaserDisc</category>
+
+    <!-- MAME's name for this game: its badlands.zip is Atari's 1989 racing game. -->
+    <setname same_dir="1">konblands</setname>
+    <parent>konblands</parent>
+    <mameversion>0270</mameversion>
+    <rbf>LaserdiscGames</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>1</players>
+    <joystick></joystick>
+    <special_controls></special_controls>
+    <num_buttons>1</num_buttons>
+    <buttons names="Shoot,Shoot 2,-,Service,Coin,Start,Start (no dialogue),Pause" default="A,B,X,Y,Select,Start,R,L"/>
+
+    <!-- SW1 (port 0800) coinage, one nibble per slot; SW2 (port 0000). Active low, from the operator manual and MAME. -->
+    <switches default="FF,7E">
+        <dip bits="0,3"   name="Coin 1"        ids="Free Play,4C/3C,4C/1C,3C/4C,3C/2C,3C/1C,2C/5C,2C/3C,2C/1C,1C/7C,1C/6C,1C/5C,1C/4C,1C/3C,1C/2C,1C/1C"/>
+        <dip bits="4,7"   name="Coin 2"        ids="Free Play,4C/3C,4C/1C,3C/4C,3C/2C,3C/1C,2C/5C,2C/3C,2C/1C,1C/7C,1C/6C,1C/5C,1C/4C,1C/3C,1C/2C,1C/1C"/>
+        <dip bits="8,9"   name="Lives"         ids="7,5,3,2"/>
+        <dip bits="12"    name="Second Bonus"  ids="70000,60000"/>
+        <dip bits="15"    name="Attract Sound" ids="On,Off"/>
+    </switches>
+
+    <!-- GAME-ID byte 0: 0E = Badlands. -->
+    <rom index="1">
+        <part>0E 00</part>
+    </rom>
+
+    <!-- Index 0, packed to match rtl/boards/badlands/Badlands.sv:
+         0x00000 program C000-FFFF, 0x0E000 tiles (8K), 0x10000 colour PROM (32 bytes). -->
+    <rom index="0" md5="none" zip="konblands.zip|badlands.zip">
+        <part crc="a44776d6" name="badlands.a13"/>
+        <part crc="82cb4614" name="badlands.a14"/>
+        <part repeat="0xA000">FF</part>
+        <part crc="590209fe" name="badlands.c8"/>
+        <part crc="6757be8d" name="badlands.c4"/>
+    </rom>
+
+    <!-- Index 5: Pioneer LD-V1000 player firmware (the player's own Z80 ROM). Without it the core uses its built-in model. -->
+    <rom index="5" md5="none" zip="ldv1000.zip">
+        <part crc="31ec4687" name="z03_1001_vyw-053_v1-0.bin"/>
+    </rom>
+
+    <remark>Badlands (Konami) - Pioneer LD-V1000 - 6809, SN76489</remark>
+    <mratimestamp>20261222000000</mratimestamp>
+</misterromdescription>

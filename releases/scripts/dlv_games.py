@@ -38,7 +38,7 @@ GAMES = [
     ("uvt",          "Us vs Them",                   R2997,  0x09, ("uvt", "uvt-170606")),
     ("gpworld",      "GP World",                     R2997,  0x0A, ("gpworld",)),
     ("astron",       "Astron Belt",                  R2997,  GAME_UNKNOWN, ("astron",)),
-    ("badlands",     "Badlands",                     R2997,  GAME_UNKNOWN, ("badlands",)),
+    ("badlands",     "Badlands",                     R2997,  0x0E, ("badlands",)),
     ("bega",         "Bega's Battle",                R2997,  GAME_UNKNOWN, ("bega",)),
     ("esh",          "Esh's Aurunmilla",             R2997,  GAME_UNKNOWN, ("esh",)),
     ("firefox",      "Firefox",                      R2997,  GAME_UNKNOWN, ("firefox",)),

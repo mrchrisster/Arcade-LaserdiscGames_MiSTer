@@ -38,6 +38,7 @@ GAMES = [
     ("gpworld",  "GP World",                     [r"gp ?world", r"^gpw"]),
     ("astronp",  "Astron Belt",                  [r"astron"]),
     ("rblaster", "Road Blaster",                 [r"road[ _]?blaster"]),
+    ("konblands", "Badlands",                    [r"badlands"]),
     # Singe games (American Laser Games, RDG2010's "ALG Collection for SINGE"): Lua scripts
     # drive the video; the core runs them with its Singe engine.
     ("maddog2",  "Mad Dog II - The Lost Gold",   [r"mad ?dog ?(2|ii)"]),
