@@ -92,6 +92,7 @@ module ldp_top
     // ---- LD-V1000 on its real firmware ----
     input             ldv_fw_en,       // sampled while reset_n is low
     input             cmd_oe,          // host is driving the LD bus (else it floats: pull-ups -> FF)
+    input             ldv_f2_ack,      // firmware player: answer F2 outside the firmware (Astron Belt)
     output            ldv_fw,
     output      [2:0] ldv_squelch,     // firmware player's {video, audio[1:0]} squelch (trace only, not applied yet)
     output reg  [31:0] dbg_op,         // trace: {count[7:0], 3'b0, op[3:0], arg[16:0]} of the last transport action
@@ -212,7 +213,7 @@ module ldp_top
         .dbg_digits(digits_fw),
         .t_mode(mode), .field_tick(frame_tick), .disc_last_frame(17'd0), .film(~disc_2997),
         .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
-        .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr), .cmd_oe(cmd_oe),
+        .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr), .cmd_oe(cmd_oe), .f2_ack_en(ldv_f2_ack),
         .z80_i(z80_i), .z80_o(z80_o), .z80_rst_n(z80_rst_n), .fw_ready(fw_ready),
         .video_squelch(vsq_fw), .audio_squelch(asq_fw),
         .dbg_track(), .dbg_ctl_rd(), .dbg_ctl_val(), .dbg_disp_we(), .dbg_disp_sel(), .dbg_disp_dat(),

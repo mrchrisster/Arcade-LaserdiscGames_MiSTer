@@ -72,6 +72,7 @@ module ldv1000_fw
     input      [7:0]  ioctl_dout,
     input             ioctl_wr,
     input             cmd_oe,           // LIVE_CMD: the host drives the bus; else it reads FF (R26 pull-ups)
+    input             f2_ack_en,        // answer F2 for the host and hide it from the firmware (Astron Belt)
 
     // ---- pooled Z80 ----
     output chip_pool_pkg::z80_i_t z80_i,
@@ -289,7 +290,20 @@ module ldv1000_fw
     end
     // Hardware: CONT Z8 (74LS540, inverting) buffers the host DIO bus onto the CPU bus (scan p.58);
     // R26 pull-ups idle it at FF = NO ENTRY.  A host that HOLDS a byte is read as that byte every poll.
-    wire [7:0] ctl_in = LIVE_CMD ? ((sel && cmd_oe) ? cmd_byte : 8'hFF) : command;
+    wire [7:0] ctl_raw = LIVE_CMD ? ((sel && cmd_oe) ? cmd_byte : 8'hFF) : command;
+
+    // F2 (Sega: Astron Belt). VYW-053 takes F2 as "accept a byte every field, no FF needed" (10AD sets
+    // 847E.1, before the next status goes out), and from then on 0399 -> 03C4 never drops READY again.
+    // Astron Belt holds every byte until READY drops (its NMI, 0FB8), so it repeats F2 for ever; passing
+    // F2 on and faking one ack would only move the hang to the next command. The game always sends FF
+    // between bytes, so it does not need the mode: the firmware reads FF instead, and READY drops for the
+    // host from the poll that saw F2 to the poll that sees something else, as for any other command.
+    wire       host_f2 = f2_ack_en && (ctl_raw == 8'hF2);
+    wire [7:0] ctl_in  = host_f2 ? 8'hFF : ctl_raw;
+    reg        f2_ack;
+    always @(posedge clk)
+        if (!z80_rst_n)  f2_ack <= 1'b0;
+        else if (ctl_re) f2_ack <= host_f2;
     wire [7:0] dec_do = (A[2:0] == 3'd3 && portsel == 8'd4) ? vbi_byte : 8'h00;
 
     // ------------------------------------------------------------ CPU data in
@@ -320,7 +334,7 @@ module ldv1000_fw
     assign z80_i.di    = di;
 
     // ------------------------------------------------------------ game side
-    assign status         = status_r;
+    assign status         = {status_r[7] & ~f2_ack, status_r[6:0]};
     // PPI1 PC5/PC4 idle LOW and pulse HIGH (26 us each, command 54 us after status).
     // ldp_ldv1000 / MAME ldv1000hle -- which the games are validated against -- idle
     // HIGH and assert LOW with the same timing, so the game side gets them inverted.

@@ -11,7 +11,7 @@ module ldv_tracking_tb;
     wire ready;
     ldv1000_fw #(.CLK_HZ(5000000)) dut (
         .clk(clk), .reset_n(reset_n), .pause(paused), .sel(1'b1),
-        .cmd_stb(1'b0), .cmd_byte(8'hff), .cmd_oe(1'b0), .status_rd(1'b0),
+        .cmd_stb(1'b0), .cmd_byte(8'hff), .cmd_oe(1'b0), .f2_ack_en(1'b0), .status_rd(1'b0),
         .search_done(1'b0), .autostop_done(1'b0), .field_phase(22'd0),
         .curr_frame(17'd1), .t_mode(3'd2), .field_tick(1'b0),
         .disc_last_frame(17'd54000), .film(1'b0),

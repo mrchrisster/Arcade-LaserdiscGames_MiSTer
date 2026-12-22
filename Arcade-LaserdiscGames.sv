@@ -1015,9 +1015,10 @@ wire  [5:0] ldp_0_col;
 
 // LD-V1000 runs its real firmware (ROM = ioctl index 5, ldv1000.zip) unless the OSD selects the HLE, or the
 // MRA carried no ROM, or the MRA asks for the HLE (index 1, byte 2 bit 2; GP World: at boot, $00DF, it sends
-// the undocumented 0xF2 and waits for the player to drop READY before it writes FF; the real firmware never
-// does, so the game never got past its boot to the coin check. The HLE, as Daphne/Hypseus, takes any unknown
-// byte and clears READY).  Settings = the simulation-validated set (verilator/ldv1000_fw/README.md, 2026-10-18):
+// 0xF2 and waits for the player to drop READY before it writes FF; the real firmware takes F2 as a mode where
+// READY never drops, so the game never got past its boot to the coin check. The HLE, as Daphne/Hypseus, clears
+// READY for any byte. Astron Belt does the same as GP World, but keeps the firmware: ldv_f2_ack answers F2 for
+// it, docs/astron_belt_f2.md).  Settings = the simulation-validated set (verilator/ldv1000_fw/README.md, 2026-10-18):
 // film pulldown phase 2, VSYNC only with the spindle running, live host port, ~3 s full-disc search.
 chip_pool_pkg::z80_i_t z80_1_i;
 chip_pool_pkg::z80_o_t z80_1_o;
@@ -1046,7 +1047,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
-    .ldv_fw_en(~status[27] & ~ldv_hle_mra), .cmd_oe(ldp_0_i.cmd_oe), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
+    .ldv_fw_en(~status[27] & ~ldv_hle_mra), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
     .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
