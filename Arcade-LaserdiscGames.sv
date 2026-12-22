@@ -108,6 +108,7 @@ wire is_gpw      = (game_mod == 8'd10);  // GP World (Sega): Z80 + LD-V1000, see
 wire is_astron   = (game_mod == 8'd11);  // Astron Belt (Sega, Pioneer board): see rtl/boards/astron/
 wire is_singe    = (game_mod == 8'd12);  // Singe (American Laser Games): no game CPU, the RV32 runs the
                                          // game's Lua script and drives the disc directly (fw/singe/)
+wire is_rblast   = (game_mod == 8'd13);  // Road Blaster (Data East): see rtl/boards/roadblaster/
 // One Gottlieb/Mylstar rev-2 board runs all three; MAME's cobram3 config differs
 // from g2laser only in sound-board mods.  Us vs Them reads a third button.
 wire mach3_board = is_mach3 | is_cobram3 | is_usvs;
@@ -120,8 +121,8 @@ wire cliff_board = is_cliff | is_gtg;
 // rather than carrying an exclusion list, so adding a board cannot leave it
 // running alongside the new one.
 localparam BRD_DL = 0, BRD_CLIFF = 1, BRD_SDQ = 2, BRD_DL2 = 3, BRD_MACH3 = 4, BRD_GPW = 5, BRD_AST = 6,
-           BRD_SINGE = 7;
-wire [7:0] brd_c;   // decoded from game_mod; registered into brd below
+           BRD_SINGE = 7, BRD_RB = 8;
+wire [8:0] brd_c;   // decoded from game_mod; registered into brd below
 assign brd_c[BRD_SINGE] = is_singe;
 `ifdef ENABLE_ALL_BOARDS
 assign brd_c[BRD_CLIFF] = cliff_board;
@@ -130,6 +131,7 @@ assign brd_c[BRD_DL2]   = is_dl2;
 assign brd_c[BRD_MACH3] = mach3_board;
 assign brd_c[BRD_GPW]   = is_gpw;
 assign brd_c[BRD_AST]   = is_astron;
+assign brd_c[BRD_RB]    = is_rblast;
 `else
 assign brd_c[BRD_CLIFF] = 1'b0;
 assign brd_c[BRD_SDQ]   = 1'b0;
@@ -137,21 +139,23 @@ assign brd_c[BRD_DL2]   = 1'b0;
 assign brd_c[BRD_MACH3] = 1'b0;
 assign brd_c[BRD_GPW]   = 1'b0;
 assign brd_c[BRD_AST]   = 1'b0;
+assign brd_c[BRD_RB]    = 1'b0;
 `endif
-assign brd_c[BRD_DL]    = ~|brd_c[7:1];
+assign brd_c[BRD_DL]    = ~|brd_c[8:1];
 
 // Registered: game_mod only changes while a game loads, and every board mux keys on brd.
 // Decoded combinationally it sat at the head of the disc player's frame-counter paths
 // (game_mod -> ldp_0 input mux -> ldp_transport.curr_frame), the CLK_CORE limiter.
-reg  [7:0] brd = 8'h01;   // clocked by CLK_CORE, after its declaration
+reg  [8:0] brd = 9'h001;   // clocked by CLK_CORE, after its declaration
 
 // ---- shared program ROM ----
 // Every board used to carry its own 64K dpram: four copies, 256 M10K, of which
 // at most one is ever addressed.  Pooling them frees ~192 M10K.  Each board now
 // presents a 16-bit read address and takes the shared data back.
-wire [15:0] dl_rom_a, cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a;
+wire [15:0] dl_rom_a, cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a, rb_rom_a;
 wire  [7:0] prog_q;
-wire [15:0] prog_rd_a = brd[BRD_AST]   ? as_rom_a :
+wire [15:0] prog_rd_a = brd[BRD_RB]    ? rb_rom_a :
+                        brd[BRD_AST]   ? as_rom_a :
                         brd[BRD_GPW]   ? gp_rom_a :
                         brd[BRD_MACH3] ? m3_rom_a :
                         brd[BRD_DL2]   ? d2_rom_a :
@@ -176,7 +180,7 @@ wire        prog_we    = ioctl_wr & (ioctl_index == 8'd0) & (ioctl_addr < prog_l
 // M.A.C.H. 3 / Cobra Command / Us vs Them draw score and lives through their own
 // tile+sprite overlay genlocked onto the disc picture, so the band would only
 // duplicate it and steal rows from the game's own display.
-wire band_off = status[20] | cliff_board | is_dl2 | is_sdq | mach3_board | is_gpw | is_astron | is_singe;
+wire band_off = status[20] | cliff_board | is_dl2 | is_sdq | mach3_board | is_gpw | is_astron | is_singe | is_rblast;
 // Video Timing (status[22:21]):
 //   2'd0 = HDMI 480p (59.94 Hz progressive, 27 MHz)
 //   2'd1 = CRT 480i  (15.734 kHz interlaced fields w/ N64 half-line, pixrep)
@@ -668,6 +672,8 @@ wire [23:0] gpw_ovl_rgb;
 wire        gpw_ovl_opaque;
 wire [23:0] ast_ovl_rgb;
 wire        ast_ovl_opaque;
+wire [23:0] rb_ovl_rgb;
+wire        rb_ovl_opaque;
 wire [23:0] m3_ovl_rgb;
 wire        m3_ovl_opaque;
 
@@ -714,13 +720,14 @@ wire        sdq_op_g     = sdq_ovl_opaque   & brd[BRD_SDQ];
 wire        m3_op_g      = m3_ovl_opaque    & brd[BRD_MACH3];
 wire        gpw_op_g     = gpw_ovl_opaque   & brd[BRD_GPW];
 wire        ast_op_g     = ast_ovl_opaque   & brd[BRD_AST];
+wire        rb_op_g      = rb_ovl_opaque    & brd[BRD_RB];
 wire [23:0] singe_ovl_rgb;     // Singe overlay plane, scanned by rv32_subsys (singe_overlay.sv)
 wire        singe_ovl_opaque;
 wire        sg_op_g      = singe_ovl_opaque & brd[BRD_SINGE];
-wire [23:0] ovl_bus_rgb    = sg_op_g ? singe_ovl_rgb :
+wire [23:0] ovl_bus_rgb    = sg_op_g ? singe_ovl_rgb : rb_op_g ? rb_ovl_rgb :
                              d2_lit_g ? 24'hFFFFFF : sdq_op_g ? sdq_ovl_rgb : gpw_op_g ? gpw_ovl_rgb :
                              ast_op_g ? ast_ovl_rgb : m3_op_g  ? m3_ovl_rgb : ovl_rgb;
-wire        ovl_bus_opaque = d2_lit_g | cliff_op_g | sdq_op_g | m3_op_g | gpw_op_g | ast_op_g | sg_op_g;
+wire        ovl_bus_opaque = d2_lit_g | cliff_op_g | sdq_op_g | m3_op_g | gpw_op_g | ast_op_g | sg_op_g | rb_op_g;
 
 // DIP switches arrive from the OSD (or self-contained .tar via RV32) on ioctl index 254.
 // dsw[7:0] = DSW1 (AY port A), dsw[15:8] = DSW2 (AY port B).
@@ -866,10 +873,10 @@ assign mcl86eu_0_o.eu_register_r3 = mcl86eu_0_r3;    assign mcl86eu_0_o.eu_prefi
 assign mcl86eu_0_o.eu_flag_i = mcl86eu_0_flag_i;     assign mcl86eu_0_o.biu_nmi_debounce = mcl86eu_0_nmi_deb;
 `endif
 
-// ay_0: Dragon's Lair / Space Ace / Thayer's (jt49_bus, COMP 3'b010)
-chip_pool_pkg::ay_i_t dl_ay_0_i, ay_0_i;
+// ay_0: Dragon's Lair / Space Ace / Thayer's, Road Blaster chip 1 (jt49_bus, COMP 3'b010)
+chip_pool_pkg::ay_i_t dl_ay_0_i, rb_ay_0_i, ay_0_i;
 chip_pool_pkg::ay_o_t ay_0_o;
-assign ay_0_i = dl_ay_0_i;
+assign ay_0_i = brd[BRD_RB] ? rb_ay_0_i : dl_ay_0_i;
 
 wire [7:0] ay_0_dout, ay_0_a, ay_0_b, ay_0_c, ay_0_iob;
 wire [9:0] ay_0_snd;
@@ -885,10 +892,10 @@ assign ay_0_o.dout = ay_0_dout;  assign ay_0_o.a = ay_0_a;  assign ay_0_o.b = ay
 assign ay_0_o.iob_out = ay_0_iob;  assign ay_0_o.sound = ay_0_snd;
 
 `ifdef ENABLE_ALL_BOARDS
-// jt49_0: Dragon's Lair II move beep (jt49 register core, COMP 3'b010)
-chip_pool_pkg::jt49_i_t d2_jt49_0_i, jt49_0_i;
+// jt49_0: Dragon's Lair II move beep, Road Blaster chip 2 (jt49 register core, COMP 3'b010)
+chip_pool_pkg::jt49_i_t d2_jt49_0_i, rb_jt49_0_i, jt49_0_i;
 chip_pool_pkg::jt49_o_t jt49_0_o;
-assign jt49_0_i = d2_jt49_0_i;
+assign jt49_0_i = brd[BRD_RB] ? rb_jt49_0_i : d2_jt49_0_i;
 
 wire [7:0] jt49_0_a, jt49_0_b, jt49_0_c;
 
@@ -956,7 +963,7 @@ assign sn76489_0_o.sound = sn76489_0_snd;  assign sn76489_0_o.ready = sn76489_0_
 
 // ldp_0 (laserdisc player HLE): every board. LD-V1000 for DL/SA/Thayer's, Super Don, GP World, Astron;
 // PR-7820 for DL/SA by DIP; PR-8210 for Cliff / Goal To Go and (555-timed) M.A.C.H. 3; LDP-1450 for DL2.
-chip_pool_pkg::ldp_i_t dl_ldp_0_i, cl_ldp_0_i, sd_ldp_0_i, gp_ldp_0_i, as_ldp_0_i, d2_ldp_0_i, m3_ldp_0_i, ldp_0_i;
+chip_pool_pkg::ldp_i_t dl_ldp_0_i, cl_ldp_0_i, sd_ldp_0_i, gp_ldp_0_i, as_ldp_0_i, d2_ldp_0_i, m3_ldp_0_i, rb_ldp_0_i, ldp_0_i;
 chip_pool_pkg::ldp_i_t sg_ldp_0_i;
 chip_pool_pkg::ldp_o_t ldp_0_o;
 // Singe: no player protocol; the RV32 puts transport ops on ldp_top's direct port (ldx_*).
@@ -996,7 +1003,7 @@ assign sg_ldp_0_i.pause = pause_cpu;  assign sg_ldp_0_i.disc_hold = fb_seek_hold
 assign sg_ldp_0_i.post_seek_frames = post_seek_eff;  assign sg_ldp_0_i.disc_2997 = disc_2997_w;
 assign sg_ldp_0_i.park_frame = 17'd0;  assign sg_ldp_0_i.status_rd = 1'b0;
 assign sg_ldp_0_i.cmd_oe = 1'b1;
-assign ldp_0_i = brd[BRD_SINGE] ? sg_ldp_0_i : brd[BRD_AST]   ? as_ldp_0_i : brd[BRD_GPW] ? gp_ldp_0_i : brd[BRD_MACH3] ? m3_ldp_0_i :
+assign ldp_0_i = brd[BRD_RB] ? rb_ldp_0_i : brd[BRD_SINGE] ? sg_ldp_0_i : brd[BRD_AST]   ? as_ldp_0_i : brd[BRD_GPW] ? gp_ldp_0_i : brd[BRD_MACH3] ? m3_ldp_0_i :
                  brd[BRD_DL2]   ? d2_ldp_0_i : brd[BRD_SDQ] ? sd_ldp_0_i : brd[BRD_CLIFF] ? cl_ldp_0_i : dl_ldp_0_i;
 
 wire  [7:0] ldp_0_status, ldp_0_tx_byte, ldp_0_glyph, ldp_0_tx, ldp_0_ty;
@@ -1086,20 +1093,21 @@ assign ldp_0_o.txt_y = ldp_0_ty;             assign ldp_0_o.ldv_fw = ldp_0_ldv_f
 //   ram0 16K work RAM : DL/SA/Thayer's 16K, Cliff 4K, Super Don 2K, GP World 8K, Mach 3 8K, Astron 2K
 //   ram1 16K tile RAM : Cliff TMS VRAM 16K, Super Don 1K, GP World 2K, Mach 3 1K, Astron FIX 2K
 //   ram2  4K          : GP World sprites 2K, Mach 3 character RAM 4K, Astron OBJ 2K
+//   (Road Blaster: main 4K, tile planes 4K, sound 2K in ram0 / ram1 / ram2)
 //   ram3  1K          : GP World colour (low lane) 1K, Mach 3 sprite RAM 256, Astron colour (even) 256
 //   ram4  1K          : GP World colour (high lane) 1K, Astron colour (odd) 256
-chip_pool_pkg::ram_i_t dl_ram0_i, cl_ram0_i, sd_ram0_i, gp_ram0_i, m3_ram0_i, as_ram0_i;
-chip_pool_pkg::ram_i_t cl_ram1_i, sd_ram1_i, gp_ram1_i, m3_ram1_i, as_ram1_i;
-chip_pool_pkg::ram_i_t gp_ram2_i, m3_ram2_i, as_ram2_i;
+chip_pool_pkg::ram_i_t dl_ram0_i, cl_ram0_i, sd_ram0_i, gp_ram0_i, m3_ram0_i, as_ram0_i, rb_ram0_i;
+chip_pool_pkg::ram_i_t cl_ram1_i, sd_ram1_i, gp_ram1_i, m3_ram1_i, as_ram1_i, rb_ram1_i;
+chip_pool_pkg::ram_i_t gp_ram2_i, m3_ram2_i, as_ram2_i, rb_ram2_i;
 chip_pool_pkg::ram_i_t gp_ram3_i, m3_ram3_i, as_ram3_i;
 chip_pool_pkg::ram_i_t gp_ram4_i, as_ram4_i;
 chip_pool_pkg::ram_i_t ram0_i, ram1_i, ram2_i, ram3_i, ram4_i;
 chip_pool_pkg::ram_o_t ram0_o, ram1_o, ram2_o, ram3_o, ram4_o;
-assign ram0_i = brd[BRD_AST] ? as_ram0_i : brd[BRD_GPW] ? gp_ram0_i : brd[BRD_MACH3] ? m3_ram0_i :
+assign ram0_i = brd[BRD_RB] ? rb_ram0_i : brd[BRD_AST] ? as_ram0_i : brd[BRD_GPW] ? gp_ram0_i : brd[BRD_MACH3] ? m3_ram0_i :
                 brd[BRD_SDQ] ? sd_ram0_i : brd[BRD_CLIFF] ? cl_ram0_i : dl_ram0_i;
-assign ram1_i = brd[BRD_AST] ? as_ram1_i : brd[BRD_GPW] ? gp_ram1_i : brd[BRD_MACH3] ? m3_ram1_i :
+assign ram1_i = brd[BRD_RB] ? rb_ram1_i : brd[BRD_AST] ? as_ram1_i : brd[BRD_GPW] ? gp_ram1_i : brd[BRD_MACH3] ? m3_ram1_i :
                 brd[BRD_SDQ] ? sd_ram1_i : cl_ram1_i;
-assign ram2_i = brd[BRD_AST] ? as_ram2_i : brd[BRD_MACH3] ? m3_ram2_i : gp_ram2_i;
+assign ram2_i = brd[BRD_RB] ? rb_ram2_i : brd[BRD_AST] ? as_ram2_i : brd[BRD_MACH3] ? m3_ram2_i : gp_ram2_i;
 assign ram3_i = brd[BRD_AST] ? as_ram3_i : brd[BRD_MACH3] ? m3_ram3_i : gp_ram3_i;
 assign ram4_i = brd[BRD_AST] ? as_ram4_i : gp_ram4_i;
 
@@ -1402,6 +1410,34 @@ Astron #(.CLK_HZ(CORE_CLK_HZ)) astron_inst
 );
 
 //------------------------------------------------------------------------------
+// Road Blaster (Data East, 1985) - 2x 6502, 2x AY-3-8910, 68B50 to a Sony LDP-1000.
+//------------------------------------------------------------------------------
+wire signed [15:0] audio_l_rb, audio_r_rb;
+wire        [16:0] ld_frame_rb;
+wire               seek_pulse_rb, play_end_rb, ld_playing_rb, dbg_led_rb;
+wire        [15:0] rb_gfx_a;
+wire         [7:0] gfx_spr_q;
+
+RoadBlaster #(.CLK_HZ(CORE_CLK_HZ)) roadblaster_inst
+(
+	.reset(game_run & brd[BRD_RB]), .clk_sys(CLK_CORE),
+	.p1({m_skill2, m_skill1, m_action1, m_right1, m_left1, m_up1, m_down1}),   // A turbo, B brake
+	.cab({m_coin2, m_coin1, m_start2, m_start1}),
+	.dsw(dsw),
+	.sound_l(audio_l_rb), .sound_r(audio_r_rb),
+	.rom_addr(rb_rom_a), .rom_data(prog_q),
+	.gfx_addr(rb_gfx_a), .gfx_data(gfx_spr_q),
+	.pause(pause_cpu), .disc_hold(fb_seek_hold), .post_seek_frames(post_seek_eff),
+	.disc_2997(disc_2997_w), .disc_leader(ld_leader_w), .vblank(rr_vblank),
+	.ld_search_cmd_o(seek_pulse_rb), .ld_play_end_o(play_end_rb), .ld_frame_o(ld_frame_rb), .ld_playing_o(ld_playing_rb),
+	.ovl_hraw(rr_hpos), .ovl_vpos(ovl_sy), .ovl_vnext(ovl_sy_nx),
+	.ovl_rgb(rb_ovl_rgb), .ovl_opaque(rb_ovl_opaque),
+	.dbg_led(dbg_led_rb),
+	.ldp_0_i(rb_ldp_0_i), .ldp_0_o(ldp_0_o), .ay_0_i(rb_ay_0_i), .ay_0_o(ay_0_o), .jt49_0_i(rb_jt49_0_i), .jt49_0_o(jt49_0_o),
+	.ram0_i(rb_ram0_i), .ram0_o(ram0_o), .ram1_i(rb_ram1_i), .ram1_o(ram1_o), .ram2_i(rb_ram2_i), .ram2_o(ram2_o)
+);
+
+//------------------------------------------------------------------------------
 // Dragon's Lair II (Leland) — 8088 board. No video hardware of its own: the
 // LDP-1450 renders DL2's text itself. RAM is too large for block RAM (the core
 // is at 75% of its M10K) so it lives in DDR, using ddram.sv's spare "rom" port.
@@ -1669,7 +1705,7 @@ assign ld_frame_m3 = ldp_0_o.curr_frame;  assign ld_playing_m3 = ldp_0_o.playing
 
 wire [12:0] m3_chr_a, sd_chr_a;
 wire [15:0] m3_spr_a;
-wire  [7:0] gfx_chr_q, gfx_spr_q;
+wire  [7:0] gfx_chr_q;
 
 wire [12:0] gfx_chr_rd_a = brd[BRD_MACH3] ? m3_chr_a : brd[BRD_GPW] ? gp_chr_a :
                            brd[BRD_AST]   ? as_chr_a : sd_chr_a;
@@ -1681,7 +1717,7 @@ wire gfx_chr_we = ioctl_wr & (ioctl_index == 8'd0) &
                    (is_astron   & (ioctl_addr >= 25'h10000) & (ioctl_addr < 25'h11000)));
 
 wire [16:0] gfx_spr_off = ioctl_addr[16:0] - 17'h0E000;
-wire gfx_spr_we = ioctl_wr & (ioctl_index == 8'd0) & mach3_board &
+wire gfx_spr_we = ioctl_wr & (ioctl_index == 8'd0) & (mach3_board | is_rblast) &
                   (ioctl_addr >= 25'h0E000) & (ioctl_addr < 25'h1E000);
 
 dpram_dc #(.widthad_a(13)) u_gfx_chr (
@@ -1692,7 +1728,7 @@ dpram_dc #(.widthad_a(13)) u_gfx_chr (
 );
 
 dpram_dc #(.widthad_a(16)) u_gfx_spr (
-    .clock_a(CLK_CORE), .address_a(m3_spr_a), .q_a(gfx_spr_q),
+    .clock_a(CLK_CORE), .address_a(brd[BRD_RB] ? rb_gfx_a : m3_spr_a), .q_a(gfx_spr_q),
     .wren_a(1'b0), .data_a(8'd0),
     .clock_b(CLK_CORE), .address_b(gfx_spr_off[15:0]), .data_b(ioctl_dout),
     .wren_b(gfx_spr_we), .q_b()
@@ -1747,6 +1783,9 @@ wire signed [15:0] audio_l_gp = 16'sd0, audio_r_gp = 16'sd0;
 wire signed [15:0] audio_l_as = 16'sd0, audio_r_as = 16'sd0;
 wire signed [15:0] audio_l_m3 = 16'sd0, audio_r_m3 = 16'sd0;
 wire signed [15:0] d2_audio   = 16'sd0;
+wire signed [15:0] audio_l_rb = 16'sd0, audio_r_rb = 16'sd0;
+wire        [16:0] ld_frame_rb = 17'd0;
+wire               seek_pulse_rb = 1'b0, play_end_rb = 1'b0, ld_playing_rb = 1'b0, dbg_led_rb = 1'b0;
 wire        [16:0] ld_frame_cl = 17'd0, ld_frame_sd = 17'd0, ld_frame_gp = 17'd0;
 wire        [16:0] ld_frame_as = 17'd0, ld_frame_d2 = 17'd0, ld_frame_m3 = 17'd0;
 wire               seek_pulse_cl = 1'b0, seek_pulse_sd = 1'b0, seek_pulse_gp = 1'b0;
@@ -1757,7 +1796,8 @@ wire               ld_playing_cl = 1'b0, ld_playing_sd = 1'b0, ld_playing_gp = 1
 wire               ld_playing_as = 1'b0, ld_playing_d2 = 1'b0, ld_playing_m3 = 1'b0;
 wire               dbg_led_cl = 1'b0, dbg_led_sd = 1'b0, dbg_led_gp = 1'b0, dbg_led_as = 1'b0;
 
-assign {cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a} = '0;
+assign {cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a, rb_rom_a} = '0;
+assign rb_ldp_0_i = '0; assign rb_ay_0_i = '0; assign rb_ram0_i = '0; assign rb_ram1_i = '0; assign rb_ram2_i = '0;
 assign cl_z80w_0_i = '0; assign sd_z80w_0_i = '0; assign gp_z80w_0_i = '0; assign as_z80w_0_i = '0;
 assign cl_ldp_0_i  = '0; assign sd_ldp_0_i  = '0; assign gp_ldp_0_i  = '0;
 assign as_ldp_0_i  = '0; assign d2_ldp_0_i  = '0; assign m3_ldp_0_i  = '0;
@@ -1771,6 +1811,7 @@ assign cliff_ovl_color  = 4'd0;  assign cliff_ovl_opaque = 1'b0;
 assign sdq_ovl_rgb      = 24'd0; assign sdq_ovl_opaque   = 1'b0;
 assign gpw_ovl_rgb      = 24'd0; assign gpw_ovl_opaque   = 1'b0;
 assign ast_ovl_rgb      = 24'd0; assign ast_ovl_opaque   = 1'b0;
+assign rb_ovl_rgb       = 24'd0; assign rb_ovl_opaque    = 1'b0;
 assign m3_ovl_rgb       = 24'd0; assign m3_ovl_opaque    = 1'b0;
 assign d2_txt_lit       = 1'b0;
 
@@ -1812,15 +1853,15 @@ dpram_dc #(.widthad_a(16)) u_prog_rom (
 );
 
 // ---- shared outputs: whichever board is running ----
-assign audio_l           = brd[BRD_AST] ? audio_l_as : brd[BRD_GPW] ? audio_l_gp : brd[BRD_MACH3] ? audio_l_m3   : brd[BRD_DL2] ? d2_audio      : brd[BRD_CLIFF] ? audio_l_cl    : brd[BRD_SDQ] ? audio_l_sd    : audio_l_dl;
-assign audio_r           = brd[BRD_AST] ? audio_r_as : brd[BRD_GPW] ? audio_r_gp : brd[BRD_MACH3] ? audio_r_m3   : brd[BRD_DL2] ? d2_audio      : brd[BRD_CLIFF] ? audio_r_cl    : brd[BRD_SDQ] ? audio_r_sd    : audio_r_dl;
-assign ld_curr_frame_top = brd[BRD_SINGE] ? ldp_0_o.curr_frame : brd[BRD_AST] ? ld_frame_as : brd[BRD_GPW] ? ld_frame_gp : brd[BRD_MACH3] ? ld_frame_m3  : brd[BRD_DL2] ? ld_frame_d2   : brd[BRD_CLIFF] ? ld_frame_cl   : brd[BRD_SDQ] ? ld_frame_sd   : ld_frame_dl;
-assign fb_seek_pulse     = brd[BRD_SINGE] ? ldp_0_o.search_cmd : brd[BRD_AST] ? seek_pulse_as : brd[BRD_GPW] ? seek_pulse_gp : brd[BRD_MACH3] ? seek_pulse_m3: brd[BRD_DL2] ? seek_pulse_d2 : brd[BRD_CLIFF] ? seek_pulse_cl : brd[BRD_SDQ] ? seek_pulse_sd : seek_pulse_dl;
-assign fb_play_end       = brd[BRD_SINGE] ? ldp_0_o.play_end   : brd[BRD_AST] ? play_end_as : brd[BRD_GPW] ? play_end_gp : brd[BRD_MACH3] ? play_end_m3  : brd[BRD_DL2] ? play_end_d2   : brd[BRD_CLIFF] ? play_end_cl   : brd[BRD_SDQ] ? play_end_sd   : play_end_dl;
-assign ld_playing_top    = brd[BRD_SINGE] ? ldp_0_o.playing    : brd[BRD_AST] ? ld_playing_as : brd[BRD_GPW] ? ld_playing_gp : brd[BRD_MACH3] ? ld_playing_m3: brd[BRD_DL2] ? ld_playing_d2 : brd[BRD_CLIFF] ? ld_playing_cl : brd[BRD_SDQ] ? ld_playing_sd : ld_playing_dl;
+assign audio_l           = brd[BRD_RB] ? audio_l_rb : brd[BRD_AST] ? audio_l_as : brd[BRD_GPW] ? audio_l_gp : brd[BRD_MACH3] ? audio_l_m3   : brd[BRD_DL2] ? d2_audio      : brd[BRD_CLIFF] ? audio_l_cl    : brd[BRD_SDQ] ? audio_l_sd    : audio_l_dl;
+assign audio_r           = brd[BRD_RB] ? audio_r_rb : brd[BRD_AST] ? audio_r_as : brd[BRD_GPW] ? audio_r_gp : brd[BRD_MACH3] ? audio_r_m3   : brd[BRD_DL2] ? d2_audio      : brd[BRD_CLIFF] ? audio_r_cl    : brd[BRD_SDQ] ? audio_r_sd    : audio_r_dl;
+assign ld_curr_frame_top = brd[BRD_RB] ? ld_frame_rb : brd[BRD_SINGE] ? ldp_0_o.curr_frame : brd[BRD_AST] ? ld_frame_as : brd[BRD_GPW] ? ld_frame_gp : brd[BRD_MACH3] ? ld_frame_m3  : brd[BRD_DL2] ? ld_frame_d2   : brd[BRD_CLIFF] ? ld_frame_cl   : brd[BRD_SDQ] ? ld_frame_sd   : ld_frame_dl;
+assign fb_seek_pulse     = brd[BRD_RB] ? seek_pulse_rb : brd[BRD_SINGE] ? ldp_0_o.search_cmd : brd[BRD_AST] ? seek_pulse_as : brd[BRD_GPW] ? seek_pulse_gp : brd[BRD_MACH3] ? seek_pulse_m3: brd[BRD_DL2] ? seek_pulse_d2 : brd[BRD_CLIFF] ? seek_pulse_cl : brd[BRD_SDQ] ? seek_pulse_sd : seek_pulse_dl;
+assign fb_play_end       = brd[BRD_RB] ? play_end_rb : brd[BRD_SINGE] ? ldp_0_o.play_end   : brd[BRD_AST] ? play_end_as : brd[BRD_GPW] ? play_end_gp : brd[BRD_MACH3] ? play_end_m3  : brd[BRD_DL2] ? play_end_d2   : brd[BRD_CLIFF] ? play_end_cl   : brd[BRD_SDQ] ? play_end_sd   : play_end_dl;
+assign ld_playing_top    = brd[BRD_RB] ? ld_playing_rb : brd[BRD_SINGE] ? ldp_0_o.playing    : brd[BRD_AST] ? ld_playing_as : brd[BRD_GPW] ? ld_playing_gp : brd[BRD_MACH3] ? ld_playing_m3: brd[BRD_DL2] ? ld_playing_d2 : brd[BRD_CLIFF] ? ld_playing_cl : brd[BRD_SDQ] ? ld_playing_sd : ld_playing_dl;
 // DL2 drives LED_USER from its own Comm2 counters below, so its leg is 0 rather than
 // falling through to Dragon's Lair's heartbeat.
-assign dbg_led           = brd[BRD_AST] ? dbg_led_as : brd[BRD_GPW] ? dbg_led_gp : brd[BRD_MACH3] ? 1'b0 : brd[BRD_DL2] ? 1'b0          : brd[BRD_CLIFF] ? dbg_led_cl    : brd[BRD_SDQ] ? dbg_led_sd    : dbg_led_dl;
+assign dbg_led           = brd[BRD_RB] ? dbg_led_rb : brd[BRD_AST] ? dbg_led_as : brd[BRD_GPW] ? dbg_led_gp : brd[BRD_MACH3] ? 1'b0 : brd[BRD_DL2] ? 1'b0          : brd[BRD_CLIFF] ? dbg_led_cl    : brd[BRD_SDQ] ? dbg_led_sd    : dbg_led_dl;
 // The scoreboard band and the Space Ace skill select belong to the Dragon's Lair board only.
 // Thayer's Quest: the boot-hang diagnostic field (LD status / search digits in slots 0-7, 2026-09-13)
 // was removed 2026-10-18; the band shows the game's own digits again.  These debug outputs of
@@ -1868,8 +1909,8 @@ wire               rv_disc_2997;
 wire        [15:0] rv_disc_leader;
 wire               rv_aud_primed;
 
-assign disc_2997_w   = is_thayers | is_dl2 | is_gpw | is_astron | is_singe | rv_disc_2997;
-assign ld_leader_w   = (is_spaceace | is_dl2 | is_singe) ? 17'd0 : 17'd151;
+assign disc_2997_w   = is_thayers | is_dl2 | is_gpw | is_astron | is_singe | is_rblast | rv_disc_2997;
+assign ld_leader_w   = (is_spaceace | is_dl2 | is_singe | is_rblast) ? 17'd0 : 17'd151;
 // M4: RV32IMC asserts rv_video_ready only after BOTH MPEG-2 preroll_done AND
 // Tremor AUDIO_PCM_FIFO priming (when SC1 .ogg is mounted), releasing A/V in sync.
 assign fb_aud_primed = 1'b1;
