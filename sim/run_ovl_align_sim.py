@@ -20,6 +20,7 @@ def main():
     srcs = [
         os.path.join(ROOT, "rtl", "chip_pool_pkg.sv"),
         os.path.join(ROOT, "rtl", "video", "ovl_line_cdc.sv"),
+        os.path.join(ROOT, "rtl", "superdon", "sdq_hiscore.sv"),
         os.path.join(ROOT, "rtl", "superdon", "SuperDon.sv"),
         os.path.join(ROOT, "rtl", "boards", "astron", "Astron.sv"),
         os.path.join(ROOT, "rtl", "mach3", "mach3_video.sv"),

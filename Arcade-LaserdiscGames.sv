@@ -1242,6 +1242,8 @@ CliffHanger #(.CLK_HZ(CORE_CLK_HZ)) cliff_inst
 // coloured by a board PROM, so it presents RGB rather than a palette index.
 //------------------------------------------------------------------------------
 wire signed [15:0] audio_l_sd, audio_r_sd;
+wire [7:0] sdq_file_q;
+wire sdq_save_req;
 wire        [16:0] ld_frame_sd;
 wire               seek_pulse_sd, play_end_sd, ld_playing_sd, dbg_led_sd;
 
@@ -1250,6 +1252,9 @@ SuperDon #(.CLK_HZ(CORE_CLK_HZ)) sdq_inst
 	.rom_addr(sd_rom_a), .rom_data(prog_q),
 	.chr_rom_a(sd_chr_a), .chr_rom_q(gfx_chr_q),
 	.reset(game_run & brd[BRD_SDQ]),
+    .score_download(hps_ioctl_download && hps_ioctl_index == 8'd4 && brd[BRD_SDQ]),
+    .score_upload(ioctl_upload && hps_ioctl_index == 8'd4),
+    .score_file_q(sdq_file_q), .score_request(sdq_save_req),
 	.clk_sys(CLK_CORE),
 
 	// 4-way stick + one action button; MAME superdq IN0/IN1
@@ -1826,13 +1831,17 @@ wire [19:0] dbg_seek_digits_dl;
 assign led_digits_flat   = brd[BRD_DL] ? led_digits_dl : 64'd0;
 assign skill_level       = brd[BRD_DL] ? skill_dl      : 2'd0;
 
-// Dragon's Lair / Space Ace / Thayer's Quest do not persist high scores, so there is no hiscore
-// module.  It was the sole driver of ioctl_din and ioctl_upload_req -- tied off to keep hps_io happy.
-// The Singe save area (rv32_subsys, ioctl index 4) is the only upload source.
+// MiSTer NVRAM index 4 is per-launcher. Keep Singe and SDQ uploads separate.
 wire [7:0] nv_ioctl_din;
 wire       nv_upload_req;
-assign ioctl_din        = nv_ioctl_din;
-assign ioctl_upload_req = nv_upload_req & brd[BRD_SINGE];
+`ifdef ENABLE_ALL_BOARDS
+assign ioctl_din = brd[BRD_SDQ] ? sdq_file_q : nv_ioctl_din;
+assign ioctl_upload_req = (brd[BRD_SDQ] && sdq_save_req) ||
+                          (brd[BRD_SINGE] && nv_upload_req);
+`else
+assign ioctl_din = nv_ioctl_din;
+assign ioctl_upload_req = brd[BRD_SINGE] && nv_upload_req;
+`endif
 
 `ifdef MISTER_FB
 assign FB_EN     = 1'b0;
@@ -2036,7 +2045,7 @@ rv32_subsys #(
     .ld_squelch               (ldp_0_squelch),
     .ld_dbg_op                (ldp_0_dbg_op),
     .ld_dbg_host              (ldp_0_dbg_host),
-    .nv_ioctl_download        (hps_ioctl_download),
+    .nv_ioctl_download        (hps_ioctl_download && !brd[BRD_SDQ]),
     .nv_ioctl_upload          (ioctl_upload),
     .nv_ioctl_index           (hps_ioctl_index),
     .nv_ioctl_addr            (hps_ioctl_addr),

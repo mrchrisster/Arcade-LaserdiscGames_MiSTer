@@ -139,6 +139,7 @@ module ovl_align_tb;
     end
 
     SuperDon #(.CLK_HZ(80_000_000)) u_sdq (
+        .score_download(1'b0), .score_upload(1'b0), .score_file_q(), .score_request(),
         .reset            (~rst_core),
         .clk_sys          (clk_core),
         .p1               (8'd0),

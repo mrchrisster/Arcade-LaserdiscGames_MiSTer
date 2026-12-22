@@ -453,6 +453,33 @@ static void mpeg_dma_from(uint32_t pos)
     MPEG_CMD     = MPEG_CMD_DMA_START | MPEG_CMD_DMA_INJECT_HDR | MPEG_CMD_DMA_APPEND_END;
 }
 
+/* Diagnostic for Super Don Quix-ote. The 40 MHz timer starts after audio
+ * priming. Compare the original 300 ms boundary with a bounded 150 ms
+ * extension, leaving the existing cold retry and video-ready path intact. */
+#define TR_SEEKWAIT 13U
+static uint32_t wait_preroll(uint32_t frame, uint32_t ld_stat)
+{
+    const uint32_t start = SYS_MTIME_LO;
+    while (!(MPEG_STAT & MPEG_STAT_PREROLL_DONE)) {
+        if ((uint32_t)(SYS_MTIME_LO - start) <= 12000000U) continue;
+        if ((ld_stat >> 24) != 6U)
+            return 0x80000000U | (SYS_MTIME_LO - start);
+
+        const uint32_t stat300 = MPEG_STAT, dbg300 = MPEG_DBG_SEEK;
+        uint32_t status;
+        do {
+            status = MPEG_STAT;
+        } while (!(status & MPEG_STAT_PREROLL_DONE) &&
+                 (uint32_t)(SYS_MTIME_LO - start) < 18000000U);
+        const uint32_t ticks = SYS_MTIME_LO - start;
+        const uint32_t dbg_end = MPEG_DBG_SEEK;
+        status = MPEG_STAT;
+        trace_put(TR_SEEKWAIT, frame, stat300, dbg300, status, dbg_end, ticks);
+        return ticks | ((status & MPEG_STAT_PREROLL_DONE) ? 0U : 0x80000000U);
+    }
+    return SYS_MTIME_LO - start;
+}
+
 static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
 {
     uint32_t t_start      = SYS_MTIME_LO;
@@ -559,11 +586,7 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
 
     /* 3. Wait for MPEG-2 preroll completion */
     if (g_indexed && g_total_pics > 0U) {
-        uint32_t t0 = SYS_MTIME_LO;
-        while (!(MPEG_STAT & MPEG_STAT_PREROLL_DONE)) {
-            if ((uint32_t)(SYS_MTIME_LO - t0) > 12000000U) { tr_preroll = 0x80000000U; break; }
-        }
-        tr_preroll |= (SYS_MTIME_LO - t0) & 0x7FFFFFFFU;
+        tr_preroll = wait_preroll(disc_frame, ld_stat_in);
         /* A flush-only seek whose target never landed: trace why (MPEG_DBG_SEEK), then do the
          * seek again with a full decoder soft reset, which always restarts it cold (one blank
          * frame instead of a decoder that never shows another picture). */

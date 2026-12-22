@@ -18,7 +18,7 @@ import struct
 import sys
 
 MTIME_HZ = 40_000_000
-TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN", 6: "ASTAT", 7: "SINGE", 8: "SQUELCH", 9: "LDOP", 10: "HOST", 11: "SEEKDBG", 12: "AVLOCK"}
+TYPES = {1: "MOUNT", 2: "SEEK", 3: "PLAY", 4: "JUMP", 5: "AOPEN", 6: "ASTAT", 7: "SINGE", 8: "SQUELCH", 9: "LDOP", 10: "HOST", 11: "SEEKDBG", 12: "AVLOCK", 13: "SEEKWAIT"}
 
 
 def ld_stat(v):
@@ -87,15 +87,20 @@ def main():
             det = f"transport {opn} arg {b}  at frame {c}{'  (+%d more since last)' % (e - 1) if e > 1 else ''}"
         elif typ == 12:
             det = f"audio re-locked at frame {a}: it was {b} samples ({b / 44.1:.0f} ms) behind the disc, underruns so far {c}"
-        elif typ == 11:
+        elif typ in (11, 13):
             names = ['vbuf_rst', 'sync_rst', 'rld_af', 'mvec_af', 'flush', 'vbw_full', 'vbr_full', 'vbr_empty',
                      'vld_err', 'getbits_valid', 'wait_state', 'vld_en', 'motcomp_busy', 'bwd_addr_empty',
                      'fwd_addr_empty', 'recon_rd_empty', 'recon_idle', 'stale_out', 'drained', 'ack_wait',
                      'armed', 'out_valid', 'out_fresh', 'pic_fresh']
             bits = lambda v: ' '.join(n for i, n in enumerate(names) if v >> (8 + i) & 1) + f' cnt={v & 0x3F}'
             mst = lambda v: f'STAT {v:#06x} (done={v & 1} act={v >> 1 & 1} busy={v >> 2 & 1} dma={v >> 3 & 1} live={v >> 4 & 1} pcnt={v >> 8 & 0x3F})'
-            det = (f'preroll TIMEOUT at frame {a}: {mst(b)} | {bits(c)}  ->  after reset retry ({f * 1000 / MTIME_HZ:.0f} ms): '
-                   f'{mst(d)} | {bits(e)}')
+            if typ == 13:
+                result = "landed without reset" if d & 1 else "retry needed"
+                det = (f'frame {a} at 300 ms: {mst(b)} | {bits(c)}  ->  '
+                       f'{result} at {f * 1000 / MTIME_HZ:.1f} ms: {mst(d)} | {bits(e)}')
+            else:
+                det = (f'preroll TIMEOUT at frame {a}: {mst(b)} | {bits(c)}  ->  after reset retry ({f * 1000 / MTIME_HZ:.0f} ms): '
+                       f'{mst(d)} | {bits(e)}')
         elif typ == 10:
             det = f"game -> player byte {a:#04x}  at frame {b}{'  (+%d more since last)' % (c - 1) if c > 1 else ''}"
         elif typ == 8:

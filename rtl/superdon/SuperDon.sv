@@ -21,6 +21,9 @@ module SuperDon
 (
     input                reset,        // active LOW
     input                clk_sys,
+    input                score_download, score_upload,
+    output         [7:0] score_file_q,
+    output               score_request,
 
     input          [7:0] p1,           // {b3,b2,b1,action, right,left,down,up} active HIGH
     input          [3:0] cab,          // {coin2, coin1, start2, start1} active HIGH
@@ -138,7 +141,17 @@ module SuperDon
     // Work RAM: the shared ram0 block.
     assign ram0_i.a_addr = {3'd0, cpu_A[10:0]};  assign ram0_i.a_we = cs_ram & ~n_wr;
     assign ram0_i.a_din = cpu_Dout;  assign ram0_i.b_addr = 14'd0;
-    assign ram_D = ram0_o.a_q;
+    wire score_read;
+    wire [7:0] score_q;
+    sdq_hiscore scores (
+        .clk(clk_sys), .run(reset), .addr(cpu_A), .data(cpu_Dout),
+        .mem_write(cs_ram && !n_wr), .fetch(cs_rom && !n_m1 && !n_rd),
+        .score_read(score_read), .score_q(score_q),
+        .download(score_download), .upload(score_upload),
+        .file_wr(ioctl_wr), .file_addr(ioctl_addr), .file_data(ioctl_data),
+        .file_q(score_file_q), .request(score_request)
+    );
+    assign ram_D = score_read ? score_q : ram0_o.a_q;
 
     // Port A is the CPU, port B is the renderer -- the renderer never writes.
     wire  [9:0] vram_rd_A;

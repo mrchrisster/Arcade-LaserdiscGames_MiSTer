@@ -16,6 +16,7 @@
     <mameversion>0270</mameversion>
     <rbf>LaserdiscGames</rbf>
     <about></about>
+    <nvram index="4" size="64"/>
 
     <resolution>15kHz</resolution>
     <rotation>horizontal</rotation>
