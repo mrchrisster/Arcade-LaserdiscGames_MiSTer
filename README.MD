@@ -45,15 +45,16 @@ Thayer's Quest.zip  (zip)
 Thayer's Quest/  ->  Thayer's Quest
     1 clips, 709.5 MB
     packing Thayer's Quest.tar ...
-    launcher: _Arcade/_Laserdisc Games/Thayer's Quest.mra (quick boot off)
+    launcher: _Arcade/_Laserdisc Games/Thayer's Quest (1984).mra (quick boot off)
 
 lair_HD/  ->  Dragon's Lair
     195 clips, 1.0 GB
     note: 1 clip(s) have no .ogg audio and play silent (normal for the title slates)
     packing lair_HD.tar ...
-    launcher: _Arcade/_Laserdisc Games/Dragon's Lair.mra (quick boot on)
+    launcher: _Arcade/_Laserdisc Games/Dragon's Lair (1983).mra (quick boot on)
 ```
 
+- **Keeps your launcher names.** New launchers are named with the release year. If you rename one, or move it to a folder starting with `_` inside `_Laserdisc Games`, the script updates it there. Rename its `/config/nvram/<launcher name>.nvm` too, or the game starts with an empty high-score table.
 - **Recognises your games** from the folder name, the framefile and the clip names. Folders or `.zip` files both work.
 - **Checks before it copies.** If a set will not play, for example a 1080p encode, it says so and why, instead of leaving you with a black screen.
 - **Packs each game** into one self-contained uncompressed `.tar` ([why](#why-a-tar)) containing the video, audio, index, ROMs, board config, and default DIP switches. Nothing is converted or re-encoded.

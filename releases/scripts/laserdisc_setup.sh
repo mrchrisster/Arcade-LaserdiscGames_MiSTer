@@ -141,8 +141,9 @@ def gpw_sound_bundled(dirs):
 
 # Games that must run the LD-V1000 HLE rather than the player's real firmware, whatever the OSD
 # "LD-V1000 Player" says. The launcher carries it in <rom index="1">, byte 2, bit 2 (core 20261215i on).
-# GP World sends the undocumented command 0xF2 at boot and waits for the player to take it; the real
-# firmware never does, so the game stopped before its coin check.
+# GP World sends the undocumented command 0xF2 at boot and holds it until the player drops READY. The real
+# firmware takes F2 as a mode in which READY never drops, so the game stopped before its coin check. (Astron
+# Belt does the same; the core answers F2 for it, see docs/astron_belt_f2.md. Not yet tried with GP World.)
 LDV_HLE = {"gpworld"}
 
 def set_ldv_hle(txt):
@@ -679,21 +680,31 @@ def build_tar_roms(template_txt, setname, quick, zip_dirs, idx=None):
 
 # ---- launchers -------------------------------------------------------------------------------
 def load_generated(out_dir):
-    """Setnames that already have a launcher this script wrote, in _Arcade/_Laserdisc Games."""
-    have = set()
+    """setname -> launcher path, for the launchers already in _Arcade/_Laserdisc Games or a "_" folder in it.
+    A launcher the user renamed or moved there is found by its setname and updated where it is."""
+    have = {}
     if not os.path.isdir(out_dir):
         return have
-    for f in os.listdir(out_dir):
-        if not f.lower().endswith(".mra"):
-            continue
-        try:
-            txt = open(os.path.join(out_dir, f), encoding="utf-8", errors="replace").read()
-        except OSError:
-            continue
-        m = re.search(r"<setname[^>]*>\s*([^<\s]+)\s*</setname>", txt)
-        if m and "<rbf>LaserdiscGames</rbf>" in txt:
-            have.add(m.group(1))
+    subs = sorted(d for d in os.listdir(out_dir) if d.startswith("_") and os.path.isdir(os.path.join(out_dir, d)))
+    for d in [out_dir] + [os.path.join(out_dir, x) for x in subs]:
+        for f in sorted(os.listdir(d)):
+            if not f.lower().endswith(".mra") or f.startswith("."):
+                continue
+            try:
+                txt = open(os.path.join(d, f), encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            m = re.search(r"<setname[^>]*>\s*([^<\s]+)\s*</setname>", txt)
+            if m and "<rbf>LaserdiscGames</rbf>" in txt:
+                have.setdefault(m.group(1), os.path.join(d, f))
     return have
+
+def launcher_path(out_dir, generated, setname, title, template):
+    """Where a game's launcher goes: the one it already has, else "<title> (<year>).mra"."""
+    if setname in generated:
+        return generated[setname]
+    y = re.search(r"<year>\s*(\d{4})\s*</year>", template)
+    return os.path.join(out_dir, safe_filename(title + (" (%s)" % y.group(1) if y else "")) + ".mra")
 
 def load_templates(arcade, out_dir):
     tmpl = {}
@@ -1099,20 +1110,22 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
             continue
         tname, ttxt = templates[r["setname"]]
         romless = bool(r.get("self_contained"))
-        mra, qb = make_mra(ttxt, r["title"], rel, r["setname"], quick, mame_dirs, romless=romless)
+        dest = launcher_path(out_dir, generated, r["setname"], r["title"], ttxt)
+        shown = os.path.relpath(dest, out_dir).replace("\\", "/")
+        mra, qb = make_mra(ttxt, os.path.splitext(os.path.basename(dest))[0], rel, r["setname"], quick, mame_dirs,
+                           romless=romless)
         if romless:
             qb = r.get("tar_qb", "off")
-        dest = os.path.join(out_dir, safe_filename(r["title"]) + ".mra")
         tag = "self-contained, quick boot %s" % qb if romless else "quick boot %s" % qb
         if a.dry_run:
-            say("    would write launcher: _Arcade/_Laserdisc Games/%s (%s)" % (os.path.basename(dest), tag))
+            say("    would write launcher: _Arcade/_Laserdisc Games/%s (%s)" % (shown, tag))
         else:
             os.makedirs(out_dir, exist_ok=True)
             old = open(dest, encoding="utf-8", errors="replace").read() if os.path.isfile(dest) else None
             if old != mra:
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(mra)
-            say("    launcher: _Arcade/_Laserdisc Games/%s (%s)" % (os.path.basename(dest), tag))
+            say("    launcher: _Arcade/_Laserdisc Games/%s (%s)" % (shown, tag))
             if rel.startswith(".."):
                 say("    note: the game is outside %s; if it does not load, move it to games/LaserdiscGames on the SD card" % games_root)
         ok += 1
