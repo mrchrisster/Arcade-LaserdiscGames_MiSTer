@@ -91,6 +91,8 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Dragon's Lair II: Time Warp | 1991 | Leland | tested on hardware |
 | Thayer's Quest | 1984 | RDI Video Systems | works; **needs a keyboard and sound**: the game speaks its prompts (press a key, type your name, answer Yes with F1) while the screen still shows "Insert additional tokens" |
 | Cliff Hanger | 1983 | Stern | tested on hardware |
+| M.A.C.H. 3 | 1983 | Mylstar | original arcade program with its complete sound board (effects, music, speech); new; see [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) and [`docs/mach3_disc_error.md`](docs/mach3_disc_error.md) |
+| Astron Belt | 1983 | Sega | original arcade program with ship, shots and explosions; new; its analog sound board is missing, so only the disc's sound plays; see [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md) |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
 | GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds included (Hypseus samples, see below) |
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |
@@ -100,8 +102,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 
 Not finished yet; their launchers are in [`releases/Not Working`](releases/Not%20Working):
 
-- **M.A.C.H. 3** and **Us vs Them** (Mylstar) run with their complete sound board (effects, music, speech). M.A.C.H. 3 has been played from the coin to the high score entry, but neither has been played for long. See [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) and [`docs/mach3_disc_error.md`](docs/mach3_disc_error.md).
-- **Astron Belt** (Sega) now draws your ship, shots and explosions; its analog sound board is missing, so only the disc's sound plays. See [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md).
+- **Us vs Them** (Mylstar) runs on the same board as M.A.C.H. 3, with the complete sound board, but has not been tested on hardware yet. See [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md).
 - **Goal To Go** (Stern) is in the core but does not work yet.
 
 ### High scores
