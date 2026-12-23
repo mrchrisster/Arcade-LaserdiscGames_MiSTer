@@ -107,6 +107,10 @@ module ldp_top
     input  chip_pool_pkg::z80_o_t z80_o,
     output            z80_rst_n
 );
+    // The board's command, one clock later: from its latch through the player into the transport was too long a path.
+    reg        cmd_stb_q;
+    reg  [7:0] cmd_byte_q;
+    always @(posedge clk) begin cmd_stb_q <= cmd_stb & reset_n; cmd_byte_q <= cmd_byte; end
     localparam [3:0] PLAYER_LDV1000 = 4'd0,
                      PLAYER_PR7820  = 4'd1,
                      PLAYER_PR8210  = 4'd2,
@@ -149,7 +153,7 @@ module ldp_top
             dbg_op <= 32'd0; dbg_host <= 32'd0;
         end else begin
             if (cmd_action) dbg_op <= {dbg_op[31:24] + 8'd1, 3'd0, cmd_op, cmd_arg};
-            if (cmd_stb && cmd_byte != 8'hFF) dbg_host <= {dbg_host[31:24] + 8'd1, 16'd0, cmd_byte};
+            if (cmd_stb_q && cmd_byte_q != 8'hFF) dbg_host <= {dbg_host[31:24] + 8'd1, 16'd0, cmd_byte_q};
         end
     end
 
@@ -193,7 +197,7 @@ module ldp_top
 
     ldp_ldv1000 #(.CLK_HZ(CLK_HZ)) u_ldv1000 (
         .clk(clk), .reset_n(reset_n), .pause(pause), .sel(sel_ldv1000 & ~use_fw), .f2_mode_en(ldv_f2_mode),
-        .cmd_stb(cmd_stb), .cmd_byte(cmd_byte),
+        .cmd_stb(cmd_stb_q), .cmd_byte(cmd_byte_q),
         .cmd_action(act_hle), .cmd_op(op_hle), .cmd_arg(arg_hle),
         .search_done(search_done), .autostop_done(autostop_done), .field_phase(field_phase),
         .curr_frame(curr_frame), .status_rd(status_rd),
@@ -206,7 +210,7 @@ module ldp_top
                  .MOTOR_STOP_MS(LDV_MOTOR_STOP_MS), .VSYNC_GATE(LDV_VSYNC_GATE), .LIVE_CMD(LDV_LIVE_CMD),
                  .SEEK_FAST(LDV_SEEK_FAST)) u_ldv1000_fw (
         .clk(clk), .reset_n(reset_n), .pause(pause | disc_hold), .sel(sel_ldv1000 & fw_req),
-        .cmd_stb(cmd_stb), .cmd_byte(cmd_byte),
+        .cmd_stb(cmd_stb_q), .cmd_byte(cmd_byte_q),
         .cmd_action(act_fw), .cmd_op(op_fw), .cmd_arg(arg_fw),
         .search_done(search_done), .autostop_done(autostop_done), .field_phase(field_phase),
         .status_rd(status_rd), .curr_frame(curr_frame),
@@ -228,7 +232,7 @@ module ldp_top
     wire [19:0] digits_pr78;
     ldp_pr7820 u_pr7820 (
         .clk(clk), .reset_n(reset_n), .pause(pause), .sel(sel_pr7820),
-        .cmd_stb(cmd_stb), .cmd_byte(cmd_byte),
+        .cmd_stb(cmd_stb_q), .cmd_byte(cmd_byte_q),
         .cmd_action(act_pr78), .cmd_op(op_pr78), .cmd_arg(arg_pr78),
         .search_busy(search_busy),
         .ready_n(ready_n_pr78), .status(status_pr78), .dbg_digits(digits_pr78)
@@ -240,7 +244,7 @@ module ldp_top
     ldp_pr8210 #(.CLK_HZ(CLK_HZ), .BIT_ONE_US(BIT_ONE_US), .BIT_ONE_US_ALT(BIT_ONE_US_555)) u_pr8210 (
         .clk(clk), .reset_n(reset_n), .pause(pause), .sel(sel_pr8210), .alt_bit(pr8210_555),
         .blip(blip),
-        .word_in_stb(cmd_stb & pr8210_555), .word_in(cmd_byte),   // M.A.C.H. 3: whole bytes
+        .word_in_stb(cmd_stb_q & pr8210_555), .word_in(cmd_byte_q),   // M.A.C.H. 3: whole bytes
         .cmd_action(act_pr82), .cmd_op(op_pr82), .cmd_arg(arg_pr82),
         .mode(mode),
         .frame_valid(fvalid_pr82), .dbg_word(word_pr82)
@@ -252,7 +256,7 @@ module ldp_top
     wire [19:0] digits_sony;
     ldp_ldp1450 #(.CLK_HZ(CLK_HZ)) u_ldp1450 (
         .clk(clk), .reset_n(reset_n), .pause(pause), .sel(sel_ldp1450),
-        .cmd_stb(cmd_stb), .cmd_byte(cmd_byte),
+        .cmd_stb(cmd_stb_q), .cmd_byte(cmd_byte_q),
         .cmd_action(act_sony), .cmd_op(op_sony), .cmd_arg(arg_sony),
         // DIAG-REVERT-2026-10-15: original below, uncomment to restore
         // .mode(mode), .curr_frame(curr_frame), .autostop_done(autostop_done),

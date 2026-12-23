@@ -17,7 +17,7 @@
 // Video:   32x32 tiles, 2bpp, colour straight from PROM 5279; drawn over the disc
 //          wherever the colour is non-zero, tiles over sprites. Sprites: 32 x 16 bytes of
 //          OBJ RAM, 8 bits per pixel into the 12-bit colour RAM (rtl/gpworld/gpw_sprites.sv).
-// Sound:   discrete analog board 834-5195, not implemented (disc audio only).
+// Sound:   analog board 834-5195, see astron_sound.sv. It also fades the disc's sound (PA5).
 //============================================================================
 
 module Astron
@@ -36,6 +36,7 @@ module Astron
 
     output signed [15:0] sound_l,
     output signed [15:0] sound_r,
+    output         [7:0] disc_gain,    // 255 = full disc sound
 
     // ---- shared program ROM (64K: 5282, 5283, 5284 = bank 0, 5285 = bank 1) ----
     output        [15:0] rom_addr,
@@ -216,7 +217,7 @@ module Astron
     assign dbg_led = out_seen;
     wire chc    = pb[5];        // tile colour PROM A7
     wire nmi_en = pb[6];        // NMIE
-    // pa = sound board command, pb[7] = disc FADE, pb[4:0] = lamps / coin meters: unused here.
+    // pa = sound board command (astron_sound.sv), pb[7] = disc FADE, pb[4:0] = lamps / coin meters: unused here.
 
     reg [7:0] out_D;
     always @(*) begin
@@ -310,8 +311,8 @@ module Astron
     assign ld_frame_o = ldp_0_o.curr_frame;  assign ld_playing_o = ldp_0_o.playing;
 
     //--------------------------------------------------------- sound ---------
-    assign sound_l = 16'sd0;
-    assign sound_r = 16'sd0;
+    astron_sound #(.CLK_HZ(CLK_HZ)) snd (.clk(clk_sys), .reset_n(reset), .pa(pa), .sound(sound_l), .disc_gain(disc_gain));
+    assign sound_r = sound_l;
 
     //--------------------------------------------------------- CPU read mux --
     always @(*) begin

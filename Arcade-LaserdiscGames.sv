@@ -47,7 +47,7 @@ wire signed [15:0] audio_l_dl, audio_r_dl;
 wire [1:0]         beep_vol = status[19:18];
 wire signed [17:0] ay_l_w   = {{2{audio_l[15]}}, audio_l};
 wire signed [17:0] ay_r_w   = {{2{audio_r[15]}}, audio_r};
-wire signed [17:0] ay_bias;                                 // M.A.C.H. 3's board is centred on 0
+wire signed [17:0] ay_bias;                                 // M.A.C.H. 3's and Astron Belt's boards are centred on 0
 wire signed [17:0] ay_l_ac  = ay_l_w + ay_bias;             // 0 .. 24480, silence = 0
 wire signed [17:0] ay_r_ac  = ay_r_w + ay_bias;
 wire signed [17:0] ay_l_g   = (beep_vol == 2'd0) ?  ay_l_ac                    - ay_bias :
@@ -68,8 +68,9 @@ wire signed [16:0] ay_sum   = ay_l_s + ay_r_s;
 wire signed [15:0] ay_mono  = ay_sum[16:1];
 wire signed [15:0] ay_l_o   = (beep_spk == 2'd0) ? ay_l_s : (beep_spk == 2'd1) ? ay_mono : 16'sd0;
 wire signed [15:0] ay_r_o   = (beep_spk == 2'd0) ? ay_r_s : (beep_spk == 2'd2) ? ay_mono : 16'sd0;
-wire signed [16:0] mix_l = ay_l_o + pcm_l;
-wire signed [16:0] mix_r = ay_r_o + pcm_r;
+wire signed [15:0] pcm_l_f, pcm_r_f;    // disc sound, faded by Astron Belt's board (below)
+wire signed [16:0] mix_l = ay_l_o + pcm_l_f;
+wire signed [16:0] mix_r = ay_r_o + pcm_r_f;
 wire signed [15:0] sat_l = (mix_l >  17'sd32767) ?  16'sd32767 :
                            (mix_l < -17'sd32768) ? -16'sd32768 : mix_l[15:0];
 wire signed [15:0] sat_r = (mix_r >  17'sd32767) ?  16'sd32767 :
@@ -155,7 +156,7 @@ assign brd_c[BRD_DL]    = ~|brd_c[10:1];
 // Decoded combinationally it sat at the head of the disc player's frame-counter paths
 // (game_mod -> ldp_0 input mux -> ldp_transport.curr_frame), the CLK_CORE limiter.
 reg [10:0] brd = 11'h001;   // clocked by CLK_CORE, after its declaration
-assign ay_bias = brd[BRD_MACH3] ? 18'sd0 : 18'sd12288;
+assign ay_bias = (brd[BRD_MACH3] | brd[BRD_AST]) ? 18'sd0 : 18'sd12288;
 
 // ---- shared program ROM ----
 // Every board used to carry its own 64K dpram: four copies, 256 M10K, of which
@@ -504,12 +505,13 @@ assign CLK_VIDEO = clk_vid_27;   // 27 MHz video dot clock
 // the OSD resets the game (~0.8 ms) and the new model is the one running -- no manual reset needed.
 reg        ldv_hle_q = 1'b0;
 reg [15:0] ldv_model_rst_cnt = 16'd0;
+reg        ldv_model_rst = 1'b0;    // registered: the reset reaches the whole core
 always @(posedge CLK_CORE) begin
     ldv_hle_q <= status[27];
     if (ldv_hle_q != status[27])        ldv_model_rst_cnt <= 16'hFFFF;
     else if (ldv_model_rst_cnt != 16'd0) ldv_model_rst_cnt <= ldv_model_rst_cnt - 16'd1;
+    ldv_model_rst <= (ldv_model_rst_cnt != 16'd0);
 end
-wire ldv_model_rst = (ldv_model_rst_cnt != 16'd0);
 
 reg         es_test_rst = 1'b0;   // Esh's Aurunmilla: restart into the operator menu, driven below
 wire rv32_reset = RESET | status[0] | buttons[1] | hps_ioctl_download | ldv_model_rst | rv_self_rst | es_test_rst;
@@ -751,7 +753,8 @@ wire        seek_black_w = status[4] & fb_seek_hold & seek_pause;
 wire [15:0] ovl_sx;
 wire [15:0] ovl_sy;
 wire [15:0] ovl_sy_nx;
-wire [15:0] ovl_vrel;
+wire [15:0] ovl_vrel, ovl_y192;
+wire        ovl_y_in;
 wire        ovl_crt_240p;
 
 wire        d2_lit_g     = d2_txt_lit       & brd[BRD_DL2];
@@ -1304,7 +1307,7 @@ CliffHanger #(.CLK_HZ(CORE_CLK_HZ)) cliff_inst
 
 	// TMS9928A overlay -> composited via ovl_line_cdc
 	.ovl_hpos(ovl_sx), .ovl_vpos(ovl_sy), .ovl_ce_pix(rr_ce_pix),
-	.ovl_hraw(rr_hpos), .ovl_vrel(ovl_vrel), .ovl_crt(ovl_crt_240p),
+	.ovl_hraw(rr_hpos), .ovl_y192(ovl_y192), .ovl_y_in(ovl_y_in),
 	.ovl_color(cliff_ovl_color), .ovl_opaque(cliff_ovl_opaque),
 
 	// shared chip pool
@@ -1441,10 +1444,11 @@ GPWorld #(.CLK_HZ(CORE_CLK_HZ)) gpw_inst
 );
 
 //------------------------------------------------------------------------------
-// Astron Belt (Sega, Pioneer board) — Z80 + LD-V1000. Tiles over sprites; the
-// discrete-analog sound board is not implemented.
+// Astron Belt (Sega, Pioneer board) — Z80 + LD-V1000. Tiles over sprites,
+// analog sound board after its circuit diagram (astron_sound.sv).
 //------------------------------------------------------------------------------
 wire signed [15:0] audio_l_as, audio_r_as;
+wire         [7:0] as_disc_gain;
 wire        [16:0] ld_frame_as;
 wire               seek_pulse_as, play_end_as, ld_playing_as, dbg_led_as;
 wire        [12:0] as_chr_a;
@@ -1467,6 +1471,7 @@ Astron #(.CLK_HZ(CORE_CLK_HZ)) astron_inst
 
 	.sound_l(audio_l_as),
 	.sound_r(audio_r_as),
+	.disc_gain(as_disc_gain),
 
 	.pause(pause_cpu),
 	.disc_hold(fb_seek_hold),
@@ -1794,7 +1799,7 @@ Mach3 #(.CLK_HZ(CORE_CLK_HZ)) mach3_inst
 (
     .rom_addr(m3_rom_a), .rom_data(prog_q),
     .core_clk(CLK_CORE), .reset_n(game_run & brd[BRD_MACH3]),
-    .is_cobra(is_cobram3),
+    .pause(pause_cpu), .is_cobra(is_cobram3),
 	.nv_download(nv4_dl && brd[BRD_MACH3]), .nv_wr(ioctl_wr && ioctl_addr < 25'h1000),
 	.nv_addr(ioctl_addr[11:0]), .nv_din(ioctl_dout), .nv_q(m3_file_q), .nv_request(m3_save_req),
     .in1(m3_in1), .in4(m3_in4), .dsw(dip_sw[0]),
@@ -1824,7 +1829,7 @@ Mach3 #(.CLK_HZ(CORE_CLK_HZ)) mach3_inst
 wire [13:0] m3_snd_rom_a;
 mach3_sound #(.CLK_HZ(CORE_CLK_HZ)) mach3_snd
 (
-    .clk(CLK_CORE), .reset_n(game_run & brd[BRD_MACH3]), .n1_off(is_cobram3), .cmd(m3_snd_data), .cmd_stb(m3_snd_stb),
+    .clk(CLK_CORE), .reset_n(game_run & brd[BRD_MACH3]), .pause(pause_cpu), .n1_off(is_cobram3), .cmd(m3_snd_data), .cmd_stb(m3_snd_stb),
     .rom_addr(m3_snd_rom_a), .rom_data(prog_qb), .audio(audio_l_m3),
     .cpu_0_i(m3_m6502_0_i), .cpu_0_o(m6502_0_o), .cpu_1_i(m3_m6502_1_i), .cpu_1_o(m6502_1_o),
     .ay_0_i(m3_ay_0_i), .ay_0_o(ay_0_o), .jt49_0_i(m3_jt49_0_i), .jt49_0_o(jt49_0_o),
@@ -1943,6 +1948,7 @@ wire signed [15:0] audio_l_cl = 16'sd0, audio_r_cl = 16'sd0;
 wire signed [15:0] audio_l_sd = 16'sd0, audio_r_sd = 16'sd0;
 wire signed [15:0] audio_l_gp = 16'sd0, audio_r_gp = 16'sd0;
 wire signed [15:0] audio_l_as = 16'sd0, audio_r_as = 16'sd0;
+wire         [7:0] as_disc_gain = 8'd255;
 wire signed [15:0] audio_l_m3 = 16'sd0, audio_r_m3 = 16'sd0;
 wire signed [15:0] d2_audio   = 16'sd0;
 wire signed [15:0] audio_l_rb = 16'sd0, audio_r_rb = 16'sd0;
@@ -2084,6 +2090,15 @@ assign DDRAM_CLK = clk_mem_90;
 
 wire signed [15:0] pcm_l;
 wire signed [15:0] pcm_r;
+// Astron Belt's sound board fades the disc's sound; every other game passes it unchanged.
+reg  signed [24:0] pcm_l_m, pcm_r_m;
+always @(posedge CLK_CORE) begin
+	pcm_l_m <= pcm_l * $signed({1'b0, as_disc_gain});
+	pcm_r_m <= pcm_r * $signed({1'b0, as_disc_gain});
+end
+wire               pcm_fade = brd[BRD_AST] & (as_disc_gain != 8'd255);
+assign pcm_l_f = pcm_fade ? pcm_l_m[23:8] : pcm_l;
+assign pcm_r_f = pcm_fade ? pcm_r_m[23:8] : pcm_r;
 wire               rv_video_ready;
 wire               rv_disc_2997;
 wire        [15:0] rv_disc_leader;
@@ -2743,6 +2758,8 @@ ovl_line_cdc u_ovl_cdc (
     .core_sy         (ovl_sy),
     .core_sy_nx      (ovl_sy_nx),
     .core_vrel       (ovl_vrel),
+    .core_y192       (ovl_y192),
+    .core_y_in       (ovl_y_in),
     .core_crt_240p   (ovl_crt_240p),
     .core_ce_pix     (rr_ce_pix),
     .core_vblank     (rr_vblank),

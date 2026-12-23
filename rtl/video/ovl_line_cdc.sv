@@ -37,6 +37,8 @@ module ovl_line_cdc (
     output reg  [15:0] core_sy,             // 0..239 shared Daphne overlay Y
     output reg  [15:0] core_sy_nx,          // next line's 0..239 Y (for hblank tile/sprite prefetch)
     output reg  [15:0] core_vrel,           // 0..479 (or 0..239 in 240p) line index
+    output reg  [15:0] core_y192,           // Cliff Hanger's row: core_vrel scaled to 0..191 (x 205/256 in 240p, x 205/512 in 480)
+    output reg         core_y_in,           // core_vrel is inside the picture
     output reg         core_crt_240p,       // 1 in 240p mode
     output reg         core_ce_pix,         // 1-cycle pixel strobe in CLK_CORE
     output wire        core_vblank,         // synced vblank level in CLK_CORE
@@ -206,6 +208,7 @@ module ovl_line_cdc (
     wire [18:0] sx_mul = core_hraw * 16'd5;
     assign core_sx = sx_mul[18:3];
 
+    wire [23:0] y205 = {12'd0, dot_req_y} * 24'd205;      // stable long before the kick, so it costs the line nothing
     reg        sweep_run;
     reg [1:0]  ce_div;
 
@@ -219,6 +222,8 @@ module ovl_line_cdc (
             core_sy       <= 16'd0;
             core_sy_nx    <= 16'd0;
             core_vrel     <= 16'd0;
+            core_y192     <= 16'd0;
+            core_y_in     <= 1'b1;
             core_crt_240p <= 1'b0;
             core_wr_bank  <= 1'b1;
             core_wr_x     <= 9'd0;
@@ -226,6 +231,8 @@ module ovl_line_cdc (
             // Latch line parameters (stable since dot_req_tgl flipped simultaneously in dot_clk)
             core_wr_bank  <= ~dot_disp_bank;
             core_vrel     <= {4'd0, dot_req_y};
+            core_y192     <= dot_req_p240 ? y205[23:8] : {1'b0, y205[23:9]};
+            core_y_in     <= dot_req_y < (dot_req_p240 ? 12'd240 : 12'd480);
             core_crt_240p <= dot_req_p240;
             core_sy       <= dot_req_p240 ? {4'd0, dot_req_y}    : {5'd0, dot_req_y[11:1]};
             core_sy_nx    <= dot_req_p240 ? {4'd0, dot_req_y_nx} : {5'd0, dot_req_y_nx[11:1]};

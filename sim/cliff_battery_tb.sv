@@ -13,7 +13,7 @@ module cliff_battery_tb;
     CliffHanger #(.CLK_HZ(HZ)) dut (.reset(reset), .clk_sys(clk), .p1(8'd0), .cab(4'd0), .dsw(40'd0), .sound_l(), .sound_r(), .rom_addr(ra), .rom_data(rq),
         .ioctl_addr(25'd0), .ioctl_data(8'd0), .ioctl_wr(1'b0), .ioctl_index(8'd0), .pause(1'b0), .disc_hold(1'b0), .post_seek_frames(4'd0),
         .disc_2997(1'b1), .is_gtg(1'b0), .disc_side2(1'b0), .ld_search_cmd_o(), .ld_play_end_o(), .ld_frame_o(), .ld_playing_o(), .dbg_led(),
-        .ovl_hpos(16'd600), .ovl_vpos(16'd0), .ovl_hraw(16'd600), .ovl_vrel(16'd0), .ovl_crt(1'b1), .ovl_ce_pix(1'b0), .ovl_color(), .ovl_opaque(),
+        .ovl_hpos(16'd600), .ovl_vpos(16'd0), .ovl_hraw(16'd600), .ovl_y192(16'd0), .ovl_y_in(1'b1), .ovl_ce_pix(1'b0), .ovl_color(), .ovl_opaque(),
         .nv_download(nvd), .nv_wr(nvw), .nv_addr(nva), .nv_din(nvi), .nv_q(nvq), .nv_request(req),
         .z80w_0_i(zi), .z80w_0_o(zo), .ldp_0_i(li), .ldp_0_o('0), .ram0_i(ri), .ram0_o(ro), .ram1_i(vi), .ram1_o(vo));
     T80s #(.Mode(0), .T2Write(1), .IOWait(1)) zg (.RESET_n(reset), .CLK(clk), .CEN(zi.ce), .WAIT_n(zi.wait_n),

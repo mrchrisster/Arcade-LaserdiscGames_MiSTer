@@ -210,6 +210,9 @@ module ovl_align_tb;
         .dsw              (16'd0),
         .sound_l          (),
         .sound_r          (),
+        .disc_gain        (),
+        .spr_eng_A        (11'd0),
+        .spx              (8'd0),       // no sprites
         .rom_addr         (),
         .rom_data         (8'h00),
         .chr_rom_a        (as_chr_a),

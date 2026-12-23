@@ -56,8 +56,8 @@ module CliffHanger
     input         [15:0] ovl_hpos,     // raster position, core's active area
     input         [15:0] ovl_vpos,
     input         [15:0] ovl_hraw,     // raw raster column, 0..511 active (DIAG-REVERT-2026-10-16: new)
-    input         [15:0] ovl_vrel,     // raw video-relative raster row: 0..239 (CRT) / 0..479 (film)
-    input                ovl_crt,      // 1 = 240-line CRT raster, 0 = 480-line film raster
+    input         [15:0] ovl_y192,     // the line as a TMS row, 0..191
+    input                ovl_y_in,     // the line is inside the picture
     input                ovl_ce_pix,   // pixel clock enable, samples the result
     output reg     [3:0] ovl_color,    // TMS colour index (0 = transparent)
     output reg           ovl_opaque,   // 1 = draw ovl_color, 0 = show video
@@ -371,7 +371,7 @@ module CliffHanger
 
     // DIAG-REVERT-2026-10-16: original below
     // wire in_ovl = (ovl_hpos < OVL_W) && (ovl_vpos < OVL_H);
-    wire in_ovl = (ovl_hraw < 16'd512) && (ovl_vrel < (ovl_crt ? 16'd240 : 16'd480));   // DIAG
+    wire in_ovl = (ovl_hraw < 16'd512) && ovl_y_in;   // DIAG
 
     // video pixel -> TMS pixel. Horizontal: 256/320 = 0.8 (x205 >> 8) in
     // graphics, 240/320 = 0.75 (x192 >> 8) in text. Vertical: 192/240 = 0.8 both.
@@ -387,9 +387,9 @@ module CliffHanger
     // Text: 512 -> 240 is x15/32 (2 px, every 16th 3). Rows: 240 -> 192 (x205/256) on the CRT
     // raster, 480 -> 192 (x205/512, rows 2 and 3 lines alternately) on the film raster.
     wire [19:0] ovl_x_tx  = ovl_hraw[9:0] * 10'd15;
-    wire [23:0] ovl_y_mul = ovl_vrel * 16'd205;
+    // The row is worked out in ovl_line_cdc (core_y192), registered: here it was the core's slowest path.
     wire [15:0] ovl_x     = gfx2_mode ? {8'd0, ovl_hraw[8:1]} : {6'd0, ovl_x_tx[14:5]};
-    wire [15:0] ovl_y     = ovl_crt ? ovl_y_mul[23:8] : {1'b0, ovl_y_mul[23:9]};
+    wire [15:0] ovl_y     = ovl_y192;
 
     wire [3:0] rnd_color;
     wire       rnd_transparent;

@@ -24,6 +24,7 @@ module mach3_sound
 (
     input                clk,
     input                reset_n,
+    input                pause,           // stops the board's clocks
     input                n1_off,          // Cobra Command conversion: the effects CPU (N1) is not running
     input          [7:0] cmd,             // byte written by the 8088 to 5802
     input                cmd_stb,
@@ -54,7 +55,7 @@ module mach3_sound
     always @(posedge clk) begin
         ce_t <= 1'b0; ce_n <= 1'b0; ce_ay <= 1'b0; ce_250 <= 1'b0;
         if (!reset_n) begin cdiv <= 8'd0; q4 <= 2'd0; end
-        else begin
+        else if (!pause) begin
             cdiv <= (cdiv == CDIV - 8'd1) ? 8'd0 : cdiv + 8'd1;
             if (cdiv == CDIV - 8'd1) begin ce_t <= 1'b1; q4 <= q4 + 2'd1; ce_250 <= &q4; end
             if (cdiv == HALF - 8'd1) ce_n <= 1'b1;
@@ -67,6 +68,7 @@ module mach3_sound
     reg        ce_sp;
     always @(posedge clk)
         if (!reset_n) begin spa <= 13'd0; ce_sp <= 1'b0; end
+        else if (pause) ce_sp <= 1'b0;
         else if (spa >= SPM32[12:0] - 13'd39) begin spa <= spa + 13'd39 - SPM32[12:0]; ce_sp <= 1'b1; end
         else begin spa <= spa + 13'd39; ce_sp <= 1'b0; end
 

@@ -208,11 +208,14 @@ module ldv1000_fw
     wire [16:0] pic_code;
     wire [7:0] vbi_byte;
     reg  [7:0] portsel;
+    // The mechanics see port B one clock late (12.5 ns; the Z80 writes are microseconds apart): timing.
+    reg  [7:0] ppi1_pb_q;
+    always @(posedge clk) ppi1_pb_q <= z80_rst_n ? ppi1_pb : 8'hFF;
     ldv_mech #(.CLK_HZ(CLK_HZ), .PIC_FIELD(PIC_FIELD), .FETCH_LINES(FETCH_LINES), .VBI_LINES(VBI_LINES),
                .FILM_PHASE(FILM_PHASE), .VSYNC_GATE(VSYNC_GATE), .SEEK_FAST(SEEK_FAST)) u_mech (
         .clk(clk), .reset_n(z80_rst_n), .run(run), .film(film), .field_tick(field_tick),
         .last_frame((disc_last_frame != 17'd0) ? disc_last_frame : LAST_FRAME),
-        .ppi0_pa(ppi0_pa), .ppi0_pc(ppi0_pc), .ppi1_pb(ppi1_pb),
+        .ppi0_pa(ppi0_pa), .ppi0_pc(ppi0_pc), .ppi1_pb(ppi1_pb_q),
         .counter(counter), .tracking_open(tracking_open), .vsync(vsync), .vbiready(vbiready),
         .vbi_consume(dec_re && (portsel == 8'd4)), .vbi_byte(vbi_byte),
         .at_min(at_min), .at_max(at_max), .trg_min(trg_min), .trg_max(trg_max),

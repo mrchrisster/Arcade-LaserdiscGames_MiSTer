@@ -32,6 +32,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/gpworld/gpw_sprites.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/gpworld/gpw_spr_mem.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/gpworld/gpw_sound.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/astron/Astron.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/astron/astron_sound.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/roadblaster/RoadBlaster.sv
 set_global_assignment -name VERILOG_FILE rtl/cpu/MC6809/mc6809is.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/badlands/Badlands.sv

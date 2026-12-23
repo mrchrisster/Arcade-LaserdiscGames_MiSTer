@@ -92,7 +92,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Thayer's Quest | 1984 | RDI Video Systems | works; **needs a keyboard and sound**: the game speaks its prompts (press a key, type your name, answer Yes with F1) while the screen still shows "Insert additional tokens" |
 | Cliff Hanger | 1983 | Stern | tested on hardware |
 | M.A.C.H. 3 | 1983 | Mylstar | original arcade program with its complete sound board (effects, music, speech); new; see [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) and [`docs/mach3_disc_error.md`](docs/mach3_disc_error.md) |
-| Astron Belt | 1983 | Sega | original arcade program with ship, shots and explosions; new; its analog sound board is missing, so only the disc's sound plays; see [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md) |
+| Astron Belt | 1983 | Sega | original arcade program with ship, shots and explosions, and its analog sound board rebuilt from the circuit diagram; new; see [`docs/astron_belt_sound_board.md`](docs/astron_belt_sound_board.md) and [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md) |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
 | GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds included (Hypseus samples, see below) |
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |

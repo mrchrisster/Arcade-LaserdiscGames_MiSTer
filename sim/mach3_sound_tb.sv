@@ -4,13 +4,14 @@ module mach3_sound_tb;
     localparam HZ = 16_000_000;                  // fewer clocks per cycle than the core, same 1 MHz bus cycles
     reg clk = 0;  always #31.25 clk = ~clk;
     reg reset = 0;  wire n1off = $test$plusargs("N1OFF");  reg [7:0] cmd = 8'hFF;  reg stb = 0;
+    reg pause = 0;  wire pz = $test$plusargs("PAUSE");       // +PAUSE: stops the board at random moments; nothing it does may change
     reg [7:0] rom [0:16383];  wire [13:0] ra;  reg [7:0] rq;
     chip_pool_pkg::m6502_i_t c0i, c1i;  chip_pool_pkg::m6502_o_t c0o, c1o;  chip_pool_pkg::ay_i_t ai;  chip_pool_pkg::ay_o_t ao;
     chip_pool_pkg::jt49_i_t ji;  chip_pool_pkg::jt49_o_t jo;  chip_pool_pkg::ram_i_t ri;  chip_pool_pkg::ram_o_t ro;
     reg [7:0] ram [0:2047];
     always @(posedge clk) begin rq <= rom[ra]; ro.a_q <= ram[ri.a_addr[10:0]]; if (ri.a_we) ram[ri.a_addr[10:0]] <= ri.a_din; end
     wire signed [15:0] au;
-    mach3_sound #(.CLK_HZ(HZ)) dut (.clk(clk), .reset_n(reset), .n1_off(n1off), .cmd(cmd), .cmd_stb(stb), .rom_addr(ra), .rom_data(rq), .audio(au),
+    mach3_sound #(.CLK_HZ(HZ)) dut (.clk(clk), .reset_n(reset), .pause(pause), .n1_off(n1off), .cmd(cmd), .cmd_stb(stb), .rom_addr(ra), .rom_data(rq), .audio(au),
         .cpu_0_i(c0i), .cpu_0_o(c0o), .cpu_1_i(c1i), .cpu_1_o(c1o), .ay_0_i(ai), .ay_0_o(ao), .jt49_0_i(ji), .jt49_0_o(jo), .ram_i(ri), .ram_o(ro));
     cpu6502 u_t (.clk(clk), .reset_n(c0i.reset_n), .ce(c0i.ce), .irq_n(c0i.irq_n), .nmi_n(c0i.nmi_n), .di(c0i.di), .a(c0o.a), .dout(c0o.dout), .we(c0o.we), .sync(), .dbg());
     cpu6502 u_n (.clk(clk), .reset_n(c1i.reset_n), .ce(c1i.ce), .irq_n(c1i.irq_n), .nmi_n(c1i.nmi_n), .di(c1i.di), .a(c1o.a), .dout(c1o.dout), .we(c1o.we), .sync(), .dbg());
@@ -41,6 +42,10 @@ module mach3_sound_tb;
             5: if (mag(dut.hpo) > ps) ps = mag(dut.hpo); 6: if (mag(dut.hpo) > pd) pd = mag(dut.hpo); endcase
         if (^c0o.a === 1'bx || ^c1o.a === 1'bx) if (reset && n > 2000) begin $display("X on a CPU bus at %0d", n); $finish; end
     end
+    always @(posedge clk) if (pz && lg_on) begin if ($urandom_range(0, 40000) == 0) begin pause <= 1; repeat ($urandom_range(1, 6000)) @(posedge clk); pause <= 0; end end
+    // +SCRIPT: "bus cycle, code" lines from cmds.txt instead of one code. At the end every AY voice has to be silent.
+    integer sf, st, sc, loud = 0, lq = 0;
+    always @(posedge clk) if (lg_on && c0i.ce && bus > lq) loud <= loud + ((ao.a | ao.b | ao.c | jo.a | jo.b | jo.c) != 0);
     task send(input [7:0] c); begin @(posedge clk); cmd <= c; stb <= 1; @(posedge clk); stb <= 0; repeat (HZ/500000) @(posedge clk); end endtask
     initial begin
         if (!$value$plusargs("MS=%d", ms)) ms = 1500; if (!$value$plusargs("CODE=%h", code)) code = 1;
@@ -49,6 +54,11 @@ module mach3_sound_tb;
         repeat (HZ/1000*60) @(posedge clk); send(8'hFF); send(8'h2C); repeat (HZ/1000*40) @(posedge clk);
         n = 0; nh = 0; nk = 0; nsp = 0; nda = 0; ph = 0; pk = 0; ps = 0; pd = 0; $fclose(fd); fd = $fopen("out.raw", "wb");
         lg = $fopen("writes.txt", "w"); send(8'hFF); lg_on = 1; send(code[7:0]);
+        if ($test$plusargs("SCRIPT")) begin
+            sf = $fopen("cmds.txt", "r"); lq = ms * 1000;
+            while ($fscanf(sf, "%d %h", st, sc) == 2) begin while (bus < st) @(posedge clk); while (!c0i.ce) @(posedge clk); send(8'hFF); send(sc[7:0]); end
+            while (bus < ms * 1000 + 200000) @(posedge clk); $display("END script: bus cycles with sound in the last 200 ms: %0d", loud);
+        end else
         repeat (ms) repeat (HZ/1000) @(posedge clk);
         $display("END code %02h H4 %0d K4 %0d speech %0d dac %0d t_nmi %0d n_nmi %0d | peaks H4 %0d K4 %0d speech %0d dac %0d", code[7:0], nh, nk, nsp, nda, ntn, nnm, ph, pk, ps, pd);
         $fclose(fd); $fclose(lg); $finish;

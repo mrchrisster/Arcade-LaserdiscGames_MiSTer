@@ -12,4 +12,4 @@ and explosions are sprites, and those were missing. (The enemy ships are part of
 **Checks.** `sim/run_sega_sprites_sim.py` compares whole pictures, made with the games' real graphics, with Daphne's drawing routine: six
 pictures per game, no wrong pixel. On a MiSTer: ship, steering, shots, the explosion after a hit, "EXTENDED PLAY". GP World was tried again too.
 
-**Missing:** the analog sound board (834-5195). Only the disc's sound plays.
+The analog sound board (834-5195) is described in [`astron_belt_sound_board.md`](astron_belt_sound_board.md).

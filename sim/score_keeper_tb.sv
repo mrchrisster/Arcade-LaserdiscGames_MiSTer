@@ -81,7 +81,8 @@ module score_keeper_tb;
         .RD_n(zo.rd_n), .WR_n(zo.wr_n), .RFSH_n(zo.rfsh_n), .HALT_n(), .BUSAK_n(), .OUT0(1'b0), .A(zo.a), .DI(zi.di), .DO(zo.dout));
     wire [15:0] pc = zo.a;
 `else
-    Mach3 #(.CLK_HZ(HZ)) dut (.core_clk(clk), .reset_n(reset), .in1(8'h11), .in4(8'd0), .dsw(8'd0), .track_h(8'hFF), .track_v(8'hFF),
+    reg pause = 0;
+    Mach3 #(.CLK_HZ(HZ)) dut (.pause(pause), .core_clk(clk), .reset_n(reset), .in1(8'h11), .in4(8'd0), .dsw(8'd0), .track_h(8'hFF), .track_v(8'hFF),
         .ioctl_addr(25'd0), .ioctl_data(8'd0), .ioctl_wr(1'b0), .ioctl_index(8'd0), .rom_addr(ra), .rom_data(rq), .ld_blip(), .ld_cmd_stb(),
         .ld_cmd_byte(), .ld_frame(17'd0), .ld_video_active(1'b1), .ld_overlay_en(), .bg_priority(), .spritebank(), .video_en(), .tgt_addr(),
         .tgt_data(8'd0), .tgt_start(1'b0), .tgt_bank(1'b0), .snd_data(), .snd_stb(), .vram_rd_a(12'd0), .vram_rd_d(), .chram_rd_a(12'd0),
@@ -134,6 +135,20 @@ module score_keeper_tb;
         check(bad == 0, "file read back");
         reset = 0; boot; table_is(0, "new score survives a reset");
         reset = 0; load(5); boot; table_is(1, "damaged file is ignored");           runs("program goes on");
+`ifdef CO
+        begin : pausing                                                             // the program counts at 1202: no step lost or done twice
+            integer n, steps, skips, inp; reg [7:0] last; steps = 0; skips = 0; inp = 0; last = m['h202];
+            fork : w
+                forever begin @(posedge clk); if (ri.a_we && ri.a_addr == 'h202) begin
+                    if (ri.a_din !== last + 8'd1) skips = skips + 1; last = ri.a_din; steps = steps + 1; if (pause) inp = inp + 1; end end
+                begin for (n = 0; n < 400; n = n + 1) begin repeat ($urandom_range(1, 900)) @(posedge clk); pause <= 1; repeat ($urandom_range(1, 900)) @(posedge clk); pause <= 0; end
+                      disable w; end
+            join
+            check(steps > 150 && skips == 0, "400 pauses: the count goes on without a gap"); $display("     %0d steps", steps);
+            pause <= 1; repeat (200) @(posedge clk); moved = 0; repeat (20000) @(posedge clk); check(moved == 0, "stands still while paused");
+            pause <= 0; runs("program goes on");
+        end
+`endif
         $display("END errors %0d, longest hold %0d clocks", errs, hmax); $finish;
     end
 endmodule

@@ -84,6 +84,7 @@ module Mach3
     output               pal_we,          // palette is WRITE-ONLY to the CPU
     output         [4:0] pal_wa,
     output         [7:0] pal_wd,
+    input                pause,           // stops the 8088 together with the disc player
     input                vblank,          // from the renderer, rising edge = NMI
 
     // ---- telemetry ----
@@ -139,7 +140,7 @@ module Mach3
     // VBLANK is the only interrupt source on this board and it drives NMI, not
     // INTR. DL2 ties this input low, so it is exercised here for the first time.
     reg  vblank_q;
-    wire nmi_pulse = vblank & ~vblank_q;
+    wire nmi_pulse = vblank & ~vblank_q & ~pause;    // no fields, no watchdog while paused
     always @(posedge core_clk) vblank_q <= vblank;
 
     // DIAG-REVERT-2026-10-16: 10-15 scaling disabled below -- 10-14 rbf boots, later black (HW).
@@ -518,8 +519,8 @@ module Mach3
         if (!reset_n) begin
             req_rdata <= 8'hFF; mem_wait <= 1'b0;
         end else begin
-            if (!req || sk_hold) mem_wait <= 1'b0;
-            if (req && !req_ack && !sk_hold) begin
+            if (!req || sk_hold || pause) mem_wait <= 1'b0;
+            if (req && !req_ack && !sk_hold && !pause) begin   // paused: the 8088 waits for its memory
                 if (in_io && is_memrd) begin
                     req_rdata <= io_rdata;
                     req_ack   <= 1'b1;

@@ -23,6 +23,7 @@ def main():
         os.path.join(ROOT, "rtl", "superdon", "sdq_hiscore.sv"),
         os.path.join(ROOT, "rtl", "superdon", "SuperDon.sv"),
         os.path.join(ROOT, "rtl", "boards", "astron", "Astron.sv"),
+        os.path.join(ROOT, "rtl", "boards", "astron", "astron_sound.sv"),
         os.path.join(ROOT, "rtl", "mach3", "mach3_video.sv"),
         os.path.join(SIM_DIR, "ovl_align_tb.sv"),
     ]

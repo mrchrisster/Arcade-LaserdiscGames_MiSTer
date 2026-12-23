@@ -42,9 +42,17 @@ The M.A.C.H. 3 board's 256-pixel overlay was sampled through the 320-pixel overl
 fourth pixel came out twice as wide and small letters looked uneven. The overlay now uses the 512-column raster directly:
 every game pixel is exactly two columns wide.
 
-## Open: mission 2 shown before the end of the game
+## Mission 2 shown after dying in mission 1: pausing
 
-Seen once (build 20261222h): after the mission 1 death scene the disc ran on into mission 2 (from about frame 9708)
-although mission 1 was not passed. The last mission 1 death scene ends at about frame 9691 and mission 2's pictures
-start right behind it, so the disc was not stopped or moved in time. The cause is not known. Next time: trace the
-player commands (register 5805), the frame number the program reads, and the disc's state.
+Seen on 2026-12-22 and traced on 2026-12-23. The core was paused (menu open or pause button) during the mission 1 death
+scene. The disc player stopped at frame 9609, but the board's 8088 and its sound processors had no pause input and ran on.
+The game sent "stop", "search" and "play" to a player that was standing still and ignored them. After the pause the disc
+played on from the death scene into mission 2 (up to frame 10526), until the game's next command.
+
+M.A.C.H. 3, Us vs Them and Cobra Command share this board; all other boards already stopped. Now `Mach3.sv` holds the 8088
+at its next memory access and drops the fields (NMI, watchdog) while paused, and `mach3_sound.sv` stops its clocks.
+Checks: `sim/run_score_keeper_sim.py --co` (400 random pauses, no step of the program lost or repeated) and
+`sim/mach3_sound_tb.sv` with `+PAUSE`.
+
+On hardware (20261223b): seven minutes of Cobra Command with the menu opened 27 times at random moments. The disc never
+passed frame 7882, and a pause in the middle of the game's search command went on at the next step 6.6 seconds later.
