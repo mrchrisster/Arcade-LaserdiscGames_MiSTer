@@ -1053,6 +1053,10 @@ void singe_main(const struct singe_hal *hal)
                 n_caught++;
             }
             caught_up += (uint32_t)(f - last_frame - 1);
+            /* A catch-up update that jumped the disc: f is from before the jump. Passing it on made
+             * the script see the old picture number once more (Ninja Hayate: clip end 39575 after
+             * the jump back to 2022, far past the first move, so every retry was an instant death). */
+            if (disc_cmds != last_cmds) f = (int32_t)H->disc_frame();
         }
         /* The rest of this pass (input and the update) sees frame f, and the next pass catches
          * up from f + 1. discGetFrame used to read the counter live here and last_frame was read

@@ -314,3 +314,18 @@ quits at once. Enter and Space are not handled.
   5. Run M4 to completion.
   6. Decide the Thayer's Quest frame-file handling in the setup tooling.
   7. The Dragon's Lair stop-tail revert is still on hold, awaiting a decision.
+
+## Singe: instant death on every retry (2026-12-22)
+
+**Seen.** Ninja Hayate, level 2: every retry died at once. Trace: search to 2022, then the search to the death clip 0.15 s later, four times in
+a row, each with `singe: disc went back 37553 frames while playing (39575 -> 2022)` in the engine log.
+
+**Cause.** The engine reads the disc frame at the start of a pass, runs catch-up updates for missed frames, then the normal update with
+that frame. When a catch-up update itself jumped the disc, the normal update still got the frame from before the jump. The script saw
+39575, past the end of its first move, and counted it as missed.
+
+**Fix.** `fw/singe/singe_engine.c` reads the frame again after a catch-up update that issued a disc command. Reproduced and checked with
+the PC harness and the game's own scripts (`SKIP=2` and `SKIP=3`): the old engine died at once 1 and 2 times, the new one never; without skipped
+frames both logs are the same. On hardware the retries now last the whole move window (1.4 s) and the move is accepted.
+
+The engine is inside every Singe `.tar` (`singe/engine.bin`), so each game needs the new `singe_engine.bin`.
