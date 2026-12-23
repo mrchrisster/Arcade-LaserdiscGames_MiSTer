@@ -90,6 +90,10 @@ set_multicycle_path -from [get_keepers {emu:emu|T80s:*|T80:u0|*}] -to [get_keepe
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|ovl_line_cdc:u_ovl_cdc|core_hraw*}] -setup 2
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|ovl_line_cdc:u_ovl_cdc|core_hraw*}] -hold 1
 
+# Super Don pixel output: the line number steps together with core_hraw = 0, whose first pixel is stored 4 clocks later
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|ovl_line_cdc:u_ovl_cdc|core_sy[*]}] -to [get_keepers -nowarn {emu:emu|SuperDon:sdq_inst|pix_q[*] emu:emu|SuperDon:sdq_inst|dpram_dc:u_prom|*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|ovl_line_cdc:u_ovl_cdc|core_sy[*]}] -to [get_keepers -nowarn {emu:emu|SuperDon:sdq_inst|pix_q[*] emu:emu|SuperDon:sdq_inst|dpram_dc:u_prom|*}] -hold 1
+
 # Boot-only SDRAM phase calibration sweep (t_cur/t_first written once per sweep step, read in S_PICK)
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|dl2_sdram:dl2_ram|sdram_phase_cal:phase_cal|t_*}] -to [get_keepers -nowarn {emu:emu|dl2_sdram:dl2_ram|sdram_phase_cal:phase_cal|tgt*}] -setup 2
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|dl2_sdram:dl2_ram|sdram_phase_cal:phase_cal|t_*}] -to [get_keepers -nowarn {emu:emu|dl2_sdram:dl2_ram|sdram_phase_cal:phase_cal|tgt*}] -hold 1

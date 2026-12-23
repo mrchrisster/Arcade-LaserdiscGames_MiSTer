@@ -1,0 +1,62 @@
+<misterromdescription>
+    <name>Esh's Aurunmilla</name>
+    <region>World</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version></version>
+    <alternative></alternative>
+    <platform></platform>
+    <series></series>
+    <year>1984</year>
+    <manufacturer>Funai / Gakken</manufacturer>
+    <category>LaserDisc</category>
+
+    <setname same_dir="1">esh</setname>
+    <parent>esh</parent>
+    <mameversion>0270</mameversion>
+    <rbf>LaserdiscGames</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>2</players>
+    <joystick></joystick>
+    <special_controls></special_controls>
+    <num_buttons>1</num_buttons>
+    <buttons names="Action,Action 2,-,Test Menu,Coin,Start 1P,Start 2P,Pause" default="A,B,X,Y,Select,Start,R,L"/>
+
+    <!-- Coinage, lives, level and sound are set in the game's own menu: hold Test Menu for two seconds.
+         They and the scores are kept in a save file, written when the OSD is opened.
+         Stage 7: the program has a wrong frame number, so its "game over" clip never plays; Fixed puts it right. -->
+    <switches default="00,00">
+        <dip bits="0" name="Stage 7 Game Over" ids="Fixed,Original"/>
+    </switches>
+
+    <!-- GAME-ID byte 0: 0F = Esh's Aurunmilla. -->
+    <rom index="1">
+        <part>0F 00</part>
+    </rom>
+    <nvram index="4" size="1024"/>
+
+    <!-- Index 0, packed to match rtl/boards/esh/EshsAurunmilla.sv:
+         0x00000 program 0000-3FFF, 0x0E000 tile planes A, B, C (4K each), 0x11000 colour PROM (512 bytes). -->
+    <rom index="0" md5="none" zip="esh.zip">
+        <part crc="114c912b" name="is1.h8"/>
+        <part crc="0e3b6e62" name="is2.f8"/>
+        <part repeat="0xA000">FF</part>
+        <part crc="a04736d8" name="a.m3"/>
+        <part crc="9366dde7" name="b.l3"/>
+        <part crc="a936ef01" name="c.k3"/>
+        <part crc="1e9f795f" name="rgb.j1"/>
+    </rom>
+
+    <!-- Index 5: Pioneer LD-V1000 player firmware (the player's own Z80 ROM). Without it the core uses its built-in model. -->
+    <rom index="5" md5="none" zip="ldv1000.zip">
+        <part crc="31ec4687" name="z03_1001_vyw-053_v1-0.bin"/>
+    </rom>
+
+    <remark>Esh's Aurunmilla (Funai / Gakken) - Pioneer LD-V1000 - Z80</remark>
+    <mratimestamp>20261222000000</mratimestamp>
+</misterromdescription>

@@ -34,6 +34,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/astron/Astron.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/roadblaster/RoadBlaster.sv
 set_global_assignment -name VERILOG_FILE rtl/cpu/MC6809/mc6809is.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/badlands/Badlands.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/esh/EshsAurunmilla.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cpu/cpu6502.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mach3/Mach3.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mach3/mach3_video.sv
