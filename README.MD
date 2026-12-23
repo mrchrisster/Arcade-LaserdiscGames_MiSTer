@@ -98,11 +98,11 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |
 | Badlands | 1984 | Konami | original arcade program; new, see [`docs/badlands_board.md`](docs/badlands_board.md) |
 | Esh's Aurunmilla | 1984 | Funai / Gakken | original arcade program; new, see [`docs/eshs_aurunmilla_board.md`](docs/eshs_aurunmilla_board.md) |
+| Us vs Them | 1984 | Mylstar | original arcade program with its complete sound board; new; see [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) |
 | Cobra Command | 1984 | Data East | original arcade program (M.A.C.H. 3 hardware version) with its sound board; new, later missions untested; OSD option to swap up and down; see [`docs/cobra_command_8088_divide.md`](docs/cobra_command_8088_divide.md) |
 
-Not finished yet; their launchers are in [`releases/Not Working`](releases/Not%20Working):
+Not finished yet; its launcher is in [`releases/Not Working`](releases/Not%20Working):
 
-- **Us vs Them** (Mylstar) runs on the same board as M.A.C.H. 3, with the complete sound board, but has not been tested on hardware yet. See [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md).
 - **Goal To Go** (Stern) is in the core but does not work yet.
 
 ### High scores
