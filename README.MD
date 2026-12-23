@@ -96,8 +96,9 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |
 | Badlands | 1984 | Konami | original arcade program; new, see [`docs/badlands_board.md`](docs/badlands_board.md) |
 | Esh's Aurunmilla | 1984 | Funai / Gakken | original arcade program; new, see [`docs/eshs_aurunmilla_board.md`](docs/eshs_aurunmilla_board.md) |
+| Cobra Command | 1984 | Data East | original arcade program (M.A.C.H. 3 hardware version); new, no sound effects yet (the disc's own sound plays), later missions untested, see [`docs/cobra_command_8088_divide.md`](docs/cobra_command_8088_divide.md) |
 
-Boards for Astron Belt, Cobra Command, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
+Boards for Astron Belt, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
 
 ### GP World
 
@@ -209,6 +210,7 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Road Blaster | `rblaster.zip` (MAME) or `roadblaster.zip` (Daphne) |
 | Badlands | `konblands.zip` (or Daphne's `badlands.zip`), `ldv1000.zip`. MAME's own `badlands.zip` is a different game, Atari's 1989 racer |
 | Esh's Aurunmilla | `esh.zip`, `ldv1000.zip` |
+| Cobra Command | `cobra.zip` (MAME merged set, it must include the M.A.C.H. 3 version's `bh..` files) |
 
 ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player. GP World always uses the built-in model: at boot it sends the player a command the real firmware never takes, and would stop before its coin check. Its launcher says so (`<rom index="1">` byte 2 = `04`), and `laserdisc_setup.sh` writes it into every GP World launcher, so the OSD **LD-V1000 Player** option can stay on Firmware for the other games.
 
@@ -290,6 +292,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Road Blaster | Turbo | Brake | | | 1 Player Start | 2 Player Start | Pause |
 | Badlands | Shoot | Shoot | | Service | Start | Start, skipping the opening dialogue | Pause |
 | Esh's Aurunmilla | Action | Action | | Test menu | 1 Player Start | 2 Player Start | Pause |
+| Cobra Command | Gun | Missile | | | 1 Player Start | 2 Player Start | Pause |
 
 The D-Pad or joystick moves. On a keyboard, Road Blaster uses the arrow keys, Ctrl (turbo), Left Shift (brake), 5 (coin) and 1 (start). Thayer's Quest is played with a **USB keyboard**: the real machine has a full keypad, and the four pad buttons above only cover the numbered choice keys. Keep the sound on: the game asks its questions by voice. After coins, wait for "Press any key to continue", type your name a letter at a time and press Enter, then answer Yes with **F1** (No is **F10**). Keys pressed while it is speaking are ignored.
 

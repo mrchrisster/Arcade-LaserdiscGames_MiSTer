@@ -592,7 +592,9 @@ else
 		idiv_opcode <= 'h0;
 	  end
   
-  	if ( (eu_rom_address=='h0E54) || (eu_rom_address=='h0ED0) )
+  	// 0E55, not 0E54: DIV8 jumps from 0E53, so the address passes 0E54 for one clock and marked an
+	// unsigned divide as signed (false divide error for quotients of 80h and up).
+	if ( (eu_rom_address=='h0E55) || (eu_rom_address=='h0ED0) )
 	  begin
 	    idiv_opcode <= 'h1;
 	  end

@@ -1,6 +1,7 @@
 // MCL86 EU microcode, 4096 x 32-bit.
 // Converted verbatim from Core/MCL86_Microcode_Xilinx_Version_4.coe (newest of the
 // three supplied images). Xilinx .coe is not readable by Quartus; this is $readmemh form.
+// 2026-12-22: 0F11-0F13 patched (divide error pushed the wrong IP after a [BP+x] or prefixed operand); see Core/Microcode_MCL86.txt.
 00000000
 00000000
 00000000
@@ -3858,9 +3859,9 @@
 00000000
 00000000
 59ff0000
+4ddfbfff
+488f1fff
 1000055c
-00000000
-00000000
 00000000
 00000000
 00000000
