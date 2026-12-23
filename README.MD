@@ -132,6 +132,8 @@ The samples are Hypseus Singe's, by DirtBagXon, under the GPL-3 (see [`NOTICE.tx
 
 The original program steers like an aircraft: pull down to go up. To make down go down, set **Up/Down** in the OSD to Swapped. It only affects Cobra Command.
 
+**Some targets can only be destroyed with a missile.** The first is the car on the cliff in mission 2: the gun would need 240 hits, and it shoots back in under a second. Put the sight inside the target box, then press Missile once. Missiles do not steer themselves, and only one can fly at a time, so firing too early usually costs the life.
+
 **Singe games (American Laser Games), in progress:** Mad Dog McCree, Mad Dog II, Crime Patrol, Crime Patrol 2: Drug Wars, The Last Bounty Hunter, Space Pirates and Who Shot Johnny Rock? run from their Daphne Singe sets. See [Singe games](#singe-games-american-laser-games) for setup, controls and status.
 
 ---
