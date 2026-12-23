@@ -306,19 +306,23 @@ module SuperDon
     // The CRTC table the ROM writes from $0200 sets R1=32 columns and R6=28 rows,
     // so the DISPLAYED picture is 256x224, not 256x256: 256 is the frame total
     // including blanking (R4/R5), and VRAM rows 28..31 are never scanned out.
-    // Both axes are therefore a stretch onto the shared 320x240 overlay space,
-    // so no source row or column is ever dropped.
+    // Placement measured on photos of a real cabinet against the same film frame
+    // (docs/sdq_text_position.md): one source row per picture line, first row on line
+    // 15 of 240, and 5 of 512 columns to the right. It used to be stretched to 240 lines.
+    localparam [15:0] OVL_X0 = 16'd5, OVL_Y0 = 16'd15;
     // Columns from the raw 512-px raster (2 px each); in hblank, prefetch the next line's first cell.
-    wire        h_act  = (ovl_hraw < 16'd512);
-    wire  [7:0] src_x  = ovl_hraw[8:1];
-    wire [23:0] sy_mul = ovl_vpos  * 16'd239;  // 240 -> 224 rows
-    wire [23:0] sn_mul = ovl_vnext * 16'd239;
-    wire  [7:0] src_y  = sy_mul[15:8];
-    wire  [7:0] src_yn = sn_mul[15:8];
-    wire        in_win = h_act && (sy_mul[23:16] == 8'd0);
+    wire        h_scan = (ovl_hraw < 16'd512);
+    wire        h_act  = h_scan && (ovl_hraw >= OVL_X0);
+    wire  [8:0] hrel   = ovl_hraw[8:0] - OVL_X0[8:0];
+    wire  [7:0] src_x  = hrel[8:1];
+    wire [15:0] vrel   = ovl_vpos  - OVL_Y0;
+    wire [15:0] vrel_n = ovl_vnext - OVL_Y0;
+    wire  [7:0] src_y  = vrel[7:0];
+    wire  [7:0] src_yn = vrel_n[7:0];
+    wire        in_win = h_act && (vrel < 16'd224);   // above the first row vrel wraps to a large value
     wire  [4:0] cell_nx = ovl_flip ? (src_x[7:3] - 5'd1) : (src_x[7:3] + 5'd1);
     wire  [4:0] pf_tgt  = h_act ? cell_nx : (ovl_flip ? 5'd31 : 5'd0);
-    wire  [7:0] pf_ytgt = h_act ? src_y   : src_yn;
+    wire  [7:0] pf_ytgt = h_scan ? src_y  : src_yn;
 
     reg  [3:0]  fs;
     reg  [7:0]  pf_code;

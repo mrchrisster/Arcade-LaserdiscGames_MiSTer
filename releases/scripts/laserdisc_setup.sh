@@ -33,7 +33,7 @@ GAMES = [
     ("cliffhgr", "Cliff Hanger",                 [r"cliff", r"^ch\d", r"^ch$"]),
     ("superdq",  "Super Don Quix-ote",           [r"superd", r"^sdq", r"quix"]),
     ("mach3",    "M.A.C.H. 3",                   [r"mach ?3", r"^m\.a\.c\.h"]),
-    ("cobram3",  "Cobra Command (M.A.C.H. 3 Hardware)", [r"cobra"]),
+    ("cobram3",  "Cobra Command", [r"cobra"]),
     ("usvsthem", "Us Vs Them",                   [r"^uvt", r"us ?vs?\.? ?them"]),
     ("gpworld",  "GP World",                     [r"gp ?world", r"^gpw"]),
     ("astronp",  "Astron Belt",                  [r"astron"]),
