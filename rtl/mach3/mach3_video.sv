@@ -58,7 +58,7 @@ module mach3_video
     input          [7:0] spram_rd_d,
 
     // ---- overlay bus ----
-    input         [15:0] ovl_hpos,
+    input         [15:0] ovl_hraw,       // 512-wide raster column
     input         [15:0] ovl_vpos,
     input                ovl_ce_pix,
     output reg    [23:0] ovl_rgb,
@@ -99,14 +99,14 @@ module mach3_video
     endfunction
 
     //--------------------------------------------------- raster mapping ------
-    // The overlay bus is 320 wide; this picture is 256.  Vertical is 1:1.
-    wire [23:0] sx_mul = ovl_hpos * 16'd205;      // 320 -> 256
-    wire  [7:0] sx     = sx_mul[15:8];
+    // 256 pixels on the 512-wide raster column: two columns each. The 320-wide overlay position made every fourth
+    // pixel twice as wide as the others, which spoiled the letters. Vertical is 1:1.
+    wire  [7:0] sx     = ovl_hraw[8:1];
     wire  [7:0] sy     = ovl_vpos[7:0];
     // DIAG-REVERT-2026-10-16: original below -- no horizontal gate, so the hblank pixel (ovl_hpos 396
     // -> sx wraps to 61) is still opaque when the compositor shows it at x=0 (overlay lags rr by 1 px).
     // wire        in_win = (ovl_vpos < 16'd240);
-    wire        in_win = (ovl_vpos < 16'd240) && (ovl_hpos < 16'd320);   // DIAG: active columns only
+    wire        in_win = (ovl_vpos < 16'd240) && (ovl_hraw < 16'd512);   // DIAG: active columns only
 
     //--------------------------------------------------- background ----------
     // Addresses are driven straight from the overlay position; both reads settle

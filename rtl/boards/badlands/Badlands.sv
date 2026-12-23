@@ -57,6 +57,13 @@ module Badlands
 
     output               dbg_led,      // solid once the program has written its control latch
 
+    // ---- high-score file (config/nvram), see rtl/score_keeper.sv ----
+    input                nv_download, nv_wr,
+    input          [9:0] nv_addr,
+    input          [7:0] nv_din,
+    output         [7:0] nv_q,
+    output               nv_request,
+
     // ---- shared chip pool (Arcade-LaserdiscGames.sv) ----
     output chip_pool_pkg::ldp_i_t     ldp_0_i,
     input  chip_pool_pkg::ldp_o_t     ldp_0_o,
@@ -72,7 +79,8 @@ module Badlands
     // falling at the end. Everything the CPU sees or drives is registered at fixed counts, so its own long
     // paths have at least 6 clocks (multicycle in sys/sys_top.sdc).
     localparam [31:0] QUARTER = CLK_HZ / CPU_HZ * 32'd3 / 32'd4;
-    wire       frozen = pause | (disc_hold & ldp_0_o.ldv_fw);   // freeze with the firmware player
+    wire       sk_hold;                                         // score_keeper is copying
+    wire       frozen = pause | sk_hold | (disc_hold & ldp_0_o.ldv_fw);   // freeze with the firmware player
     reg [31:0] acc;
     reg  [6:0] ph;
     reg        e_fall, q_fall;
@@ -114,8 +122,25 @@ module Badlands
     wire cs_v   = (a[15:11] == 5'b01000);
     wire cs_r   = (a[15:11] == 5'b01001);
     assign ram0_i.a_addr = {3'd0, a[10:0]};  assign ram0_i.a_we = wr & cs_v;  assign ram0_i.a_din = dq;
-    assign ram1_i.a_addr = {4'd0, a[9:0]};   assign ram1_i.a_we = wr & cs_r;  assign ram1_i.a_din = dq;
-    assign ram1_i.b_addr = 14'd0;
+    wire        sk_own, sk_we;
+    wire [13:0] sk_addr, sk_raddr;
+    wire  [7:0] sk_din;
+    // Sixteen ranks: 4920-499F, score (3), name (3) and rank (2) each. The loop that copies the defaults ends at E9E6;
+    // the program restarts, clears its RAM and copies them again by itself when the player does not answer in time.
+    reg  sk_last;
+    always @(posedge clk_sys)
+        if (!reset) sk_last <= 1'b0;
+        else if (wr && cs_r) sk_last <= (a[9:0] == 10'h19F);
+    wire sk_trap  = sk_last & rw & (a == 16'hE9E6);
+    wire sk_touch = wr & cs_r & (a[9:0] >= 10'h120) & (a[9:0] < 10'h1A0);
+    assign ram1_i.a_addr = sk_own ? sk_addr : {4'd0, a[9:0]};  assign ram1_i.a_we = sk_own ? sk_we : wr & cs_r;
+    assign ram1_i.a_din  = sk_own ? sk_din : dq;               assign ram1_i.b_addr = sk_raddr;
+    assign nv_q = ram1_o.b_q;
+    score_keeper #(.N(10'd128), .ID(8'h13), .WORK(14'h0120), .QUIET(CLK_HZ[27:0])) u_scores (
+        .clk(clk_sys), .run(reset), .en(1'b1), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
+        .own(sk_own), .addr(sk_addr), .we(sk_we), .din(sk_din), .q(ram1_o.a_q),
+        .nv_download(nv_download), .nv_wr(nv_wr), .nv_addr(nv_addr), .nv_din(nv_din), .nv_raddr(sk_raddr), .request(nv_request)
+    );
 
     reg [7:0] ld_in, io_q;
     always @(posedge clk_sys) begin

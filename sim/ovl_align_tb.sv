@@ -282,7 +282,7 @@ module ovl_align_tb;
         .vram_rd_d   (m3_vram_q),
         .spram_rd_a  (),
         .spram_rd_d  (8'h00),
-        .ovl_hpos    (core_sx),
+        .ovl_hraw    (core_hraw),
         .ovl_vpos    (core_sy),
         .ovl_ce_pix  (core_ce_pix),
         .ovl_rgb     (m3_ovl_rgb),
@@ -323,7 +323,6 @@ module ovl_align_tb;
 
     // Monitor ovl_line_cdc's exact capture strobe (core_wr_en & core_wr_x)
     reg [7:0] sx, sd_sy, sd_code, as_sy, as_code;
-    reg [23:0] m3_sx_mul;
     reg [7:0]  m3_sx, m3_code, m3_byte;
     reg [3:0]  m3_pen;
     reg        exp_m3_op;
@@ -381,9 +380,8 @@ module ovl_align_tb;
                 fail_ast = fail_ast + 1;
             end
 
-            // --- mach3_video expected pixel (uses core_sx = wr_x * 5 / 8, then m3_sx = core_sx * 205 / 256) ---
-            m3_sx_mul = ((u_cdc_sdq.core_wr_x * 16'd5) >> 3) * 16'd205;
-            m3_sx     = m3_sx_mul[15:8];
+            // --- mach3_video expected pixel (two raster columns per game pixel) ---
+            m3_sx     = u_cdc_sdq.core_wr_x[8:1];
             m3_code   = m3_vram[{core_sy[7:3], m3_sx[7:3]}];
             m3_byte   = m3_chr_rom[{m3_code, core_sy[2:0], m3_sx[2:1]}];
             m3_pen    = m3_sx[0] ? m3_byte[3:0] : m3_byte[7:4];

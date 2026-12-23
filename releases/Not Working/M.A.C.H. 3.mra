@@ -50,6 +50,8 @@
     <rom index="1">
         <part>07 03</part>
     </rom>
+    <!-- high scores, kept in config/nvram. Must come after index 1, which says which game this is. -->
+    <nvram index="4" size="4096"/>
 
     <!-- Index 0, packed to match rtl/mach3/Mach3.sv + mach3_video.sv:
            00000  40K  8088 program        -> CPU 6000-FFFF

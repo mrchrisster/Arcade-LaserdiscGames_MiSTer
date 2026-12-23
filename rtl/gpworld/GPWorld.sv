@@ -46,10 +46,11 @@ module GPWorld
     input          [7:0] chr_rom_q,
 
     // ---- sprite graphics (DDR, see gpw_spr_mem.sv) ----
-    output               spr_rd_req,
-    output        [17:0] spr_rd_addr,
-    input                spr_rd_valid,
-    input         [15:0] spr_rd_data,
+    // The engine itself is shared with Astron Belt: Arcade-LaserdiscGames.sv
+    input         [10:0] spr_eng_A,
+    output         [8:0] spr_x,
+    output signed  [8:0] spr_vofs,
+    input          [7:0] spx,           // {colour, pen}; pen 0 = none
 
     // ---- sound samples (DDR, same port) ----
     output               snd_rd_req,
@@ -80,6 +81,13 @@ module GPWorld
     // Sticky: solid once the CPU writes port 0x01.
     output               dbg_led,
 
+    // ---- high-score file (config/nvram), see rtl/score_keeper.sv ----
+    input                nv_download, nv_wr,
+    input          [9:0] nv_addr,
+    input          [7:0] nv_din,
+    output         [7:0] nv_q,
+    output               nv_request,
+
     // ---- shared chip pool (Arcade-LaserdiscGames.sv) ----
     output chip_pool_pkg::z80w_i_t z80w_0_i,
     input  chip_pool_pkg::z80w_o_t z80w_0_o,
@@ -97,13 +105,14 @@ module GPWorld
     input  chip_pool_pkg::ram_o_t  ram4_o
 );
 
+    wire sk_hold;                                 // score_keeper is copying
     //--------------------------------------------------------- clocking ------
     localparam [5:0] CDIV = CLK_HZ / CPU_HZ;
     reg [5:0] cdiv;
     reg       cpu_ce;
     always @(posedge clk_sys) begin
         if (!reset) begin cdiv <= 6'd0; cpu_ce <= 1'b0; end
-        else if (pause | (disc_hold & ldp_0_o.ldv_fw)) cpu_ce <= 1'b0;   // freeze with the firmware player
+        else if (pause | sk_hold | (disc_hold & ldp_0_o.ldv_fw)) cpu_ce <= 1'b0;   // freeze with the firmware player
         else begin
             cpu_ce <= (cdiv == CDIV - 6'd1);
             cdiv   <= (cdiv == CDIV - 6'd1) ? 6'd0 : cdiv + 6'd1;
@@ -144,16 +153,26 @@ module GPWorld
     assign rom_addr = cpu_A;
 
     // Work RAM: the shared ram0 block.
-    assign ram0_i.a_addr = {1'b0, cpu_A[12:0]};  assign ram0_i.a_we = cs_ram & ~n_wr;
-    assign ram0_i.a_din = cpu_Dout;  assign ram0_i.b_addr = 14'd0;
+    wire        sk_own, sk_we;
+    wire [13:0] sk_addr, sk_raddr;
+    wire  [7:0] sk_din;
+    // Ranking list: F800-FA51, 99 places of score (3) and initials (3). 009C follows the calls that write the defaults.
+    wire sk_trap  = cs_rom & ~n_m1 & ~n_rd & (cpu_A == 16'h009C);
+    wire sk_touch = cs_ram & ~n_wr & (cpu_A >= 16'hF800) & (cpu_A < 16'hFA52);
+    assign ram0_i.a_addr = sk_own ? sk_addr : {1'b0, cpu_A[12:0]};  assign ram0_i.a_we = sk_own ? sk_we : cs_ram & ~n_wr;
+    assign ram0_i.a_din  = sk_own ? sk_din : cpu_Dout;              assign ram0_i.b_addr = sk_raddr;
+    assign nv_q = ram0_o.b_q;
+    score_keeper #(.N(10'd594), .ID(8'h0A), .WORK(14'h1800), .QUIET(CLK_HZ[27:0])) u_scores (
+        .clk(clk_sys), .run(reset), .en(1'b1), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
+        .own(sk_own), .addr(sk_addr), .we(sk_we), .din(sk_din), .q(ram0_o.a_q),
+        .nv_download(nv_download), .nv_wr(nv_wr), .nv_addr(nv_addr), .nv_din(nv_din), .nv_raddr(sk_raddr), .request(nv_request)
+    );
     assign ram_D = ram0_o.a_q;
 
-    wire [10:0] spr_eng_A;
-    wire  [7:0] spr_eng_D;
     // Sprite RAM: the shared ram2 block.
     assign ram2_i.a_addr = {3'd0, cpu_A[10:0]};  assign ram2_i.a_we = cs_spr & ~n_wr;
     assign ram2_i.a_din = cpu_Dout;  assign ram2_i.b_addr = {3'd0, spr_eng_A};
-    assign spr_cpu_D = ram2_o.a_q;  assign spr_eng_D = ram2_o.b_q;
+    assign spr_cpu_D = ram2_o.a_q;
 
     // Colour RAM split by byte lane so the renderer reads a whole 12-bit entry at once.
     wire [9:0] pal_rd_A;
@@ -471,15 +490,7 @@ module GPWorld
     assign pal_rd_A = {2'b00, cur_code[7:2], pix};
 
     //--------------------------------------------------------- sprites -----
-    wire [7:0] spx;                 // {colour, pen}; pen 0 = none
-    gpw_sprites u_sprites (
-        .clk(clk_sys), .reset(reset),
-        .spr_a(spr_eng_A), .spr_q(spr_eng_D),
-        .rd_req(spr_rd_req), .rd_addr(spr_rd_addr),
-        .rd_valid(spr_rd_valid), .rd_data(spr_rd_data),
-        .vpos(ovl_vpos), .v_ofs(SPR_V_OFS), .src_x(src_x),
-        .px(spx)
-    );
+    assign spr_x = src_x;  assign spr_vofs = SPR_V_OFS;
     assign spal_rd_A = {2'b01, spx};
 
     // Daphne gpworld::palette_calculate: R = lo[3:0], G = lo[7:4], B = hi[3:0].

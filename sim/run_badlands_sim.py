@@ -13,7 +13,7 @@ FW = "rtl/ldp/ldv1000_fw/"
 STUB = ["rtl/ldp/ldp_pr7820.sv", "rtl/ldp/ldp_pr8210.sv", "rtl/ldp/ldp_ldp1450.sv", FW + "ldv1000_fw.sv"]
 SV = ["rtl/chip_pool_pkg.sv", "rtl/ldp/ldp_transport.sv", "rtl/ldp/ldp_ldv1000.sv", "rtl/ldp/ldp_top.sv", "rtl/cpu/MC6809/mc6809is.v"] + \
      ["rtl/sound/jt89/hdl/" + f for f in ("jt89.v", "jt89_mixer.v", "jt89_noise.v", "jt89_tone.v", "jt89_vol.v")] + \
-     ["rtl/boards/badlands/Badlands.sv", "sim/badlands_tb.sv"]
+     ["rtl/score_keeper.sv", "rtl/boards/badlands/Badlands.sv", "sim/badlands_tb.sv"]
 ap = argparse.ArgumentParser(); ap.add_argument("--roms", required=True);
 ap.add_argument("--work"); ap.add_argument("--fields", type=int, default=900); ap.add_argument("--coin", type=int, default=200); o = ap.parse_args()
 tmp = Path(o.work or tempfile.mkdtemp()); tmp.mkdir(parents=True, exist_ok=True); R = Path(o.roms)

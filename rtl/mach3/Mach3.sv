@@ -8,7 +8,7 @@
 //  CPU     8088 @ XTAL(15MHz)/3 = 5.0 MHz, flat 64K (map.global_mask(0xffff)).
 //  VIDEO   20MHz/4 dot clock, 318x256 counts, 256x240 active, 16-colour palette.
 //  IRQ     VBLANK -> NMI. No interrupt controller.
-//  SOUND   rev-2 board: 2x M6502 + 2x AY8913 + SP0250 + AD7528 (not yet fitted).
+//  SOUND   rev-2 board: 2x M6502 + 2x AY8913 + SP0250 + AD7528: mach3_sound.sv.
 //
 //  MEMORY MAP
 //    0000-0FFF  RAM, battery-backed (nvram, default all-1)
@@ -90,6 +90,14 @@ module Mach3
     output        [19:0] dbg_addr,
     output         [2:0] dbg_type,
     output               dbg_halt,
+
+    // ---- save file (config/nvram): the battery RAM, or Cobra Command's score table (rtl/score_keeper.sv) ----
+    input                is_cobra,
+    input                nv_download, nv_wr,      // nv_wr: address below 1000
+    input         [11:0] nv_addr,
+    input          [7:0] nv_din,
+    output         [7:0] nv_q,
+    output               nv_request,
 
     // ---- shared chip pool (Arcade-LaserdiscGames.sv) ----
     output chip_pool_pkg::mcl86eu_i_t mcl86eu_0_i,
@@ -238,15 +246,52 @@ module Mach3
     // Mach 3: 40K at CPU 6000-FFFF, loaded from ioctl 0.
     assign rom_addr = a - 16'h6000;
     assign rom_q = rom_data;
+    wire [7:0] bat_q;
     dpram_dc #(.widthad_a(12)) u_nvram (
         .clock_a(core_clk), .address_a(a[11:0]), .q_a(nvram_q),
         .wren_a(req & req_ack & is_memwr & in_nvram), .data_a(req_wdata),
-        .clock_b(core_clk), .address_b(12'd0), .data_b(8'd0), .wren_b(1'b0), .q_b()
+        .clock_b(core_clk), .address_b(nv_addr), .data_b(nv_din), .wren_b(~reset_n & nv_download & nv_wr & ~is_cobra), .q_b(bat_q)
     );
     wire [12:0] ram_a = a[12:0] - 13'h1000;   // 1000-2FFF -> 0000-1FFF
     // Work, sprite, tile and character RAM: the shared ram0 / ram3 / ram1 / ram2 blocks.
-    assign ram0_i.a_addr = {1'b0, ram_a};  assign ram0_i.a_we = req & req_ack & is_memwr & in_ram;
-    assign ram0_i.a_din = req_wdata;  assign ram0_i.b_addr = 14'd0;
+    wire        sk_hold, sk_own, sk_we, sk_request;
+    wire [13:0] sk_addr, sk_raddr;
+    wire  [7:0] sk_din;
+    // Cobra Command does not use the battery RAM for scores. Best five: 1140-1171, a name (8) and a score (2) each, and
+    // the best score at 113A. Its start-up writes the table and then 0188 to 113A, which play never does: only a higher
+    // score than the one there replaces it, and that is 0188 or more.
+    wire cpu_we = req & req_ack & is_memwr;
+    reg  sk_lo;
+    always @(posedge core_clk)
+        if (!reset_n) sk_lo <= 1'b0;
+        else if (cpu_we && a == 16'h113A) sk_lo <= (req_wdata == 8'h88);
+    wire sk_trap  = cpu_we & sk_lo & (a == 16'h113B) & (req_wdata == 8'h01);
+    wire sk_touch = cpu_we & (a >= 16'h1140) & (a < 16'h1172);
+    assign ram0_i.a_addr = sk_own ? sk_addr : {1'b0, ram_a};  assign ram0_i.a_we = sk_own ? sk_we : cpu_we & in_ram;
+    assign ram0_i.a_din  = sk_own ? sk_din : req_wdata;       assign ram0_i.b_addr = sk_raddr;
+    score_keeper #(.N(10'd50), .ID(8'h08), .WORK(14'h0140), .XTRA(1'b1), .XA(14'h013A), .QUIET(CLK_HZ[27:0])) u_scores (
+        .clk(core_clk), .run(reset_n), .en(is_cobra), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
+        .own(sk_own), .addr(sk_addr), .we(sk_we), .din(sk_din), .q(ram0_o.a_q),
+        .nv_download(nv_download), .nv_wr(nv_wr & (nv_addr[11:10] == 2'b00)), .nv_addr(nv_addr[9:0]), .nv_din(nv_din), .nv_raddr(sk_raddr), .request(sk_request)
+    );
+
+    // M.A.C.H. 3 and Us vs Them: ask for a save four seconds after the battery RAM changed. They change some of it all
+    // the time, so this does not wait for it to be quiet.
+    reg  [28:0] bat_t;
+    reg         bat_d, bat_req;
+    always @(posedge core_clk) begin
+        bat_req <= 1'b0;
+        if (!reset_n || is_cobra) begin bat_t <= 29'd0; bat_d <= 1'b0; end
+        else if (!bat_d) begin
+            bat_t <= {CLK_HZ[26:0], 2'b00};
+            if (cpu_we && in_nvram && nvram_q != req_wdata) bat_d <= 1'b1;
+        end else begin
+            bat_t <= bat_t - 29'd1;
+            if (bat_t == 29'd0) begin bat_d <= 1'b0; bat_req <= 1'b1; end
+        end
+    end
+    assign nv_q       = is_cobra ? ram0_o.b_q : bat_q;
+    assign nv_request = is_cobra ? sk_request : bat_req;
     assign ram_q = ram0_o.a_q;
     assign ram3_i.a_addr = {6'd0, a[7:0]};  assign ram3_i.a_we = req & req_ack & is_memwr & in_spr;
     assign ram3_i.a_din = req_wdata;  assign ram3_i.b_addr = {6'd0, spram_rd_a};
@@ -430,17 +475,23 @@ module Mach3
     // least one full field and rewinds the read counter; each 5807 read with the target data
     // selected returns the next byte (bytes 1..0x3FF of the packet, then wrap). A PAUSE command
     // (0x24, first of the pair) past frame 53*44 does the same without a new packet: the
-    // player's break-in-transmission detector resets the buffer.
+    // player's break-in-transmission detector resets the buffer. "Buffer ready" then stays up for as long as the disc is
+    // paused (Daphne: until the next packet), here until the game searches, plays or a packet comes: M.A.C.H. 3 shows
+    // DISC ERROR after 240 fields without it, and its pause after a lost life is longer than that.
     wire       tgt_rd = req & req_ack & is_memrd & in_io & (io_a == 3'd7) & ~ld_select;
     reg  [1:0] tgt_rdy_nmi;
+    reg        tgt_hold;
     reg  [7:0] ld_prev_cmd;
     wire       ld_bot = ld_cmd_wr && (req_wdata == 8'h24) && (ld_prev_cmd != 8'h24) && (ld_frame > 17'd2332);
     always @(posedge core_clk) begin
         if (!reset_n) begin
             tgt_off <= 10'd0; tgt_bank_q <= 1'b0; tgt_ready <= 1'b0; tgt_rdy_nmi <= 2'd0;
-            ld_prev_cmd <= 8'd0;
+            tgt_hold <= 1'b0; ld_prev_cmd <= 8'd0;
         end else begin
             if (ld_cmd_wr) ld_prev_cmd <= req_wdata;
+            if (tgt_start)      tgt_hold <= 1'b0;
+            else if (ld_bot)    tgt_hold <= 1'b1;
+            else if (ld_cmd_wr && (req_wdata[4:0] == 5'h1A || req_wdata[4:0] == 5'h14)) tgt_hold <= 1'b0;
             if (tgt_start | ld_bot) begin
                 if (tgt_start) tgt_bank_q <= tgt_bank;
                 tgt_off     <= 10'd0;
@@ -448,7 +499,7 @@ module Mach3
                 tgt_rdy_nmi <= 2'd2;
             end else begin
                 if (tgt_rd) tgt_off <= (tgt_off == 10'h3FE) ? 10'd0 : tgt_off + 10'd1;
-                if (nmi_pulse && tgt_rdy_nmi != 2'd0) begin
+                if (nmi_pulse && tgt_rdy_nmi != 2'd0 && !tgt_hold) begin
                     tgt_rdy_nmi <= tgt_rdy_nmi - 2'd1;
                     if (tgt_rdy_nmi == 2'd1) tgt_ready <= 1'b0;
                 end
@@ -467,8 +518,8 @@ module Mach3
         if (!reset_n) begin
             req_rdata <= 8'hFF; mem_wait <= 1'b0;
         end else begin
-            if (!req) mem_wait <= 1'b0;
-            if (req && !req_ack) begin
+            if (!req || sk_hold) mem_wait <= 1'b0;
+            if (req && !req_ack && !sk_hold) begin
                 if (in_io && is_memrd) begin
                     req_rdata <= io_rdata;
                     req_ack   <= 1'b1;

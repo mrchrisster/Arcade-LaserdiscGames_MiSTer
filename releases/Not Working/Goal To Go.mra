@@ -71,6 +71,8 @@
     <rom index="1">
         <part>05 03</part>
     </rom>
+    <!-- high scores, kept in config/nvram. Must come after index 1, which says which game this is. -->
+    <nvram index="4" size="2048"/>
 
     <!-- Index 0: Main Z80 program ROMs, 5x 8KB @ 0x0000-0x9FFF (MAME stern/cliffhgr.cpp). -->
     <rom index="0" md5="none" zip="goaltogo.zip">

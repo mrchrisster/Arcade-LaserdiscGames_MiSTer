@@ -1,7 +1,6 @@
 //============================================================================
 // Astron Belt (Sega, 1983) — Pioneer main board 834-5174: Z80 + LD-V1000.
-// Schematic: Useful Information/schematics/AstronBelt.sch.pdf; facts and the
-// Daphne differences are in Claude/astron_schematic_facts.md.
+// Schematic: Useful Information/schematics/AstronBelt.sch.pdf.
 //
 // Memory:  0000-7FFF ROM               8000-BFFF banked ROM (bank = D0 of ANY OUT)
 //          C000-C7FF OBJ (sprite) RAM  C800-CFFF LD-V1000 latches
@@ -16,7 +15,8 @@
 //          command strobe, as GP World times its IRQ.
 // NMI:     LD-V1000 strobe, gated by NMIE (8255 PB6).
 // Video:   32x32 tiles, 2bpp, colour straight from PROM 5279; drawn over the disc
-//          wherever the colour is non-zero. Sprites: not yet (step 2).
+//          wherever the colour is non-zero, tiles over sprites. Sprites: 32 x 16 bytes of
+//          OBJ RAM, 8 bits per pixel into the 12-bit colour RAM (rtl/gpworld/gpw_sprites.sv).
 // Sound:   discrete analog board 834-5195, not implemented (disc audio only).
 //============================================================================
 
@@ -44,6 +44,12 @@ module Astron
     // ---- shared graphics ROM (char generator 5280/5281, 4K) ----
     output        [12:0] chr_rom_a,
     input          [7:0] chr_rom_q,
+
+    // ---- sprite engine (shared with GP World: Arcade-LaserdiscGames.sv) ----
+    input         [10:0] spr_eng_A,
+    output         [8:0] spr_x,
+    output signed  [8:0] spr_vofs,
+    input          [7:0] spx,           // colour RAM entry, 0 = none
 
     // ---- ROM download, for the tile colour PROM ----
     input         [24:0] ioctl_addr,
@@ -155,18 +161,18 @@ module Astron
     assign ram0_i.a_din = cpu_Dout;  assign ram0_i.b_addr = 14'd0;
     assign ram_D = ram0_o.a_q;
 
-    // OBJ RAM: the shared ram2 block; port B is the sprite engine's (step 2).
+    // OBJ RAM: the shared ram2 block; port B is the sprite engine's.
     assign ram2_i.a_addr = {3'd0, cpu_A[10:0]};  assign ram2_i.a_we = cs_obj & ~n_wr;
-    assign ram2_i.a_din = cpu_Dout;  assign ram2_i.b_addr = 14'd0;
+    assign ram2_i.a_din = cpu_Dout;  assign ram2_i.b_addr = {3'd0, spr_eng_A};
     assign obj_cpu_D = ram2_o.a_q;
 
     // Colour RAM, 256 x 12, split by byte lane (even = G/R, odd = B): the shared ram3 / ram4
-    // blocks. Sprites only (step 2).
+    // blocks. Sprites only.
     assign ram3_i.a_addr = {6'd0, cpu_A[8:1]};  assign ram3_i.a_we = cs_col & ~n_wr & ~cpu_A[0];
-    assign ram3_i.a_din = cpu_Dout;  assign ram3_i.b_addr = 14'd0;
+    assign ram3_i.a_din = cpu_Dout;  assign ram3_i.b_addr = {6'd0, spx};
     assign col_lo_cpu_D = ram3_o.a_q;
     assign ram4_i.a_addr = {6'd0, cpu_A[8:1]};  assign ram4_i.a_we = cs_col & ~n_wr &  cpu_A[0];
-    assign ram4_i.a_din = cpu_Dout;  assign ram4_i.b_addr = 14'd0;
+    assign ram4_i.a_din = cpu_Dout;  assign ram4_i.b_addr = {6'd0, spx};
     assign col_hi_cpu_D = ram4_o.a_q;
 
     // FIX RAM (IC69 2016): the shared ram1 block. FIX_MIRROR folds the upper 1K onto the displayed half.
@@ -430,6 +436,13 @@ module Astron
     wire [7:0] t_g = dac({prom_D[5:3], 1'b0});
     wire [7:0] t_b = dac({prom_D[7:6], 2'b00});
 
+    // Sprite colours (Daphne palette_calculate): red = even byte [3:0], green = [7:4], blue = odd byte [3:0].
+    assign spr_x    = {1'b0, src_x};
+    assign spr_vofs = $signed({1'b0, V_OFS});
+    wire [7:0] s_r = dac(ram3_o.b_q[3:0]);
+    wire [7:0] s_g = dac(ram3_o.b_q[7:4]);
+    wire [7:0] s_b = dac(ram4_o.b_q[3:0]);
+
     // Overlay keys over the disc wherever the colour is non-zero (PLY, sheet 6).
     // u_prom (dpram_dc) has 1-cycle registered read latency: pipeline in_win_q
     // to match prom_D and update outputs every clk_sys cycle so they are 100%
@@ -442,8 +455,8 @@ module Astron
             ovl_opaque <= 1'b0;
         end else begin
             in_win_q   <= in_win;
-            ovl_rgb    <= {t_r, t_g, t_b};
-            ovl_opaque <= in_win_q && (prom_D != 8'd0);
+            ovl_rgb    <= (prom_D != 8'd0) ? {t_r, t_g, t_b} : {s_r, s_g, s_b};
+            ovl_opaque <= in_win_q && ((prom_D != 8'd0) || (spx != 8'd0));
         end
     end
 

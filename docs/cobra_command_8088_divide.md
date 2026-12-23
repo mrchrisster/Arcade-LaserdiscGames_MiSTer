@@ -35,3 +35,16 @@ Dragon's Lair II, M.A.C.H. 3 and Us vs Them use the same CPU and get the same fi
 - On hardware (build 20261222f, MiSTer on a 15 kHz CRT): 4.5 minutes of steady firing over several one- and two-player
   games. The cockpit stayed whole in every picture; losing lives, player changes and game over work. Before the fix, the
   cockpit broke up in both runs in which the fire button was used.
+
+## Lettering (fixed 2026-12-22)
+
+The M.A.C.H. 3 board's 256-pixel overlay was sampled through the 320-pixel overlay position (`* 205 / 256`), so every
+fourth pixel came out twice as wide and small letters looked uneven. The overlay now uses the 512-column raster directly:
+every game pixel is exactly two columns wide.
+
+## Open: mission 2 shown before the end of the game
+
+Seen once (build 20261222h): after the mission 1 death scene the disc ran on into mission 2 (from about frame 9708)
+although mission 1 was not passed. The last mission 1 death scene ends at about frame 9691 and mission 2's pictures
+start right behind it, so the disc was not stopped or moved in time. The cause is not known. Next time: trace the
+player commands (register 5805), the frame number the program reads, and the disc's state.

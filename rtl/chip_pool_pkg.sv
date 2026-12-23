@@ -175,6 +175,21 @@ typedef struct packed {
     logic  [7:0] c;
 } jt49_o_t;
 
+// 6502 (cpu6502). ce at least 5 clocks apart
+typedef struct packed {
+    logic        reset_n;
+    logic        ce;
+    logic        irq_n;
+    logic        nmi_n;
+    logic  [7:0] di;
+} m6502_i_t;
+
+typedef struct packed {
+    logic [15:0] a;
+    logic  [7:0] dout;
+    logic        we;
+} m6502_o_t;
+
 // MCL86 8088 execution unit (mcl86_eu_core, TEST_N inactive). The bus unit (biu_max) stays on each board: its timing
 // parameters differ per board. reset_n is on the bus: Dragon's Lair II holds its CPU in reset during the SDRAM phase sweep
 typedef struct packed {

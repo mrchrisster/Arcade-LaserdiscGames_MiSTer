@@ -8,7 +8,7 @@ tmp = Path(o.work or tempfile.mkdtemp()); tmp.mkdir(parents=True, exist_ok=True)
 g = (Path(o.roms) / "badlands.c8").read_bytes(); p = (Path(o.roms) / "badlands.c4").read_bytes(); v = Path(o.vram).read_bytes()[:2048]
 hx = lambda b: "\n".join("%02x" % x for x in b)
 (tmp / "gfx.hex").write_text(hx(g + p)); (tmp / "vram.hex").write_text(hx(v))
-for a in (["vlib.exe", "work"], ["vlog.exe", "-quiet", "-sv", "-suppress", "2388"] + [str(ROOT / f) for f in ("rtl/chip_pool_pkg.sv", "rtl/cpu/MC6809/mc6809is.v", "rtl/boards/badlands/Badlands.sv", "sim/badlands_ovl_tb.sv")],
+for a in (["vlib.exe", "work"], ["vlog.exe", "-quiet", "-sv", "-suppress", "2388"] + [str(ROOT / f) for f in ("rtl/chip_pool_pkg.sv", "rtl/cpu/MC6809/mc6809is.v", "rtl/score_keeper.sv", "rtl/boards/badlands/Badlands.sv", "sim/badlands_ovl_tb.sv")],
           ["vsim.exe", "-c", "-wlf", "x.wlf", "-do", "run -all; quit -f", "badlands_ovl_tb"]):
     r = subprocess.run([str(MS / a[0]), *a[1:]], cwd=tmp, capture_output=True, text=True)
     if r.returncode: sys.exit(r.stdout[-4000:])

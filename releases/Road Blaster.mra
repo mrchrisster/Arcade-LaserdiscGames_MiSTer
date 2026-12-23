@@ -44,6 +44,8 @@
     <rom index="1">
         <part>0D 00 00 01 00</part>
     </rom>
+    <!-- high scores, kept in config/nvram. Must come after index 1, which says which game this is. -->
+    <nvram index="4" size="54"/>
 
     <!-- Index 0, packed to match rtl/boards/roadblaster/RoadBlaster.sv:
          0x00000 main 6502 C000-FFFF, 0x04000 sound 6502 E000-FFFF, 0x0E000 graphics (3 planes of 8K). -->

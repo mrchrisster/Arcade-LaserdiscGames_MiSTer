@@ -63,9 +63,20 @@ module RoadBlaster
 
     output               dbg_led,      // solid once the program has written its video control port
 
+    // ---- high-score file (config/nvram), see rtl/score_keeper.sv ----
+    input                nv_download, nv_wr,
+    input          [9:0] nv_addr,
+    input          [7:0] nv_din,
+    output         [7:0] nv_q,
+    output               nv_request,
+
     // ---- shared chip pool (Arcade-LaserdiscGames.sv) ----
     output chip_pool_pkg::ldp_i_t  ldp_0_i,
     input  chip_pool_pkg::ldp_o_t  ldp_0_o,
+    output chip_pool_pkg::m6502_i_t cpu_0_i,    // main CPU
+    input  chip_pool_pkg::m6502_o_t cpu_0_o,
+    output chip_pool_pkg::m6502_i_t cpu_1_i,    // sound CPU
+    input  chip_pool_pkg::m6502_o_t cpu_1_o,
     output chip_pool_pkg::ay_i_t   ay_0_i,      // AY 1
     input  chip_pool_pkg::ay_o_t   ay_0_o,
     output chip_pool_pkg::jt49_i_t jt49_0_i,    // AY 2
@@ -77,6 +88,7 @@ module RoadBlaster
     output chip_pool_pkg::ram_i_t  ram2_i,      // sound RAM
     input  chip_pool_pkg::ram_o_t  ram2_o
 );
+    wire sk_hold;                                 // score_keeper is copying
     //--------------------------------------------------------- clocking ------
     localparam [31:0] CDIV32 = CLK_HZ / CPU_HZ;
     localparam  [7:0] CDIV   = CDIV32[7:0];
@@ -85,7 +97,7 @@ module RoadBlaster
     always @(posedge clk_sys) begin
         ce_m <= 1'b0; ce_s <= 1'b0; ce_ay <= 1'b0;
         if (!reset) cdiv <= 8'd0;
-        else if (!pause) begin
+        else if (!pause && !sk_hold) begin
             cdiv  <= (cdiv == CDIV - 8'd1) ? 8'd0 : cdiv + 8'd1;
             ce_m  <= (cdiv == CDIV - 8'd1);
             ce_ay <= (cdiv == CDIV - 8'd1);
@@ -94,16 +106,16 @@ module RoadBlaster
     end
 
     //--------------------------------------------------------- CPUs ----------
-    wire [15:0] ma, sa;
-    wire  [7:0] mdo, sdo;
+    wire [15:0] ma = cpu_0_o.a,     sa = cpu_1_o.a;
+    wire  [7:0] mdo = cpu_0_o.dout, sdo = cpu_1_o.dout;
     reg   [7:0] mdi, sdi;
-    wire        mwe, swe;
+    wire        mwe = cpu_0_o.we,   swe = cpu_1_o.we;
     wire        m_irq_n, m_nmi_n, s_irq_n;
     reg         s_nmi_n;
-    cpu6502 u_main (.clk(clk_sys), .reset_n(reset), .ce(ce_m), .irq_n(m_irq_n), .nmi_n(m_nmi_n),
-                    .di(mdi), .a(ma), .dout(mdo), .we(mwe), .sync(), .dbg());
-    cpu6502 u_snd  (.clk(clk_sys), .reset_n(reset), .ce(ce_s), .irq_n(s_irq_n), .nmi_n(s_nmi_n),
-                    .di(sdi), .a(sa), .dout(sdo), .we(swe), .sync(), .dbg());
+    assign cpu_0_i.reset_n = reset;    assign cpu_0_i.ce = ce_m;        assign cpu_0_i.irq_n = m_irq_n;
+    assign cpu_0_i.nmi_n = m_nmi_n;    assign cpu_0_i.di = mdi;
+    assign cpu_1_i.reset_n = reset;    assign cpu_1_i.ce = ce_s;        assign cpu_1_i.irq_n = s_irq_n;
+    assign cpu_1_i.nmi_n = s_nmi_n;    assign cpu_1_i.di = sdi;
     wire m_wr = ce_m & mwe, m_rd = ce_m & ~mwe;   // one clock, at the end of the bus cycle
     wire s_wr = ce_s & swe, s_rd = ce_s & ~swe;
 
@@ -130,8 +142,21 @@ module RoadBlaster
     wire m_io   = (ma[15:11] == 5'b00010);        // 1000-17FF
     wire m_pal  = (ma[15:11] == 5'b00011);        // 1800-1FFF
     wire m_vram = (ma[15:13] == 3'b001);          // 2000-3FFF
-    assign ram0_i.a_addr = {2'd0, ma[11:0]};  assign ram0_i.a_we = m_ram & mwe;
-    assign ram0_i.a_din  = mdo;               assign ram0_i.b_addr = 14'd0;
+    wire        sk_own, sk_we;
+    wire [13:0] sk_addr, sk_raddr;
+    wire  [7:0] sk_din;
+    // Best five drivers: 0270-02A1, a name (8) and a score (2) each. C02F follows the call that writes the defaults;
+    // the same routine puts the best score in B2-B3.
+    wire sk_trap  = (ma == 16'hC02F) & ~mwe;
+    wire sk_touch = m_ram & mwe & (ma[11:0] >= 12'h270) & (ma[11:0] < 12'h2A2);
+    assign ram0_i.a_addr = sk_own ? sk_addr : {2'd0, ma[11:0]};  assign ram0_i.a_we = sk_own ? sk_we : m_ram & mwe;
+    assign ram0_i.a_din  = sk_own ? sk_din : mdo;                assign ram0_i.b_addr = sk_raddr;
+    assign nv_q = ram0_o.b_q;
+    score_keeper #(.N(10'd50), .ID(8'h12), .WORK(14'h0270), .XTRA(1'b1), .XA(14'h00B2), .QUIET(CLK_HZ[27:0])) u_scores (
+        .clk(clk_sys), .run(reset), .en(1'b1), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
+        .own(sk_own), .addr(sk_addr), .we(sk_we), .din(sk_din), .q(ram0_o.a_q),
+        .nv_download(nv_download), .nv_wr(nv_wr), .nv_addr(nv_addr), .nv_din(nv_din), .nv_raddr(sk_raddr), .request(nv_request)
+    );
     reg [10:0] vr_a;  reg vr_pl;
     assign ram1_i.a_addr = {2'd0, ma[12], ma[10:0]};  assign ram1_i.a_we = m_vram & mwe;
     assign ram1_i.a_din  = mdo;                       assign ram1_i.b_addr = {2'd0, vr_pl, vr_a};

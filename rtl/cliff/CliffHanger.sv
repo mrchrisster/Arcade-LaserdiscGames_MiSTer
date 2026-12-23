@@ -62,6 +62,13 @@ module CliffHanger
     output reg     [3:0] ovl_color,    // TMS colour index (0 = transparent)
     output reg           ovl_opaque,   // 1 = draw ovl_color, 0 = show video
 
+    // ---- battery RAM file (config/nvram): E000-E7FF as it is ----
+    input                nv_download, nv_wr,      // nv_wr: address below 0800
+    input         [10:0] nv_addr,
+    input          [7:0] nv_din,
+    output         [7:0] nv_q,
+    output reg           nv_request,
+
     // ---- shared chip pool (Arcade-LaserdiscGames.sv) ----
     output chip_pool_pkg::z80w_i_t z80w_0_i,
     input  chip_pool_pkg::z80w_o_t z80w_0_o,
@@ -106,8 +113,8 @@ module CliffHanger
 
     //--------------------------------------------------------- memory ---------
     // ROM 0x0000-0x9FFF (40KB), RAM+NVRAM as one 4KB block at 0xE000-0xEFFF.
-    // NOTE: the 0xE000-0xE7FF half is battery-backed on real hardware. It is
-    // plain RAM here, so high scores and bookkeeping do not survive a reset.
+    // The 0xE000-0xE7FF half is battery-backed on real hardware: a saved file is
+    // written into it while the board is in reset, and it is read back for saving.
     wire cs_rom = mem_access & (cpu_A < 16'hA000);
     wire cs_ram = mem_access & (cpu_A[15:12] == 4'hE);
 
@@ -121,8 +128,25 @@ module CliffHanger
     assign rom_D    = rom_data;
 
     // Work RAM: the shared ram0 block.
-    assign ram0_i.a_addr = {2'd0, cpu_A[11:0]};  assign ram0_i.a_we = cs_ram & ~n_wr;
-    assign ram0_i.a_din = cpu_Dout;  assign ram0_i.b_addr = 14'd0;
+    wire nv_dl = ~reset & nv_download;
+    assign ram0_i.a_addr = nv_dl ? {3'd0, nv_addr} : {2'd0, cpu_A[11:0]};  assign ram0_i.a_we = nv_dl ? nv_wr : cs_ram & ~n_wr;
+    assign ram0_i.a_din  = nv_dl ? nv_din : cpu_Dout;                      assign ram0_i.b_addr = {3'd0, nv_addr};
+    assign nv_q = ram0_o.b_q;
+
+    // Ask for a save one second after the last change to E000-E0AF: the two top-ten tables and the books. The rest is
+    // cleared at every start.
+    reg        nv_w_q, nv_dirty;
+    reg [27:0] nv_quiet;
+    wire       nv_w = cs_ram & ~n_wr & ~cpu_A[11];
+    always @(posedge clk_sys) begin
+        nv_request <= 1'b0;  nv_w_q <= nv_w;
+        if (!reset) begin nv_dirty <= 1'b0; nv_quiet <= 28'd0; nv_w_q <= 1'b0; end
+        else if (nv_w && !nv_w_q && cpu_A[10:0] < 11'h0B0 && ram_D != cpu_Dout) begin nv_dirty <= 1'b1; nv_quiet <= CLK_HZ[27:0]; end
+        else if (nv_dirty) begin
+            nv_quiet <= nv_quiet - 28'd1;
+            if (nv_quiet == 28'd0) begin nv_dirty <= 1'b0; nv_request <= 1'b1; end
+        end
+    end
     assign ram_D = ram0_o.a_q;
 
     //--------------------------------------------------------- I/O decode -----

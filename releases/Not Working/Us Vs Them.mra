@@ -49,6 +49,8 @@
     <rom index="1">
         <part>09 03</part>
     </rom>
+    <!-- high scores, kept in config/nvram. Must come after index 1, which says which game this is. -->
+    <nvram index="4" size="4096"/>
 
     <!-- Index 0, same packing as M.A.C.H. 3.  This is the game that sets the
          sizes the RTL is built to: full 40K program, full 8K sound and speech

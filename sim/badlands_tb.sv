@@ -20,17 +20,17 @@ module badlands_tb;
     reg [7:0] prog [0:16383];
     always @(posedge clk) rq <= prog[ra[13:0]];
     ldp_i_t li; ldp_o_t lo; sn76489_i_t si; sn76489_o_t so; ram_i_t r0i, r1i; ram_o_t r0o, r1o;
-    reg [7:0] m0 [0:2047], m1 [0:1023];
+    reg [7:0] m0 [0:2047], m1 [0:16383];
     always @(posedge clk) begin
         r0o.a_q <= m0[r0i.a_addr[10:0]]; if (r0i.a_we) m0[r0i.a_addr[10:0]] <= r0i.a_din;
-        r1o.a_q <= m1[r1i.a_addr[9:0]];  if (r1i.a_we) m1[r1i.a_addr[9:0]]  <= r1i.a_din;
+        r1o.a_q <= m1[r1i.a_addr];  if (r1i.a_we) m1[r1i.a_addr]  <= r1i.a_din;
     end
     wire signed [15:0] sl;
     Badlands #(.CLK_HZ(HZ), .P_ADDR(7'd1), .P_DATA(7'd4)) dut (.reset(reset), .clk_sys(clk), .ctl(ctl), .dsw(16'h7EFF), .sound_l(sl), .sound_r(),
         .rom_addr(ra), .rom_data(rq), .gfx_addr(ga), .gfx_data(8'd0), .pause(1'b0), .disc_hold(1'b0), .post_seek_frames(4'd0),
         .disc_2997(1'b1), .disc_leader(17'd151), .ld_search_cmd_o(), .ld_play_end_o(), .ld_frame_o(), .ld_playing_o(),
         .ovl_hraw(16'd600), .ovl_vpos(16'd0), .ovl_vnext(16'd0), .ovl_rgb(), .ovl_opaque(), .dbg_led(),
-        .ldp_0_i(li), .ldp_0_o(lo), .sn76489_0_i(si), .sn76489_0_o(so), .ram0_i(r0i), .ram0_o(r0o), .ram1_i(r1i), .ram1_o(r1o));
+        .ldp_0_i(li), .ldp_0_o(lo), .sn76489_0_i(si), .sn76489_0_o(so), .nv_download(1'b0), .nv_wr(1'b0), .nv_addr(10'd0), .nv_din(8'd0), .nv_q(), .nv_request(), .ram0_i(r0i), .ram0_o(r0o), .ram1_i(r1i), .ram1_o(r1o));
     jt89 u_sn (.rst(si.rst), .clk(clk), .clk_en(si.ce), .wr_n(si.wr_n), .cs_n(si.cs_n), .din(si.din), .sound(so.sound), .ready(so.ready));
     z80_i_t pi; z80_o_t po; wire prst;
     ldp_top #(.CLK_HZ(HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LDV_VSYNC_GATE(1'b1), .LDV_LIVE_CMD(1'b1), .LDV_SEEK_FAST(10'd340)) ldp (
@@ -65,7 +65,7 @@ assign po = '0;
     task shot; begin $writememh($sformatf("v%0d.hex", shots), m0); $display("fld %0d SHOT %0d", fld, shots); shots = shots + 1; end endtask
     initial begin
         $readmemh("prog.hex", prog); sf = $fopen("sn.txt", "w");
-        for (i = 0; i < 2048; i = i + 1) m0[i] = 8'hA5; for (i = 0; i < 1024; i = i + 1) m1[i] = 8'h5A;
+        for (i = 0; i < 2048; i = i + 1) m0[i] = 8'hA5; for (i = 0; i < 16384; i = i + 1) m1[i] = 8'h5A;
         if ($value$plusargs("FIELDS=%d", ends)); if ($value$plusargs("COIN=%d", coin));
         repeat (40) @(posedge clk); reset = 1;
         if (coin != 0) begin

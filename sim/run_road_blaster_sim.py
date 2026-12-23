@@ -12,7 +12,7 @@ FW = "rtl/ldp/ldv1000_fw/"
 # The players this board does not use become empty shells: ModelSim Starter slows down sharply with design size.
 STUB = ["rtl/ldp/ldp_ldv1000.sv", "rtl/ldp/ldp_pr7820.sv", "rtl/ldp/ldp_pr8210.sv", FW + "ldv1000_fw.sv"]
 SV = ["rtl/chip_pool_pkg.sv", "rtl/ldp/ldp_transport.sv", "rtl/ldp/ldp_ldp1450.sv",
-      "rtl/ldp/ldp_top.sv", "rtl/cpu/cpu6502.sv", "rtl/boards/roadblaster/RoadBlaster.sv"] + \
+      "rtl/ldp/ldp_top.sv", "rtl/cpu/cpu6502.sv", "rtl/score_keeper.sv", "rtl/boards/roadblaster/RoadBlaster.sv"] + \
      ["rtl/sound/jt49/hdl/" + f for f in ("jt49.v", "jt49_bus.v", "jt49_cen.v", "jt49_div.v", "jt49_eg.v", "jt49_exp.v", "jt49_noise.v")] + \
      ["sim/road_blaster_tb.sv"]
 ap = argparse.ArgumentParser(); ap.add_argument("--roms", required=True); ap.add_argument("--work"); ap.add_argument("--fields", type=int, default=600)

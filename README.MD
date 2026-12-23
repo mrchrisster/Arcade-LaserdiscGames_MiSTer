@@ -96,9 +96,19 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |
 | Badlands | 1984 | Konami | original arcade program; new, see [`docs/badlands_board.md`](docs/badlands_board.md) |
 | Esh's Aurunmilla | 1984 | Funai / Gakken | original arcade program; new, see [`docs/eshs_aurunmilla_board.md`](docs/eshs_aurunmilla_board.md) |
-| Cobra Command | 1984 | Data East | original arcade program (M.A.C.H. 3 hardware version); new, no sound effects yet (the disc's own sound plays), later missions untested, see [`docs/cobra_command_8088_divide.md`](docs/cobra_command_8088_divide.md) |
+| Cobra Command | 1984 | Data East | original arcade program (M.A.C.H. 3 hardware version) with its sound board; new, later missions untested; OSD option to swap up and down; see [`docs/cobra_command_8088_divide.md`](docs/cobra_command_8088_divide.md) |
 
-Boards for Astron Belt, Goal To Go, M.A.C.H. 3 and Us vs Them are in the core but not working yet; their launchers are in [`releases/Not Working`](releases/Not%20Working).
+Not finished yet; their launchers are in [`releases/Not Working`](releases/Not%20Working):
+
+- **M.A.C.H. 3** and **Us vs Them** (Mylstar) run with their complete sound board (effects, music, speech). M.A.C.H. 3 has been played from the coin to the high score entry, but neither has been played for long. See [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) and [`docs/mach3_disc_error.md`](docs/mach3_disc_error.md).
+- **Astron Belt** (Sega) now draws your ship, shots and explosions; its analog sound board is missing, so only the disc's sound plays. See [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md).
+- **Goal To Go** (Stern) is in the core but does not work yet.
+
+### High scores
+
+High scores survive switching off in Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Badlands, Esh's Aurunmilla and Cobra Command, also where the original cabinet forgot them. **After entering your name, open and close the OSD once** (F12 or the menu button): that is when MiSTer writes the file, `/config/nvram/<launcher name>.nvm`. Delete that file to get the original table back. To play without changing the saved scores, set **Autosave Scores** in the OSD to Off.
+
+This needs the current launchers, which have an `<nvram>` line: after updating the core, copy the new `.mra` files and run `laserdisc_setup.sh` again. Dragon's Lair, Dragon's Lair II, Space Ace and Thayer's Quest have no score table. How it works: [`docs/high_scores.md`](docs/high_scores.md).
 
 ### GP World
 
@@ -116,6 +126,10 @@ The samples are Hypseus Singe's, by DirtBagXon, under the GPL-3 (see [`NOTICE.tx
 *Rebuilding it yourself:* if the ten `.wav` files (`gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav`, `gr_alarm4.wav`) are in `games/LaserdiscGames/sound` or the GP World game folder, the script builds `gpwsound.bin` from them instead of using the bundled one.
 
 **Controls.** Steer with the D-pad or the left stick (the stick turns harder the further you push it; if it feels too twitchy, set **Steering** in the OSD to Soft or Softer, which widen the dead zone and save full lock for a stick pushed all the way; the D-pad is not affected). A is gas and B is brake, or use the right stick: up for gas, down for brake, both proportional. X shifts between LO and HI gear (shown at the bottom left).
+
+### Cobra Command
+
+The original program steers like an aircraft: pull down to go up. To make down go down, set **Up/Down** in the OSD to Swapped. It only affects Cobra Command.
 
 **Singe games (American Laser Games), in progress:** Mad Dog McCree, Mad Dog II, Crime Patrol, Crime Patrol 2: Drug Wars, The Last Bounty Hunter, Space Pirates and Who Shot Johnny Rock? run from their Daphne Singe sets. See [Singe games](#singe-games-american-laser-games) for setup, controls and status.
 

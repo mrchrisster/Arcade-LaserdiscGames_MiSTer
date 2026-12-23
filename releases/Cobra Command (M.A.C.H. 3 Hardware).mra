@@ -50,6 +50,8 @@
     <rom index="1">
         <part>08 03</part>
     </rom>
+    <!-- high scores, kept in config/nvram. Must come after index 1, which says which game this is. -->
+    <nvram index="4" size="54"/>
 
     <!-- Index 0, same packing as M.A.C.H. 3.  Two differences:
            * the 8088 program is only 32K (nothing at 6000), so the first 8K pads;

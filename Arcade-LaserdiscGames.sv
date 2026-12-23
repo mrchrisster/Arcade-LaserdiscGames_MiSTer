@@ -47,15 +47,16 @@ wire signed [15:0] audio_l_dl, audio_r_dl;
 wire [1:0]         beep_vol = status[19:18];
 wire signed [17:0] ay_l_w   = {{2{audio_l[15]}}, audio_l};
 wire signed [17:0] ay_r_w   = {{2{audio_r[15]}}, audio_r};
-wire signed [17:0] ay_l_ac  = ay_l_w + 18'sd12288;          // 0 .. 24480, silence = 0
-wire signed [17:0] ay_r_ac  = ay_r_w + 18'sd12288;
-wire signed [17:0] ay_l_g   = (beep_vol == 2'd0) ?  ay_l_ac                    - 18'sd12288 :
-                              (beep_vol == 2'd1) ? (ay_l_ac + (ay_l_ac >>> 1)) - 18'sd12288 :
-                              (beep_vol == 2'd2) ? (ay_l_ac <<< 1)             - 18'sd12288 :
+wire signed [17:0] ay_bias;                                 // M.A.C.H. 3's board is centred on 0
+wire signed [17:0] ay_l_ac  = ay_l_w + ay_bias;             // 0 .. 24480, silence = 0
+wire signed [17:0] ay_r_ac  = ay_r_w + ay_bias;
+wire signed [17:0] ay_l_g   = (beep_vol == 2'd0) ?  ay_l_ac                    - ay_bias :
+                              (beep_vol == 2'd1) ? (ay_l_ac + (ay_l_ac >>> 1)) - ay_bias :
+                              (beep_vol == 2'd2) ? (ay_l_ac <<< 1)             - ay_bias :
                                                    18'sd0;
-wire signed [17:0] ay_r_g   = (beep_vol == 2'd0) ?  ay_r_ac                    - 18'sd12288 :
-                              (beep_vol == 2'd1) ? (ay_r_ac + (ay_r_ac >>> 1)) - 18'sd12288 :
-                              (beep_vol == 2'd2) ? (ay_r_ac <<< 1)             - 18'sd12288 :
+wire signed [17:0] ay_r_g   = (beep_vol == 2'd0) ?  ay_r_ac                    - ay_bias :
+                              (beep_vol == 2'd1) ? (ay_r_ac + (ay_r_ac >>> 1)) - ay_bias :
+                              (beep_vol == 2'd2) ? (ay_r_ac <<< 1)             - ay_bias :
                                                    18'sd0;
 wire signed [15:0] ay_l_s   = (ay_l_g >  18'sd32767) ?  16'sd32767 :
                               (ay_l_g < -18'sd32768) ? -16'sd32768 : ay_l_g[15:0];
@@ -114,6 +115,7 @@ wire is_esh      = (game_mod == 8'd15);  // Esh's Aurunmilla (Funai): Z80 + LD-V
 // One Gottlieb/Mylstar rev-2 board runs all three; MAME's cobram3 config differs
 // from g2laser only in sound-board mods.  Us vs Them reads a third button.
 wire mach3_board = is_mach3 | is_cobram3 | is_usvs;
+wire has_save    = is_cliff | is_gtg | is_sdq | mach3_board | is_gpw | is_singe | is_rblast | is_badl | is_esh;   // boards with a save file
 // Cliff Hanger and Goal To Go are the same board; everything that gates the board
 // or muxes its outputs keys on this, not on is_cliff.
 wire cliff_board = is_cliff | is_gtg;
@@ -153,6 +155,7 @@ assign brd_c[BRD_DL]    = ~|brd_c[10:1];
 // Decoded combinationally it sat at the head of the disc player's frame-counter paths
 // (game_mod -> ldp_0 input mux -> ldp_transport.curr_frame), the CLK_CORE limiter.
 reg [10:0] brd = 11'h001;   // clocked by CLK_CORE, after its declaration
+assign ay_bias = brd[BRD_MACH3] ? 18'sd0 : 18'sd12288;
 
 // ---- shared program ROM ----
 // Every board used to carry its own 64K dpram: four copies, 256 M10K, of which
@@ -174,8 +177,11 @@ wire [15:0] prog_rd_a = brd[BRD_ESH]   ? es_rom_a :
 // on top of program space, and Mach 3's tile and sprite data would wrap round
 // the 64K ROM and overwrite the program.  game_mod is latched from index 1,
 // which every MRA places BEFORE index 0; reversing that order truncates the ROM.
-wire [24:0] prog_limit = mach3_board ? 25'h0A000 : is_sdq ? 25'h04000 : is_gpw ? 25'h0C000 : 25'h10000;
-wire        prog_we    = ioctl_wr & (ioctl_index == 8'd0) & (ioctl_addr < prog_limit);
+wire [24:0] prog_limit = mach3_board ? 25'h0C000 : is_sdq ? 25'h04000 : is_gpw ? 25'h0C000 : 25'h10000;
+// M.A.C.H. 3 family: 0A000 = sound ROM N1 (8K); 1E000 = sound ROM T3 (8K), which lands on E000.
+wire        prog_we    = ioctl_wr & (ioctl_index == 8'd0) & ((ioctl_addr < prog_limit) | (mach3_board & (ioctl_addr[24:13] == 12'h00F)));
+wire [15:0] prog_ab;                                        // second read port, for M.A.C.H. 3's sound CPUs
+wire  [7:0] prog_qb;
 
 // LED bar off -> the video gets the band's rows back (full screen).
 // Cliff Hanger has no scoreboard at all: it draws lives and score through the
@@ -216,6 +222,8 @@ localparam CONF_STR = {
 	"SC2,DAT,Load Index (.dat);",
 	"H1O9,Disc Side,Side 1,Side 2;",
 	"H2O[40:39],Steering,Normal,Soft,Softer;",
+	"H3O[41],Up/Down,Normal,Swapped;",
+	"H4O[42],Autosave Scores,On,Off;",
 	"-;",
 	"P1,Video;",
 	"P1OLM,Video Timing,HDMI 480p,CRT 480i,CRT 240p,Film 24Hz;",
@@ -259,6 +267,8 @@ wire  [7:0] hps_ioctl_index;
 wire        hps_ioctl_wr;
 wire [24:0] hps_ioctl_addr;
 wire  [7:0] hps_ioctl_dout;
+
+wire        nv4_dl = hps_ioctl_download && hps_ioctl_index == 8'd4;   // the save file
 
 wire        rv_ioctl_download;
 wire  [7:0] rv_ioctl_index;
@@ -321,7 +331,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({~is_gpw, ~is_gtg, direct_video}),
+	.status_menumask({~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(hps_ioctl_download),
 	.ioctl_upload(ioctl_upload),
@@ -905,10 +915,10 @@ assign mcl86eu_0_o.eu_register_r3 = mcl86eu_0_r3;    assign mcl86eu_0_o.eu_prefi
 assign mcl86eu_0_o.eu_flag_i = mcl86eu_0_flag_i;     assign mcl86eu_0_o.biu_nmi_debounce = mcl86eu_0_nmi_deb;
 `endif
 
-// ay_0: Dragon's Lair / Space Ace / Thayer's, Road Blaster chip 1 (jt49_bus, COMP 3'b010)
-chip_pool_pkg::ay_i_t dl_ay_0_i, rb_ay_0_i, ay_0_i;
+// ay_0: Dragon's Lair / Space Ace / Thayer's, Road Blaster chip 1, M.A.C.H. 3 chip H4 (jt49_bus, COMP 3'b010)
+chip_pool_pkg::ay_i_t dl_ay_0_i, rb_ay_0_i, m3_ay_0_i, ay_0_i;
 chip_pool_pkg::ay_o_t ay_0_o;
-assign ay_0_i = brd[BRD_RB] ? rb_ay_0_i : dl_ay_0_i;
+assign ay_0_i = brd[BRD_RB] ? rb_ay_0_i : brd[BRD_MACH3] ? m3_ay_0_i : dl_ay_0_i;
 
 wire [7:0] ay_0_dout, ay_0_a, ay_0_b, ay_0_c, ay_0_iob;
 wire [9:0] ay_0_snd;
@@ -924,10 +934,10 @@ assign ay_0_o.dout = ay_0_dout;  assign ay_0_o.a = ay_0_a;  assign ay_0_o.b = ay
 assign ay_0_o.iob_out = ay_0_iob;  assign ay_0_o.sound = ay_0_snd;
 
 `ifdef ENABLE_ALL_BOARDS
-// jt49_0: Dragon's Lair II move beep, Road Blaster chip 2 (jt49 register core, COMP 3'b010)
-chip_pool_pkg::jt49_i_t d2_jt49_0_i, rb_jt49_0_i, jt49_0_i;
+// jt49_0: Dragon's Lair II move beep, Road Blaster chip 2, M.A.C.H. 3 chip K4 (jt49 register core, COMP 3'b010)
+chip_pool_pkg::jt49_i_t d2_jt49_0_i, rb_jt49_0_i, m3_jt49_0_i, jt49_0_i;
 chip_pool_pkg::jt49_o_t jt49_0_o;
-assign jt49_0_i = brd[BRD_RB] ? rb_jt49_0_i : d2_jt49_0_i;
+assign jt49_0_i = brd[BRD_RB] ? rb_jt49_0_i : brd[BRD_MACH3] ? m3_jt49_0_i : d2_jt49_0_i;
 
 wire [7:0] jt49_0_a, jt49_0_b, jt49_0_c;
 
@@ -940,6 +950,24 @@ jt49 #(.COMP(3'b010)) jt49_0
 );
 
 assign jt49_0_o.a = jt49_0_a;  assign jt49_0_o.b = jt49_0_b;  assign jt49_0_o.c = jt49_0_c;
+
+// m6502_0 / m6502_1: Road Blaster main and sound CPU, M.A.C.H. 3 sound board T3 (music, speech) and N1 (effects)
+chip_pool_pkg::m6502_i_t rb_m6502_0_i, rb_m6502_1_i, m3_m6502_0_i, m3_m6502_1_i, m6502_0_i, m6502_1_i;
+chip_pool_pkg::m6502_o_t m6502_0_o, m6502_1_o;
+assign m6502_0_i = brd[BRD_MACH3] ? m3_m6502_0_i : rb_m6502_0_i;
+assign m6502_1_i = brd[BRD_MACH3] ? m3_m6502_1_i : rb_m6502_1_i;
+
+wire [15:0] m6502_0_a, m6502_1_a;
+wire  [7:0] m6502_0_do, m6502_1_do;
+wire        m6502_0_we, m6502_1_we;
+
+cpu6502 m6502_0 (.clk(CLK_CORE), .reset_n(m6502_0_i.reset_n), .ce(m6502_0_i.ce), .irq_n(m6502_0_i.irq_n), .nmi_n(m6502_0_i.nmi_n),
+    .di(m6502_0_i.di), .a(m6502_0_a), .dout(m6502_0_do), .we(m6502_0_we), .sync(), .dbg());
+cpu6502 m6502_1 (.clk(CLK_CORE), .reset_n(m6502_1_i.reset_n), .ce(m6502_1_i.ce), .irq_n(m6502_1_i.irq_n), .nmi_n(m6502_1_i.nmi_n),
+    .di(m6502_1_i.di), .a(m6502_1_a), .dout(m6502_1_do), .we(m6502_1_we), .sync(), .dbg());
+
+assign m6502_0_o.a = m6502_0_a;  assign m6502_0_o.dout = m6502_0_do;  assign m6502_0_o.we = m6502_0_we;
+assign m6502_1_o.a = m6502_1_a;  assign m6502_1_o.dout = m6502_1_do;  assign m6502_1_o.we = m6502_1_we;
 `endif
 
 // t400_0: Thayer's Quest COP421 (T400 t400_core + its power-on reset; on the Dragon's Lair CPU board)
@@ -1127,12 +1155,12 @@ assign ldp_0_o.txt_y = ldp_0_ty;             assign ldp_0_o.ldv_fw = ldp_0_ldv_f
 //   ram2  4K          : GP World sprites 2K, Mach 3 character RAM 4K, Astron OBJ 2K
 //   (Road Blaster: main 4K, tile planes 4K, sound 2K in ram0 / ram1 / ram2; Badlands: video 2K, work 1K in ram0 / ram1; Esh: work 2K, video 2K in ram0 / ram1)
 //   ram3  1K          : GP World colour (low lane) 1K, Mach 3 sprite RAM 256, Astron colour (even) 256
-//   ram4  1K          : GP World colour (high lane) 1K, Astron colour (odd) 256
+//   ram4  2K          : GP World colour (high lane) 1K, Astron colour (odd) 256, Mach 3 sound CPUs 2x 1K
 chip_pool_pkg::ram_i_t dl_ram0_i, cl_ram0_i, sd_ram0_i, gp_ram0_i, m3_ram0_i, as_ram0_i, rb_ram0_i, bl_ram0_i, es_ram0_i;
 chip_pool_pkg::ram_i_t cl_ram1_i, sd_ram1_i, gp_ram1_i, m3_ram1_i, as_ram1_i, rb_ram1_i, bl_ram1_i, es_ram1_i;
 chip_pool_pkg::ram_i_t gp_ram2_i, m3_ram2_i, as_ram2_i, rb_ram2_i;
 chip_pool_pkg::ram_i_t gp_ram3_i, m3_ram3_i, as_ram3_i;
-chip_pool_pkg::ram_i_t gp_ram4_i, as_ram4_i;
+chip_pool_pkg::ram_i_t gp_ram4_i, as_ram4_i, m3_ram4_i;
 chip_pool_pkg::ram_i_t ram0_i, ram1_i, ram2_i, ram3_i, ram4_i;
 chip_pool_pkg::ram_o_t ram0_o, ram1_o, ram2_o, ram3_o, ram4_o;
 assign ram0_i = brd[BRD_ESH] ? es_ram0_i : brd[BRD_BL] ? bl_ram0_i : brd[BRD_RB] ? rb_ram0_i : brd[BRD_AST] ? as_ram0_i : brd[BRD_GPW] ? gp_ram0_i : brd[BRD_MACH3] ? m3_ram0_i :
@@ -1141,7 +1169,7 @@ assign ram1_i = brd[BRD_ESH] ? es_ram1_i : brd[BRD_BL] ? bl_ram1_i : brd[BRD_RB]
                 brd[BRD_SDQ] ? sd_ram1_i : cl_ram1_i;
 assign ram2_i = brd[BRD_RB] ? rb_ram2_i : brd[BRD_AST] ? as_ram2_i : brd[BRD_MACH3] ? m3_ram2_i : gp_ram2_i;
 assign ram3_i = brd[BRD_AST] ? as_ram3_i : brd[BRD_MACH3] ? m3_ram3_i : gp_ram3_i;
-assign ram4_i = brd[BRD_AST] ? as_ram4_i : gp_ram4_i;
+assign ram4_i = brd[BRD_AST] ? as_ram4_i : brd[BRD_MACH3] ? m3_ram4_i : gp_ram4_i;
 
 wire [7:0] ram0_qa, ram0_qb, ram1_qa, ram1_qb, ram2_qa, ram2_qb, ram3_qa, ram3_qb, ram4_qa, ram4_qb;
 
@@ -1162,9 +1190,9 @@ dpram_dc #(.widthad_a(10)) ram3 (
     .clock_a(CLK_CORE), .address_a(ram3_i.a_addr[9:0]), .q_a(ram3_qa), .wren_a(ram3_i.a_we), .data_a(ram3_i.a_din),
     .clock_b(CLK_CORE), .address_b(ram3_i.b_addr[9:0]), .q_b(ram3_qb), .wren_b(1'b0), .data_b(8'd0)
 );
-dpram_dc #(.widthad_a(10)) ram4 (
-    .clock_a(CLK_CORE), .address_a(ram4_i.a_addr[9:0]), .q_a(ram4_qa), .wren_a(ram4_i.a_we), .data_a(ram4_i.a_din),
-    .clock_b(CLK_CORE), .address_b(ram4_i.b_addr[9:0]), .q_b(ram4_qb), .wren_b(1'b0), .data_b(8'd0)
+dpram_dc #(.widthad_a(11)) ram4 (
+    .clock_a(CLK_CORE), .address_a(ram4_i.a_addr[10:0]), .q_a(ram4_qa), .wren_a(ram4_i.a_we), .data_a(ram4_i.a_din),
+    .clock_b(CLK_CORE), .address_b(ram4_i.b_addr[10:0]), .q_b(ram4_qb), .wren_b(1'b0), .data_b(8'd0)
 );
 `else
 assign {ram1_qa, ram1_qb, ram2_qa, ram2_qb, ram3_qa, ram3_qb, ram4_qa, ram4_qb} = '0;
@@ -1233,6 +1261,10 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 // below is muxed on cliff_board so the idle board cannot drive the video or audio path.
 //------------------------------------------------------------------------------
 wire signed [15:0] audio_l_cl, audio_r_cl;
+// Save files: index 4 is config/nvram/<launcher>.nvm. Each board has its own layout (docs/high_scores.md).
+wire         [7:0] cl_file_q, gp_file_q, rb_file_q, bl_file_q, m3_file_q;
+wire               cl_save_req, gp_save_req, rb_save_req, bl_save_req, m3_save_req;
+
 wire        [16:0] ld_frame_cl;
 wire               seek_pulse_cl, play_end_cl, ld_playing_cl, dbg_led_cl;
 
@@ -1259,6 +1291,8 @@ CliffHanger #(.CLK_HZ(CORE_CLK_HZ)) cliff_inst
 	.disc_hold(fb_seek_hold),
 	.post_seek_frames(post_seek_eff),
 	.disc_2997(disc_2997_w),
+	.nv_download(nv4_dl && brd[BRD_CLIFF]), .nv_wr(ioctl_wr && ioctl_addr < 25'h800),
+	.nv_addr(ioctl_addr[10:0]), .nv_din(ioctl_dout), .nv_q(cl_file_q), .nv_request(cl_save_req),
 	.is_gtg(is_gtg),
 	.disc_side2(status[9]),
 
@@ -1348,14 +1382,29 @@ wire               gp_snd_req, gp_snd_valid;
 wire        [17:1] gp_snd_addr;
 wire        [15:0] gp_snd_data;
 
+// The sprite engine of GP World and Astron Belt.
+wire        [10:0] spr_eng_a;
+wire         [7:0] spr_px;
+wire         [8:0] gp_spr_x, as_spr_x;
+wire signed  [8:0] gp_spr_vofs, as_spr_vofs;
+gpw_sprites sega_sprites
+(
+	.clk(CLK_CORE), .reset(game_run & (brd[BRD_GPW] | brd[BRD_AST])), .astron(brd[BRD_AST]),
+	.spr_a(spr_eng_a), .spr_q(ram2_o.b_q),
+	.rd_req(gp_spr_req), .rd_addr(gp_spr_addr), .rd_valid(gp_spr_valid), .rd_data(gp_spr_data),
+	.vpos(ovl_sy), .v_ofs(brd[BRD_AST] ? as_spr_vofs : gp_spr_vofs), .src_x(brd[BRD_AST] ? as_spr_x : gp_spr_x),
+	.px(spr_px)
+);
+
 GPWorld #(.CLK_HZ(CORE_CLK_HZ)) gpw_inst
 (
 	.rom_addr(gp_rom_a), .rom_data(prog_q),
 	.chr_rom_a(gp_chr_a), .chr_rom_q(gfx_chr_q),
-	.spr_rd_req(gp_spr_req), .spr_rd_addr(gp_spr_addr),
-	.spr_rd_valid(gp_spr_valid), .spr_rd_data(gp_spr_data),
+	.spr_eng_A(spr_eng_a), .spr_x(gp_spr_x), .spr_vofs(gp_spr_vofs), .spx(spr_px),
 	.snd_rd_req(gp_snd_req), .snd_rd_addr(gp_snd_addr),
 	.snd_rd_valid(gp_snd_valid), .snd_rd_data(gp_snd_data),
+	.nv_download(nv4_dl && brd[BRD_GPW]), .nv_wr(ioctl_wr && ioctl_addr < 25'h400),
+	.nv_addr(ioctl_addr[9:0]), .nv_din(ioctl_dout), .nv_q(gp_file_q), .nv_request(gp_save_req),
 	.ana_l(joy_analog_0), .ana_r(joy_analog_r0), .steer_sens(status[40:39]),
 	.reset(game_run & brd[BRD_GPW]),
 	.clk_sys(CLK_CORE),
@@ -1392,8 +1441,8 @@ GPWorld #(.CLK_HZ(CORE_CLK_HZ)) gpw_inst
 );
 
 //------------------------------------------------------------------------------
-// Astron Belt (Sega, Pioneer board) — Z80 + LD-V1000. Tiles only so far; sprites
-// and the discrete-analog sound board are not implemented.
+// Astron Belt (Sega, Pioneer board) — Z80 + LD-V1000. Tiles over sprites; the
+// discrete-analog sound board is not implemented.
 //------------------------------------------------------------------------------
 wire signed [15:0] audio_l_as, audio_r_as;
 wire        [16:0] ld_frame_as;
@@ -1404,6 +1453,7 @@ Astron #(.CLK_HZ(CORE_CLK_HZ)) astron_inst
 (
 	.rom_addr(as_rom_a), .rom_data(prog_q),
 	.chr_rom_a(as_chr_a), .chr_rom_q(gfx_chr_q),
+	.spr_eng_A(spr_eng_a), .spr_x(as_spr_x), .spr_vofs(as_spr_vofs), .spx(spr_px),
 	.ioctl_addr(ioctl_addr), .ioctl_data(ioctl_dout),
 	.ioctl_wr(ioctl_wr), .ioctl_index(ioctl_index),
 	.reset(game_run & brd[BRD_AST]),
@@ -1459,6 +1509,8 @@ RoadBlaster #(.CLK_HZ(CORE_CLK_HZ)) roadblaster_inst
 	.sound_l(audio_l_rb), .sound_r(audio_r_rb),
 	.rom_addr(rb_rom_a), .rom_data(prog_q),
 	.gfx_addr(rb_gfx_a), .gfx_data(gfx_spr_q),
+	.nv_download(nv4_dl && brd[BRD_RB]), .nv_wr(ioctl_wr && ioctl_addr < 25'h400),
+	.nv_addr(ioctl_addr[9:0]), .nv_din(ioctl_dout), .nv_q(rb_file_q), .nv_request(rb_save_req),
 	.pause(pause_cpu), .disc_hold(fb_seek_hold), .post_seek_frames(post_seek_eff),
 	.disc_2997(disc_2997_w), .disc_leader(ld_leader_w), .vblank(rr_vblank),
 	.ld_search_cmd_o(seek_pulse_rb), .ld_play_end_o(play_end_rb), .ld_frame_o(ld_frame_rb), .ld_playing_o(ld_playing_rb),
@@ -1466,6 +1518,7 @@ RoadBlaster #(.CLK_HZ(CORE_CLK_HZ)) roadblaster_inst
 	.ovl_rgb(rb_ovl_rgb), .ovl_opaque(rb_ovl_opaque),
 	.dbg_led(dbg_led_rb),
 	.ldp_0_i(rb_ldp_0_i), .ldp_0_o(ldp_0_o), .ay_0_i(rb_ay_0_i), .ay_0_o(ay_0_o), .jt49_0_i(rb_jt49_0_i), .jt49_0_o(jt49_0_o),
+	.cpu_0_i(rb_m6502_0_i), .cpu_0_o(m6502_0_o), .cpu_1_i(rb_m6502_1_i), .cpu_1_o(m6502_1_o),
 	.ram0_i(rb_ram0_i), .ram0_o(ram0_o), .ram1_i(rb_ram1_i), .ram1_o(ram1_o), .ram2_i(rb_ram2_i), .ram2_o(ram2_o)
 );
 
@@ -1485,6 +1538,8 @@ Badlands #(.CLK_HZ(CORE_CLK_HZ)) badlands_inst
 	.sound_l(audio_l_bl), .sound_r(audio_r_bl),
 	.rom_addr(bl_rom_a), .rom_data(prog_q),
 	.gfx_addr(bl_gfx_a), .gfx_data(gfx_spr_q),
+	.nv_download(nv4_dl && brd[BRD_BL]), .nv_wr(ioctl_wr && ioctl_addr < 25'h400),
+	.nv_addr(ioctl_addr[9:0]), .nv_din(ioctl_dout), .nv_q(bl_file_q), .nv_request(bl_save_req),
 	.pause(pause_cpu), .disc_hold(fb_seek_hold), .post_seek_frames(post_seek_eff),
 	.disc_2997(disc_2997_w), .disc_leader(ld_leader_w),
 	.ld_search_cmd_o(seek_pulse_bl), .ld_play_end_o(play_end_bl), .ld_frame_o(ld_frame_bl), .ld_playing_o(ld_playing_bl),
@@ -1682,10 +1737,9 @@ assign led_user_w = is_dl2 ? |d2_led_tx_cnt : dbg_led;   // D6, Comm2 TX to the 
 //------------------------------------------------------------------------------
 // M.A.C.H. 3 / Cobra Command / Us vs Them (Mylstar) — 8088 + Pioneer PR-8210.
 // Tile+sprite overlay genlocked onto the disc picture; the board presents RGB
-// already in the shared overlay space.  Sound board (2x 6502 + 2x AY8913 +
-// SP0250) is not fitted yet, so the audio legs are silent.
+// already in the shared overlay space.  Sound board: mach3_sound.sv.
 //------------------------------------------------------------------------------
-wire signed [15:0] audio_l_m3 = 16'sd0, audio_r_m3 = 16'sd0;
+wire signed [15:0] audio_l_m3, audio_r_m3;
 wire        [16:0] ld_frame_m3;
 wire               seek_pulse_m3, play_end_m3, ld_playing_m3;
 wire               m3_blip, m3_overlay_en, m3_bg_pri, m3_sprbank, m3_video_en;
@@ -1727,16 +1781,22 @@ wire m3_tgt_start = m3t_tgl_s[2] ^ m3t_tgl_s[1];
 
 // IN1: b0 SERVICE is active LOW, b5 TILT is active LOW, the rest active HIGH.
 wire [7:0] m3_in1 = {m_start2, m_start1, 1'b1, 1'b0, m_coin2, m_coin1, m_skill3, ~m_service};
+// Cobra Command steers like an aircraft; OSD "Up/Down: Swapped" makes down move the sight down.
+wire       m3_swap = is_cobram3 & status[41];
+wire       m3_up = m3_swap ? m_down1 : m_up1, m3_dn = m3_swap ? m_up1 : m_down1;
 // IN4: Us vs Them reads THREE buttons at b4-b6; the other two use b5-b6.
 // Cobra Command starts a 1P/2P game from IN4[6:5] (B/A), so OR Start1/Start2 there too.
 wire [7:0] m3_in4 = is_usvs
     ? {1'b0, m_skill2, m_skill1,  m_action1, m_right1, m_left1, m_down1, m_up1}
-    : {1'b0, m_skill1 | (is_cobram3 & m_start1), m_action1 | (is_cobram3 & m_start2), 1'b0, m_right1, m_left1, m_down1, m_up1};
+    : {1'b0, m_skill1 | (is_cobram3 & m_start1), m_action1 | (is_cobram3 & m_start2), 1'b0, m_right1, m_left1, m3_dn, m3_up};
 
 Mach3 #(.CLK_HZ(CORE_CLK_HZ)) mach3_inst
 (
     .rom_addr(m3_rom_a), .rom_data(prog_q),
     .core_clk(CLK_CORE), .reset_n(game_run & brd[BRD_MACH3]),
+    .is_cobra(is_cobram3),
+	.nv_download(nv4_dl && brd[BRD_MACH3]), .nv_wr(ioctl_wr && ioctl_addr < 25'h1000),
+	.nv_addr(ioctl_addr[11:0]), .nv_din(ioctl_dout), .nv_q(m3_file_q), .nv_request(m3_save_req),
     .in1(m3_in1), .in4(m3_in4), .dsw(dip_sw[0]),
     .track_h(8'hFF), .track_v(8'hFF),     // trackball unused by all three games
     .ioctl_addr(ioctl_addr), .ioctl_data(ioctl_dout),
@@ -1760,6 +1820,19 @@ Mach3 #(.CLK_HZ(CORE_CLK_HZ)) mach3_inst
     .ram2_i(m3_ram2_i), .ram2_o(ram2_o), .ram3_i(m3_ram3_i), .ram3_o(ram3_o)
 );
 
+// Its two ROMs sit behind the 8088's 40K in the shared program ROM: N1 at A000, T3 at E000 (both 8K).
+wire [13:0] m3_snd_rom_a;
+mach3_sound #(.CLK_HZ(CORE_CLK_HZ)) mach3_snd
+(
+    .clk(CLK_CORE), .reset_n(game_run & brd[BRD_MACH3]), .n1_off(is_cobram3), .cmd(m3_snd_data), .cmd_stb(m3_snd_stb),
+    .rom_addr(m3_snd_rom_a), .rom_data(prog_qb), .audio(audio_l_m3),
+    .cpu_0_i(m3_m6502_0_i), .cpu_0_o(m6502_0_o), .cpu_1_i(m3_m6502_1_i), .cpu_1_o(m6502_1_o),
+    .ay_0_i(m3_ay_0_i), .ay_0_o(ay_0_o), .jt49_0_i(m3_jt49_0_i), .jt49_0_o(jt49_0_o),
+    .ram_i(m3_ram4_i), .ram_o(ram4_o)
+);
+assign audio_r_m3 = audio_l_m3;
+assign prog_ab = {1'b1, m3_snd_rom_a[13], 1'b1, m3_snd_rom_a[12:0]};
+
 mach3_video mach3_gfx
 (
     .core_clk(CLK_CORE), .reset_n(game_run & brd[BRD_MACH3]),
@@ -1770,7 +1843,7 @@ mach3_video mach3_gfx
     .pal_we(m3_pal_we), .pal_wa(m3_pal_wa), .pal_wd(m3_pal_wd),
     .vram_rd_a(m3_vram_a), .vram_rd_d(m3_vram_d),
     .spram_rd_a(m3_spram_a), .spram_rd_d(m3_spram_d),
-    .ovl_hpos(ovl_sx), .ovl_vpos(ovl_sy), .ovl_ce_pix(rr_ce_pix),
+    .ovl_hraw(rr_hpos), .ovl_vpos(ovl_sy), .ovl_ce_pix(rr_ce_pix),
     .ovl_rgb(m3_ovl_rgb), .ovl_opaque(m3_ovl_opaque),
     .chr_rom_a(m3_chr_a), .chr_rom_q(gfx_chr_q),
     .spr_rom_a(m3_spr_a), .spr_rom_q(gfx_spr_q)
@@ -1855,7 +1928,7 @@ wire [15:0] gp_mem_dout;
 
 gpw_spr_mem #(.BASE(28'h0C80000)) gpw_spr_ddr
 (
-    .clk(CLK_CORE), .en(is_gpw),
+    .clk(CLK_CORE), .en(is_gpw | is_astron),
     .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_index(ioctl_index),
     .ioctl_wait(gpw_ioctl_wait),
     .rd_req(gp_spr_req), .rd_addr(gp_spr_addr), .rd_valid(gp_spr_valid), .rd_data(gp_spr_data),
@@ -1896,7 +1969,8 @@ assign cl_ram0_i   = '0; assign sd_ram0_i   = '0; assign gp_ram0_i   = '0; assig
 assign cl_ram1_i   = '0; assign sd_ram1_i   = '0; assign gp_ram1_i   = '0; assign m3_ram1_i = '0; assign as_ram1_i = '0;
 assign gp_ram2_i   = '0; assign m3_ram2_i   = '0; assign as_ram2_i   = '0;
 assign gp_ram3_i   = '0; assign m3_ram3_i   = '0; assign as_ram3_i   = '0;
-assign gp_ram4_i   = '0; assign as_ram4_i   = '0;
+assign gp_ram4_i   = '0; assign as_ram4_i   = '0; assign m3_ram4_i   = '0; assign m3_ay_0_i   = '0;
+assign prog_ab     = '0;
 
 assign cliff_ovl_color  = 4'd0;  assign cliff_ovl_opaque = 1'b0;
 assign sdq_ovl_rgb      = 24'd0; assign sdq_ovl_opaque   = 1'b0;
@@ -1941,8 +2015,8 @@ assign SDRAM_CKE        = 1'b0;
 dpram_dc #(.widthad_a(16)) u_prog_rom (
     .clock_a(CLK_CORE), .address_a(prog_rd_a), .q_a(prog_q),
     .wren_a(1'b0), .data_a(8'd0),
-    .clock_b(CLK_CORE), .address_b(ioctl_addr[15:0]), .data_b(ioctl_dout),
-    .wren_b(prog_we), .q_b()
+    .clock_b(CLK_CORE), .address_b(ioctl_download ? ioctl_addr[15:0] : prog_ab), .data_b(ioctl_dout),
+    .wren_b(prog_we), .q_b(prog_qb)
 );
 
 // ---- shared outputs: whichever board is running ----
@@ -1966,17 +2040,30 @@ wire [19:0] dbg_seek_digits_dl;
 assign led_digits_flat   = brd[BRD_DL] ? led_digits_dl : 64'd0;
 assign skill_level       = brd[BRD_DL] ? skill_dl      : 2'd0;
 
-// MiSTer NVRAM index 4 is per-launcher. Keep Singe and SDQ uploads separate.
+// MiSTer NVRAM index 4 is per-launcher: every board answers with its own file.
 wire [7:0] nv_ioctl_din;
 wire       nv_upload_req;
 `ifdef ENABLE_ALL_BOARDS
-assign ioctl_din = brd[BRD_SDQ] ? sdq_file_q : brd[BRD_ESH] ? es_file_q : nv_ioctl_din;
-assign ioctl_upload_req = (brd[BRD_SDQ] && sdq_save_req) || (brd[BRD_ESH] && es_save_req) ||
+assign ioctl_din = brd[BRD_SDQ] ? sdq_file_q : brd[BRD_ESH] ? es_file_q : brd[BRD_CLIFF] ? cl_file_q : brd[BRD_GPW] ? gp_file_q :
+                   brd[BRD_RB] ? rb_file_q : brd[BRD_BL] ? bl_file_q : brd[BRD_MACH3] ? m3_file_q : nv_ioctl_din;
+wire save_req = (brd[BRD_SDQ] && sdq_save_req) || (brd[BRD_ESH] && es_save_req) || (brd[BRD_CLIFF] && cl_save_req) ||
+                          (brd[BRD_GPW] && gp_save_req) || (brd[BRD_RB] && rb_save_req) || (brd[BRD_BL] && bl_save_req) ||
+                          (brd[BRD_MACH3] && m3_save_req) ||
                           (brd[BRD_SINGE] && nv_upload_req);
 `else
 assign ioctl_din = nv_ioctl_din;
-assign ioctl_upload_req = brd[BRD_SINGE] && nv_upload_req;
+wire save_req = brd[BRD_SINGE] && nv_upload_req;
 `endif
+// OSD "Autosave Scores". MiSTer writes the file when the OSD is next opened after this pulse. A change made while it is off
+// is remembered and saved once it is switched on.
+reg save_pend = 1'b0, save_pulse = 1'b0;
+always @(posedge CLK_CORE) begin
+	save_pulse <= 1'b0;
+	if (save_req) save_pend <= 1'b1;
+	else if (nv4_dl) save_pend <= 1'b0;
+	else if (save_pend && !status[42]) begin save_pend <= 1'b0; save_pulse <= 1'b1; end
+end
+assign ioctl_upload_req = save_pulse;
 
 `ifdef MISTER_FB
 assign FB_EN     = 1'b0;

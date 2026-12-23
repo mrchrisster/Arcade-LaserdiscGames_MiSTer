@@ -23,7 +23,7 @@ module gpw_spr_mem
 )
 (
     input             clk,
-    input             en,                   // GP World selected
+    input             en,                   // GP World or Astron Belt selected
 
     // ---- ROM download ----
     input             ioctl_wr,

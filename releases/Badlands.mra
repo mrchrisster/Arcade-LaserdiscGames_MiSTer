@@ -41,6 +41,8 @@
     <rom index="1">
         <part>0E 00</part>
     </rom>
+    <!-- high scores, kept in config/nvram. Must come after index 1, which says which game this is. -->
+    <nvram index="4" size="132"/>
 
     <!-- Index 0, packed to match rtl/boards/badlands/Badlands.sv:
          0x00000 program C000-FFFF, 0x0E000 tiles (8K), 0x10000 colour PROM (32 bytes). -->
