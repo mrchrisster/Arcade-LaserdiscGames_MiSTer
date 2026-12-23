@@ -5,6 +5,7 @@
  *   singe_host <game.tar> <out dir> [seconds]
  * env: ATTRACT=seconds of attract before coin+start (default 60)
  *      PNG_EVERY=n   write the overlay every n-th update (default 150; 0 = never)
+ *      KEYS="sw first last,..."  hold switch sw while the disc shows pictures first..last
  *      SHOOT=1       random aim with a shot every 9 updates after start (default 1)
  *
  * Writes <out>/log.txt (engine log, disc commands, sounds) and <out>/ovl_<update>.png
@@ -151,6 +152,11 @@ static void h_wait(void)
     /* SERVICE_AT=seconds: hold the service (options) switch for 3 updates at that time. */
     const char *sv = getenv("SERVICE_AT");
     if (sv) { uint32_t st = (uint32_t)(atof(sv) * FPS); if (tick >= st && tick < st + 3) cur_buttons |= 1u << SINGE_SW_SERVICE; }
+    /* KEYS="sw first last,...": hold switch number sw (singe_hal.h) while the disc shows pictures first..last */
+    for (const char *k = getenv("KEYS"); k && *k; k = strchr(k, ',') ? strchr(k, ',') + 1 : NULL) {
+        int sw, f0, f1;
+        if (sscanf(k, "%d %d %d", &sw, &f0, &f1) == 3 && tick >= attract_ticks && frame >= f0 && frame <= f1) cur_buttons |= 1u << sw;
+    }
     if (tick >= attract_ticks) {
         if (t < 3) cur_buttons |= 1u << SINGE_SW_COIN1;
         else if (t >= 30 && t < 33) cur_buttons |= 1u << SINGE_SW_START1;

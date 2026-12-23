@@ -321,7 +321,21 @@ static void h_save_store(const void *buf, uint32_t len)
     SAVE_REQ = 1U;
 }
 
-static uint32_t h_millis(void) { return SYS_MTIME_LO / (CLK_HZ / 1000U); }
+/* Milliseconds since the engine started. The cycle counter wraps every 107 s; dividing it directly
+ * made os.clock() jump back to 0 there, and a script timer running across the jump never ended
+ * (the name entry of the Karis games ignores the stick until its 0.2 s timer is over). Called many
+ * times per frame, so no wrap can be missed. */
+static uint32_t h_millis(void)
+{
+    static uint32_t last, rest, ms;
+    uint32_t now = SYS_MTIME_LO;
+    rest += now - last;                     /* first call: whatever the counter holds, harmless */
+    last = now;
+    uint32_t n = rest / (CLK_HZ / 1000U);
+    rest -= n * (CLK_HZ / 1000U);
+    ms += n;
+    return ms;
+}
 
 /* Disc audio (ROM API v2) and effects, from the engine's Lua hook during long updates. */
 static void h_pump(void)

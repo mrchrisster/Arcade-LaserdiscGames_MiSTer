@@ -329,3 +329,20 @@ the PC harness and the game's own scripts (`SKIP=2` and `SKIP=3`): the old engin
 frames both logs are the same. On hardware the retries now last the whole move window (1.4 s) and the move is accepted.
 
 The engine is inside every Singe `.tar` (`singe/engine.bin`), so each game needs the new `singe_engine.bin`.
+
+## Remastered Badlands name entry, remastered Esh hold moves (2026-12-22)
+
+**Name entry** ran at one update per second with stuttering music, so no letter could be picked. The framework's `hscore.singe` draws
+every letter in Lua; one drawn update took ~190 ms on the hardware, the engine then ran catch-up updates for the missed disc frames, and
+each of those did the same drawing work for nothing (20 ms), so it never caught up. Now the colour search remembers its last answers, text
+is drawn a byte at a time, and the framework's pure drawing functions are skipped in catch-up updates (`skip_draw`). Measured on hardware
+with the real video: 12-19 updates per second in the name entry, 23-25 in the rankings, no audio underrun. The entry still ends after the
+10 s the script gives it.
+
+**Hold moves** ("action hold") failed for a rule in the script, not for speed: the hold had to start within 0.4 s of the prompt, and
+letting go when the prompt vanished and the chime played was a death, because RELEASE appears 7 frames later. `karis_hold` accepts a hold
+of half the move's length and an early release. Never pressing, pressing far too late, letting go early in the hold and never letting go
+still fail. The sprites of a hold or mash prompt were also read from the card again on every frame until the engine ran out of sprite
+slots; the same picture is now loaded once.
+
+`os.clock` jumped back to 0 every 107 s (counter wrap), which could freeze the framework's timers; it now keeps counting.

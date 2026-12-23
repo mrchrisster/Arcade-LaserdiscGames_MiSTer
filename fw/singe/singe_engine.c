@@ -275,7 +275,7 @@ static uint8_t fg_index = 255, bg_index = 0;
 /* Dirty rectangles per overlay buffer. On the core the buffers live in DDR behind a
  * write-through cache, where clearing all 86 KB every update cost over 40% of a frame;
  * overlayClear now clears only what was drawn into that buffer since its last clear. */
-#define MAXDIRTY 48
+#define MAXDIRTY 160    /* the Karis name entry prints 50 separate letters: 48 meant a full clear each time */
 typedef struct { uint8_t *buf; int n, full; int16_t r[MAXDIRTY][4]; } dirty_t;
 static dirty_t dirt[2];
 static dirty_t *dirty_of(uint8_t *b)
@@ -309,7 +309,22 @@ static void ovl_prepare(void)
     }
     ovl_fresh = 1;
 }
+/* Palette entry for a colour. The scripts set the colour again for every single letter, in the
+ * undrawn catch-up updates too; the search costs ~0.2 ms, so the last colours asked for are kept
+ * (the palette is fixed after loading). */
+static uint8_t nearest_search(int r, int g, int b);
 static uint8_t nearest(int r, int g, int b)
+{
+    static struct { uint32_t rgb; uint8_t idx, used; } memo[16];
+    static uint32_t next;
+    uint32_t rgb = (uint32_t)(r & 0x3FF) << 20 | (uint32_t)(g & 0x3FF) << 10 | (uint32_t)(b & 0x3FF);
+    for (int i = 0; i < 16; i++)
+        if (memo[i].used && memo[i].rgb == rgb) return memo[i].idx;
+    uint32_t k = next++ & 15u;
+    memo[k].rgb = rgb; memo[k].used = 1;
+    return memo[k].idx = nearest_search(r, g, b);
+}
+static uint8_t nearest_search(int r, int g, int b)
 {
     int best = 1, bd = 1 << 30;
     for (int i = 1; i < 256; i++) {
@@ -377,10 +392,14 @@ static int text_draw(const font_t *f, const char *s, int x, int y, uint8_t *dst,
             for (int r = 0; r < g->h; r++) {
                 int py = y + g->yoff + r;
                 if (py < 0 || py >= dh) continue;
-                for (int col = 0; col < g->w; col++) {
-                    int px = pen + g->xoff + col;
-                    if (px < 0 || px >= dw) continue;
-                    if (b[r * stride + (col >> 3)] & (0x80 >> (col & 7))) dst[py * dw + px] = c;
+                const uint8_t *row = b + r * stride;
+                uint8_t *line = dst + py * dw;
+                int px = pen + g->xoff;
+                for (int left = g->w; left > 0; left -= 8, px += 8) {   /* a byte of glyph at a time */
+                    unsigned m = *row++;
+                    if (left < 8) m &= 0xFF00u >> left;
+                    for (int x1 = px; m & 0xFFu; m <<= 1, x1++)
+                        if ((m & 0x80u) && x1 >= 0 && x1 < dw) line[x1] = c;
                 }
             }
         }
@@ -462,6 +481,7 @@ static int l_overlayClear(lua_State *l)
     ovl_fresh = 1;
     return 0;
 }
+static int l_drawing_off(lua_State *l) { lua_pushboolean(l, drawing_off); return 1; }
 static int l_overlayGetWidth(lua_State *l) { return ret_int(l, OVW); }
 static int l_overlayGetHeight(lua_State *l) { return ret_int(l, OVH); }
 
@@ -491,13 +511,23 @@ static int l_spriteLoad(lua_State *l)
     const char *conv = map_find('s', path, 0);
     char name[96];
     if (!conv) return luaL_error(l, "spriteLoad: %s is not in the manifest", path);
+    /* The Karis scripts load the same picture again on every frame of a HOLD or MASH move (their
+     * drawing code calls spriteLoad). Each load read the card and used up a sprite slot for good:
+     * about 1000 such frames ended the game with "too many sprites". Pictures are never changed
+     * or freed, so a second load is the first one's number. (conv points into the manifest.) */
+    static struct { const char *conv; int id; } loaded[256];
+    static int nloaded;
+    for (int i = 0; i < nloaded; i++)
+        if (loaded[i].conv == conv) return ret_int(l, loaded[i].id);
     snprintf(name, sizeof name, "singe/spr/%s", conv);
     uint32_t n;
     uint8_t *d = load_member(name, &n);
     if (!d || n < 8 || memcmp(d, "SPR1", 4)) return luaL_error(l, "spriteLoad: bad %s", name);
     int w = d[4] | d[5] << 8, h = d[6] | d[7] << 8;
     memmove(d, d + 8, (size_t)w * h);       /* keep the pixels at the start of the block */
-    return ret_int(l, sprite_new(l, w, h, d));
+    int id = sprite_new(l, w, h, d);
+    if (nloaded < 256) { loaded[nloaded].conv = conv; loaded[nloaded++].id = id; }
+    return ret_int(l, id);
 }
 /* fontToSprite sprites are Lua userdata (a sprite_t plus its pixels) that the GC frees: the ALG
  * scripts re-render their score text into a new sprite every time it changes and drop the old
@@ -873,7 +903,7 @@ static const luaL_Reg api[] = {
     {"fontToSprite", l_fontToSprite}, {"fontQuality", l_noop},
     {"soundLoad", l_soundLoad}, {"soundPlay", l_soundPlay},
     {"debugPrint", l_debugPrint}, {"singeRandomize", l_singeRandomize}, {"singeVersion", l_singeVersion},
-    {"dofile", l_dofile}, {"print", l_print},
+    {"dofile", l_dofile}, {"print", l_print}, {"_drawing_off", l_drawing_off},
     {NULL, NULL}
 };
 
@@ -998,6 +1028,40 @@ void singe_main(const struct singe_hal *hal)
     if (lua_pcall(L, 1, 0, 0)) {
         logf_("singe: error loading %s: %s", entry_script, lua_tostring(L, -1));
         return;
+    }
+    /* HOLD moves of the Karis framework (main.singe): once the hold is long enough the prompt goes away and the
+     * chime plays, but RELEASE appears ~7 frames later, and a button already up on its first frame
+     * was a death: letting go when the game says "done" killed the player. Up is what RELEASE asks
+     * for, so it no longer fails. And the hold had to cover all but 13 frames of the move, 0.4 s to
+     * notice a new kind of prompt; half the move's length is enough now. */
+    static const char karis_hold[] =
+        "if checkHold and checkLet and drawLetters and inputFrmEnd then "
+        "local hold, let = checkHold, checkLet "
+        "checkHold = function(p, c) local m = move[currentMove] "
+        "if m and lenCounter then local h = math.floor((m[inputFrmEnd] - m[inputFrmStart]) / 2) "
+        "if lenCounter > h then lenCounter = h end end "
+        "return hold(p, c) end "
+        "checkLet = function(p, c) local r = let(p, c) "
+        "if r == MOVEFAIL and p == NOMOVE then return MOVEPENDING end return r end "
+        "end";
+    if (luaL_loadbuffer(L, karis_hold, sizeof karis_hold - 1, "karis_hold") || lua_pcall(L, 0, 0, 0)) {
+        logf_("singe: %s", lua_tostring(L, -1));
+        lua_pop(L, 1);
+    }
+    /* The same framework (hscore.singe) works out the place and colour of every letter of its name
+     * entry and rankings in Lua: 14 ms per update. In catch-up nothing of it is shown, yet the
+     * work alone nearly filled a frame, so the engine fell further behind: one update per second,
+     * stuttering music and no time to pick a letter. These functions only draw: leave them out then. */
+    static const char skip_draw[] =
+        "if drawLetters and drawHS and joyDelayDue then "
+        "for _, n in ipairs{'drawLetters','drawHSAll','drawHS','drawHSLB','drawHSS','drawPercent',"
+        "'drawTrophy','drawTrophyLB','drawLives','drawSpriteNumber'} do "
+        "local f, off = _G[n], _drawing_off "
+        "if type(f) == 'function' then _G[n] = function(...) if off() then return end return f(...) end end "
+        "end end";
+    if (luaL_loadbuffer(L, skip_draw, sizeof skip_draw - 1, "skip_draw") || lua_pcall(L, 0, 0, 0)) {
+        logf_("singe: %s", lua_tostring(L, -1));
+        lua_pop(L, 1);
     }
     logf_("singe: loaded; heap %lu KB in use", (unsigned long)(heap_used >> 10));
 
