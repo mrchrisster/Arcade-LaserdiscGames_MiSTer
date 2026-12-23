@@ -6,7 +6,7 @@
 <h1 align="center">Laserdisc Games FPGA Core</h1>
 
 <p align="center">
-  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Badlands, Esh's Aurunmilla and more.
+  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Us vs Them and Cobra Command.
 </p>
 
 <p align="center">
@@ -20,17 +20,38 @@
 
 ## Get playing in five steps
 
-You do not convert, rename or edit anything. The core plays the same video and audio sets you use with Daphne or Hypseus, and the **setup script** does the rest: it finds your games, checks they will play, packs each into the single file the core needs, and writes a ready-to-play launcher for every game.
+You need a MiSTer, the ROM `.zip` files of your games and their Daphne (or Hypseus) video sets. You do not convert, rename or edit anything: the **setup script** checks your games, packs each one for the core and writes its launcher.
 
-| | Step |
-|---|------|
-| **1** | **Core and launchers.** Copy the newest `.rbf` from [`releases/`](releases) to `/_Arcade/cores` and the `.mra` files to `/_Arcade`. |
-| **2** | **ROMs.** Put the ROM `.zip` files for your games in `/games/mame` ([which ones](#what-you-need)). |
-| **3** | **Your games.** Copy each Daphne game into `/games/LaserdiscGames/`, as a folder (any name) or the `.zip` it came in. For GP World also copy [`releases/gpworld/gpwsound.bin`](releases/gpworld) there (its race sounds). |
-| **4** | **The script.** Copy [`laserdisc_setup.sh`](releases/scripts/laserdisc_setup.sh) to `/Scripts`. On the MiSTer, open **Scripts** and run **laserdisc_setup**. |
-| **5** | **Play.** Start a game from **Arcade → _Laserdisc Games**. |
+**Download first:** on this page choose **Code → Download ZIP** and unpack it. Everything below named `releases/...` is in there. Newest core: [`LaserdiscGames_20261223c.rbf`](releases/LaserdiscGames_20261223c.rbf).
 
-Added a game later? Run the script again. Games it has already packed are skipped.
+| | Do this | Copy from the download | To the MiSTer's SD card |
+|---|---|---|---|
+| **1** | **Core** | `releases/LaserdiscGames_20261223c.rbf` | `/_Arcade/cores/` |
+| | **Launchers** | the `.mra` files directly in `releases/` | `/_Arcade/` |
+| | **Setup script** | `releases/scripts/laserdisc_setup.sh` | `/Scripts/` |
+| **2** | **ROMs** | your own ROM `.zip` files, still zipped ([which ones](#what-you-need)) | `/games/mame/` |
+| **3** | **Videos** | each Daphne game, as a folder or the `.zip` it came in | `/games/LaserdiscGames/` (create it if needed) |
+| | *GP World only* | `releases/gpworld/gpwsound.bin` (race sounds) | `/games/LaserdiscGames/` |
+
+**4. Run the script.** On the MiSTer open **Scripts** and start **laserdisc_setup**. It takes about 4 minutes per GB, and lists anything that is missing.
+
+**5. Play.** Start a game from **Arcade → _Laserdisc Games**. (The copies directly in **Arcade** have no video attached; use the ones in **_Laserdisc Games**.) **Select** inserts a coin, **Start** begins, and the rest is under [Controls](#controls).
+
+The card should look like this before step 4:
+
+```
+_Arcade/cores/LaserdiscGames_20261223c.rbf
+_Arcade/Dragon's Lair.mra
+Scripts/laserdisc_setup.sh
+games/mame/dlair.zip
+games/mame/ldv1000.zip
+games/LaserdiscGames/Dragon's Lair/      (framefile .txt, .m2v and .ogg files)
+```
+
+- **Adding a game later:** repeat steps 2 to 4. Games already packed are skipped.
+- **Updating from an older version:** copy the new core, launchers and script over the old ones and run the script once more. It updates your launchers and keeps your packed games and high scores.
+- **Something is skipped or missing:** see [If the script skips a game](#if-the-script-skips-a-game) and [Missing files](#missing-files).
+- **Mad Dog McCree and the other light gun games** need a few more files: see [Singe games](#singe-games-american-laser-games).
 
 ### What the script does for you
 
@@ -227,6 +248,10 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Road Blaster | `rblaster.zip` (MAME) or `roadblaster.zip` (Daphne) |
 | Badlands | `konblands.zip` (or Daphne's `badlands.zip`), `ldv1000.zip`. MAME's own `badlands.zip` is a different game, Atari's 1989 racer |
 | Esh's Aurunmilla | `esh.zip`, `ldv1000.zip` |
+| M.A.C.H. 3 | `mach3.zip`, and `m3target.bin` ([why](#missing-files)) |
+| Astron Belt | `astron.zip`, `ldv1000.zip` |
+| GP World | `gpworld.zip`, `ldv1000.zip` |
+| Us vs Them | `usvsthem.zip` |
 | Cobra Command | `cobra.zip` (MAME merged set, it must include the M.A.C.H. 3 version's `bh..` files) |
 
 ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player. GP World always uses the built-in model: at boot it sends the player a command the real firmware never takes, and would stop before its coin check. Its launcher says so (`<rom index="1">` byte 2 = `04`), and `laserdisc_setup.sh` writes it into every GP World launcher, so the OSD **LD-V1000 Player** option can stay on Firmware for the other games.
@@ -310,6 +335,9 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Badlands | Shoot | Shoot | | Service | Start | Start, skipping the opening dialogue | Pause |
 | Esh's Aurunmilla | Action | Action | | Test menu | 1 Player Start | 2 Player Start | Pause |
 | Cobra Command | Gun | Missile | | | 1 Player Start | 2 Player Start | Pause |
+| M.A.C.H. 3 | Fire | Bomb | | | 1 Player Start | 2 Player Start | Pause |
+| Astron Belt | Fire | Continue | | | 1 Player Start | 2 Player Start | Pause |
+| Us vs Them | Fire | Missile | Button 3 | | 1 Player Start | 2 Player Start | Pause |
 
 The D-Pad or joystick moves. On a keyboard, Road Blaster uses the arrow keys, Ctrl (turbo), Left Shift (brake), 5 (coin) and 1 (start). Thayer's Quest is played with a **USB keyboard**: the real machine has a full keypad, and the four pad buttons above only cover the numbered choice keys. Keep the sound on: the game asks its questions by voice. After coins, wait for "Press any key to continue", type your name a letter at a time and press Enter, then answer Yes with **F1** (No is **F10**). Keys pressed while it is speaking are ignored.
 
