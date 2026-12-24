@@ -6,7 +6,7 @@
 <h1 align="center">Laserdisc Games FPGA Core</h1>
 
 <p align="center">
-  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Galaxy Ranger, Us vs Them and Cobra Command.
+  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Bega's Battle, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Galaxy Ranger, Us vs Them and Cobra Command.
 </p>
 
 <p align="center">
@@ -121,6 +121,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | M.A.C.H. 3 | 1983 | Mylstar | original arcade program with its complete sound board (effects, music, speech); new; see [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) and [`docs/mach3_disc_error.md`](docs/mach3_disc_error.md) |
 | Astron Belt | 1983 | Sega | original arcade program with ship, shots and explosions, and its analog sound board rebuilt from the circuit diagram; new; see [`docs/astron_belt_sound_board.md`](docs/astron_belt_sound_board.md) and [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md) |
 | Galaxy Ranger | 1983 | Sega | original arcade program on Astron Belt's boards; new; one sound effect missing; see [`docs/galaxy_ranger.md`](docs/galaxy_ranger.md) |
+| Bega's Battle | 1983 | Data East | original arcade program on Road Blaster's board; new, see [`docs/begas_battle.md`](docs/begas_battle.md) |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
 | GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds included (Hypseus samples, see below) |
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |
@@ -135,7 +136,7 @@ Not finished yet; its launcher is in the release zip's **Launchers in progress**
 
 ### High scores
 
-High scores survive switching off in Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Badlands, Esh's Aurunmilla and Cobra Command, also where the original cabinet forgot them. **After entering your name, open and close the OSD once** (F12 or the menu button): that is when MiSTer writes the file, `/config/nvram/<launcher name>.nvm`. Delete that file to get the original table back. To play without changing the saved scores, set **Autosave Scores** in the OSD to Off.
+High scores survive switching off in Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Bega's Battle, Badlands, Esh's Aurunmilla and Cobra Command, also where the original cabinet forgot them. **After entering your name, open and close the OSD once** (F12 or the menu button): that is when MiSTer writes the file, `/config/nvram/<launcher name>.nvm`. Delete that file to get the original table back. To play without changing the saved scores, set **Autosave Scores** in the OSD to Off.
 
 This needs the current launchers, which have an `<nvram>` line: after updating the core, copy the new `.mra` files and run `laserdisc_setup.sh` again. Dragon's Lair, Dragon's Lair II, Space Ace and Thayer's Quest have no score table. How it works: [`docs/high_scores.md`](docs/high_scores.md).
 
@@ -261,6 +262,7 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Cliff Hanger | `cliffhgr.zip` |
 | Super Don Quix-ote | `superdq.zip`, `ldv1000.zip` |
 | Road Blaster | `rblaster.zip` (MAME) or `roadblaster.zip` (Daphne) |
+| Bega's Battle | `begas.zip` (MAME) or `bega.zip` (Daphne). The sound program `an06` is missing from some copies |
 | Badlands | `konblands.zip` (or Daphne's `badlands.zip`), `ldv1000.zip`. MAME's own `badlands.zip` is a different game, Atari's 1989 racer |
 | Esh's Aurunmilla | `esh.zip`, `ldv1000.zip` |
 | M.A.C.H. 3 | `mach3.zip`, and `m3target.bin` ([why](#missing-files)) |
@@ -349,6 +351,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Super Don Quix-ote | Action | | | | 1 Player Start | 2 Player Start | Pause |
 | GP World | Gas | Brake | Gear LO/HI | Test | 1 Player Start | 2 Player Start | Pause |
 | Road Blaster | Turbo | Brake | | | 1 Player Start | 2 Player Start | Pause |
+| Bega's Battle | Fire | Barrier | Teleport | | 1 Player Start | 2 Player Start | Pause |
 | Badlands | Shoot | Shoot | | Service | Start | Start, skipping the opening dialogue | Pause |
 | Esh's Aurunmilla | Action | Action | | Test menu | 1 Player Start | 2 Player Start | Pause |
 | Cobra Command | Gun | Missile | | | 1 Player Start | 2 Player Start | Pause |

@@ -1,7 +1,8 @@
-"""Road Blaster's real program on rtl/boards/roadblaster, in ModelSim.
+"""Road Blaster's or Bega's Battle's real program on rtl/boards/roadblaster, in ModelSim.
 
 python sim/run_road_blaster_sim.py --roms DIR [--work DIR] [--fields N]
 DIR holds 00.bin 01.bin 02.bin 03-06.bin 04-07.bin 05-08.bin (not in the repository).
+--bega IDX0.BIN: index 0 of Bega's Battle's launcher instead; its 16 s wait after power-on is cut to 1 s.
 Two runs at once: attract mode, and coin + start. Dumps the tile planes and palette (vramN / palN.hex).
 """
 import argparse, subprocess, sys, tempfile
@@ -15,9 +16,9 @@ SV = ["rtl/chip_pool_pkg.sv", "rtl/ldp/ldp_transport.sv", "rtl/ldp/ldp_ldp1450.s
       "rtl/ldp/ldp_top.sv", "rtl/cpu/cpu6502.sv", "rtl/score_keeper.sv", "rtl/boards/roadblaster/RoadBlaster.sv"] + \
      ["rtl/sound/jt49/hdl/" + f for f in ("jt49.v", "jt49_bus.v", "jt49_cen.v", "jt49_div.v", "jt49_eg.v", "jt49_exp.v", "jt49_noise.v")] + \
      ["sim/road_blaster_tb.sv"]
-ap = argparse.ArgumentParser(); ap.add_argument("--roms", required=True); ap.add_argument("--work"); ap.add_argument("--fields", type=int, default=600)
+ap = argparse.ArgumentParser(); ap.add_argument("--roms"); ap.add_argument("--bega"); ap.add_argument("--work"); ap.add_argument("--fields", type=int, default=600)
 ap.add_argument("--coin", type=int, default=240); o = ap.parse_args()
-tmp = Path(o.work or tempfile.mkdtemp()); tmp.mkdir(parents=True, exist_ok=True); R = Path(o.roms)
+tmp = Path(o.work or tempfile.mkdtemp()); tmp.mkdir(parents=True, exist_ok=True); R = Path(o.roms or ".")
 rd = lambda *n: b"".join((R / x).read_bytes() for x in n)
 hx = lambda b: "\n".join("%02x" % x for x in b)
 def tool(exe, *a):
@@ -31,7 +32,11 @@ tool("vlib.exe", "work"); tool("vlog.exe", "-quiet", "-sv", "-suppress", "2388",
 runs = []
 for name, args in (("attract", []), ("play", [f"+COIN={o.coin}"])):
     d = tmp / name; d.mkdir(exist_ok=True)
-    (d / "prog.hex").write_text(hx(rd("01.bin", "00.bin", "02.bin"))); (d / "gfx.hex").write_text(hx(rd("05-08.bin", "04-07.bin", "03-06.bin")))
+    if o.bega:
+        b = bytearray(Path(o.bega).read_bytes()); assert b[0x402C:0x402E] == b"\xA0\x0F"; b[0x402D] = 1; args = args + ["+BEGA"]
+        (d / "prog.hex").write_text(hx(b[:0x10000])); (d / "gfx.hex").write_text(hx(b[0xE000:0x1C000]))
+    else:
+        (d / "prog.hex").write_text(hx(rd("01.bin", "00.bin", "02.bin"))); (d / "gfx.hex").write_text(hx(rd("05-08.bin", "04-07.bin", "03-06.bin")))
     runs.append((name, d, subprocess.Popen([str(MS / "vsim.exe"), "-c", "-lib", str(tmp / "work"), "-wlf", "x.wlf", "-do", "run -all; quit -f",
                  f"+FIELDS={o.fields}", *args, "road_blaster_tb"], cwd=d, stdout=open(d / "log.txt", "w"), stderr=subprocess.STDOUT)))
 for name, d, p in runs:

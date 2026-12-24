@@ -13,14 +13,15 @@ module dpram_dc #(parameter init_file=" ", parameter widthad_a=8, parameter widt
 endmodule
 module road_blaster_tb;
     localparam HZ = 12_000_000;
+    reg bega = 0;  initial bega = $test$plusargs("BEGA");
     reg clk = 0;  always #42 clk = ~clk;
     reg reset = 0, pause = 0, vblank = 0;
     reg [6:0] p1 = 0;  reg [3:0] cab = 0;
     reg [15:0] hraw = 600, vpos = 0, vnext = 0;
     wire [23:0] rgb;  wire op;
     wire [15:0] ra, ga;  reg [7:0] rq, gq;
-    reg [7:0] prog [0:24575], gfx [0:24575];
-    always @(posedge clk) begin rq <= prog[ra[14:0]]; gq <= gfx[ga[14:0]]; end
+    reg [7:0] prog [0:65535], gfx [0:65535];
+    always @(posedge clk) begin rq <= prog[ra]; gq <= gfx[ga]; end
     chip_pool_pkg::ldp_i_t li; chip_pool_pkg::ldp_o_t lo; chip_pool_pkg::ay_i_t ai; chip_pool_pkg::ay_o_t ao;
     chip_pool_pkg::jt49_i_t ji; chip_pool_pkg::jt49_o_t jo; chip_pool_pkg::ram_i_t r0i, r1i, r2i; chip_pool_pkg::ram_o_t r0o, r1o, r2o;
     chip_pool_pkg::z80_i_t zi;
@@ -33,7 +34,7 @@ module road_blaster_tb;
     chip_pool_pkg::m6502_i_t c0i, c1i;  chip_pool_pkg::m6502_o_t c0o, c1o;    // both processors are in the core's chip pool
     cpu6502 u_main (.clk(clk), .reset_n(c0i.reset_n), .ce(c0i.ce), .irq_n(c0i.irq_n), .nmi_n(c0i.nmi_n), .di(c0i.di), .a(c0o.a), .dout(c0o.dout), .we(c0o.we), .sync(), .dbg());
     cpu6502 u_snd  (.clk(clk), .reset_n(c1i.reset_n), .ce(c1i.ce), .irq_n(c1i.irq_n), .nmi_n(c1i.nmi_n), .di(c1i.di), .a(c1o.a), .dout(c1o.dout), .we(c1o.we), .sync(), .dbg());
-    RoadBlaster #(.CLK_HZ(HZ)) dut (.reset(reset), .clk_sys(clk), .p1(p1), .cab(cab), .dsw(16'hFFFF), .sound_l(), .sound_r(),
+    RoadBlaster #(.CLK_HZ(HZ)) dut (.reset(reset), .clk_sys(clk), .bega(bega), .p1(p1), .cab(cab), .dsw(16'hFFFF), .sound_l(), .sound_r(),
         .rom_addr(ra), .rom_data(rq), .gfx_addr(ga), .gfx_data(gq), .pause(pause), .disc_hold(1'b0), .post_seek_frames(4'd0),
         .disc_2997(1'b1), .disc_leader(17'd0), .vblank(vblank), .ld_search_cmd_o(), .ld_play_end_o(), .ld_frame_o(), .ld_playing_o(),
         .ovl_hraw(hraw), .ovl_vpos(vpos), .ovl_vnext(vnext), .ovl_rgb(rgb), .ovl_opaque(op), .dbg_led(),
@@ -76,6 +77,7 @@ module road_blaster_tb;
         if ($value$plusargs("FIELDS=%d", ends)); if ($value$plusargs("COIN=%d", coin));
         repeat (50) @(posedge clk); reset = 1;
         if (coin != 0) begin
+            if (bega) fork forever begin repeat (8) begin @(fld); p1[6] = ~p1[6]; end p1[3:2] = {p1[2], ~p1[2]}; end join_none   // fire, walk left and right
             wait (fld >= coin); shot; cab[2] = 1; wait (fld >= coin + 12); cab[2] = 0; wait (fld >= coin + 60); shot;
             cab[0] = 1; wait (fld >= coin + 72); cab[0] = 0; wait (fld >= coin + 240); shot;
         end else for (i = 1; i <= 4; i = i + 1) begin wait (fld >= ends * i / 5); shot; end

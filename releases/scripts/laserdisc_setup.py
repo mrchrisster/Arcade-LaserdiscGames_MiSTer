@@ -33,6 +33,7 @@ GAMES = [
     ("gpworld",  "GP World",                     [r"gp ?world", r"^gpw"]),
     ("astronp",  "Astron Belt",                  [r"astron"]),
     ("galaxyrp", "Galaxy Ranger",                [r"^galaxy"]),
+    ("begas",    "Bega's Battle",                [r"^bega"]),
     ("rblaster", "Road Blaster",                 [r"road[ _]?blaster"]),
     ("konblands", "Badlands",                    [r"badlands"]),
     ("esh",      "Esh's Aurunmilla",             [r"^esh", r"aurun"]),

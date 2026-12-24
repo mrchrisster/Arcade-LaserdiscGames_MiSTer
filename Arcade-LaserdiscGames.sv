@@ -110,7 +110,8 @@ wire is_gpw      = (game_mod == 8'd10);  // GP World (Sega): Z80 + LD-V1000, see
 wire is_astron   = (game_mod == 8'd11);  // Astron Belt (Sega, Pioneer board): see rtl/boards/astron/
 wire is_singe    = (game_mod == 8'd12);  // Singe (American Laser Games): no game CPU, the RV32 runs the
                                          // game's Lua script and drives the disc directly (fw/singe/)
-wire is_rblast   = (game_mod == 8'd13);  // Road Blaster (Data East): see rtl/boards/roadblaster/
+wire is_bega     = (game_mod == 8'd16);  // Bega's Battle (Data East): Road Blaster's board
+wire is_rblast   = (game_mod == 8'd13) | is_bega;  // Road Blaster (Data East): see rtl/boards/roadblaster/
 wire is_badl     = (game_mod == 8'd14);  // Badlands (Konami): 6809 + LD-V1000, see rtl/boards/badlands/
 wire is_esh      = (game_mod == 8'd15);  // Esh's Aurunmilla (Funai): Z80 + LD-V1000, see rtl/boards/esh/
 // One Gottlieb/Mylstar rev-2 board runs all three; MAME's cobram3 config differs
@@ -1501,7 +1502,7 @@ Astron #(.CLK_HZ(CORE_CLK_HZ)) astron_inst
 );
 
 //------------------------------------------------------------------------------
-// Road Blaster (Data East, 1985) - 2x 6502, 2x AY-3-8910, 68B50 to a Sony LDP-1000.
+// Road Blaster (Data East, 1985), Bega's Battle (1983) - 2x 6502, 2x AY-3-8910, 68B50 to a Sony LDP-1000.
 //------------------------------------------------------------------------------
 wire signed [15:0] audio_l_rb, audio_r_rb;
 wire        [16:0] ld_frame_rb;
@@ -1509,10 +1510,12 @@ wire               seek_pulse_rb, play_end_rb, ld_playing_rb, dbg_led_rb;
 wire        [15:0] rb_gfx_a;
 wire         [7:0] gfx_spr_q;
 
+reg bega_q;  always @(posedge CLK_CORE) bega_q <= is_bega;
 RoadBlaster #(.CLK_HZ(CORE_CLK_HZ)) roadblaster_inst
 (
-	.reset(game_run & brd[BRD_RB]), .clk_sys(CLK_CORE),
-	.p1({m_skill2, m_skill1 | btn_fire2, m_action1, m_right1, m_left1, m_up1, m_down1}),   // A / Ctrl turbo, B / Left Shift brake
+	.reset(game_run & brd[BRD_RB]), .clk_sys(CLK_CORE), .bega(bega_q),
+	.p1({bega_q ? m_action1 : m_skill2, m_skill1 | btn_fire2, bega_q ? m_skill2 : m_action1,   // A / Ctrl turbo, B / Left Shift brake;
+	     m_right1, m_left1, m_up1, m_down1}),                                                    // Bega: A fire, B barrier, X teleport
 	.cab({m_coin2, m_coin1, m_start2, m_start1}),
 	.dsw(dsw),
 	.sound_l(audio_l_rb), .sound_r(audio_r_rb),

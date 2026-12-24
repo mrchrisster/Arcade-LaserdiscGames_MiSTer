@@ -14,6 +14,7 @@ while it is off is remembered and saved once it is switched on again. Loading th
 | Esh's Aurunmilla | battery RAM | the battery RAM, 1024 bytes ([details](eshs_aurunmilla_board.md)) |
 | Super Don Quix-ote | lost at power-off | the table, 64 bytes ([details](sdq_high_scores.md)) |
 | Road Blaster | lost at power-off | 5 entries, 54 bytes |
+| Bega's Battle | lost at power-off | best score and 9 entries, 61 bytes |
 | Badlands | lost at power-off | 16 entries, 132 bytes |
 | GP World | lost at power-off | 99 entries, 598 bytes |
 | Cobra Command (M.A.C.H. 3 hardware) | lost at power-off | 5 entries, 54 bytes |
@@ -40,6 +41,7 @@ The file is the table, then `H`, `S`, the game number (index 1 of the launcher) 
 | Game | Table | The defaults are there when |
 |------|-------|-----------------------------|
 | Road Blaster | main CPU 0270-02A1: 5 x (name 8, score 2, high byte first); best score at B2 (low), B3 | the program gets to C02F, after the call to D770 |
+| Bega's Battle | main CPU 0233-026B: best score (3 BCD bytes, low first), 9 x score, 9 x name (3) | the program gets to 4427, the end of the routine that writes the defaults |
 | Badlands | 4920-499F: 16 x (score 3 BCD, name 3, rank 2) | the RTS at E9E6 after 499F was written |
 | GP World | F800-FA51: 99 x (score 3, initials 3); the program takes the best score from the first entry | the program gets to 009C, after the calls to 179A and 17AF |
 | Cobra Command | 1140-1171: 5 x (name 8, score 2, high byte first); best score at 113A (low), 113B | 0188 is written to 113A |

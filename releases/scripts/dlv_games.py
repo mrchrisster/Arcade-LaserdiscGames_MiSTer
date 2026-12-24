@@ -39,7 +39,7 @@ GAMES = [
     ("gpworld",      "GP World",                     R2997,  0x0A, ("gpworld",)),
     ("astron",       "Astron Belt",                  R2997,  GAME_UNKNOWN, ("astron",)),
     ("badlands",     "Badlands",                     R2997,  0x0E, ("badlands",)),
-    ("bega",         "Bega's Battle",                R2997,  GAME_UNKNOWN, ("bega",)),
+    ("bega",         "Bega's Battle",                R2997,  0x10, ("bega",)),
     ("esh",          "Esh's Aurunmilla",             R2997,  0x0F, ("esh",)),
     ("firefox",      "Firefox",                      R2997,  GAME_UNKNOWN, ("firefox",)),
     ("galaxy",       "Galaxy Ranger",                R2997,  GAME_UNKNOWN, ("galaxy",)),

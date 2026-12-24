@@ -271,7 +271,7 @@ module Mach3
     assign ram0_i.a_addr = sk_own ? sk_addr : {1'b0, ram_a};  assign ram0_i.a_we = sk_own ? sk_we : cpu_we & in_ram;
     assign ram0_i.a_din  = sk_own ? sk_din : req_wdata;       assign ram0_i.b_addr = sk_raddr;
     score_keeper #(.N(10'd50), .ID(8'h08), .WORK(14'h0140), .XTRA(1'b1), .XA(14'h013A), .QUIET(CLK_HZ[27:0])) u_scores (
-        .clk(core_clk), .run(reset_n), .en(is_cobra), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
+        .clk(core_clk), .run(reset_n), .alt(1'b0), .en(is_cobra), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
         .own(sk_own), .addr(sk_addr), .we(sk_we), .din(sk_din), .q(ram0_o.a_q),
         .nv_download(nv_download), .nv_wr(nv_wr & (nv_addr[11:10] == 2'b00)), .nv_addr(nv_addr[9:0]), .nv_din(nv_din), .nv_raddr(sk_raddr), .request(sk_request)
     );

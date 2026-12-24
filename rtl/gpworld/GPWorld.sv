@@ -163,7 +163,7 @@ module GPWorld
     assign ram0_i.a_din  = sk_own ? sk_din : cpu_Dout;              assign ram0_i.b_addr = sk_raddr;
     assign nv_q = ram0_o.b_q;
     score_keeper #(.N(10'd594), .ID(8'h0A), .WORK(14'h1800), .QUIET(CLK_HZ[27:0])) u_scores (
-        .clk(clk_sys), .run(reset), .en(1'b1), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
+        .clk(clk_sys), .run(reset), .alt(1'b0), .en(1'b1), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
         .own(sk_own), .addr(sk_addr), .we(sk_we), .din(sk_din), .q(ram0_o.a_q),
         .nv_download(nv_download), .nv_wr(nv_wr), .nv_addr(nv_addr), .nv_din(nv_din), .nv_raddr(sk_raddr), .request(nv_request)
     );

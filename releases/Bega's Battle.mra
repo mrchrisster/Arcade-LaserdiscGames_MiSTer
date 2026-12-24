@@ -1,0 +1,71 @@
+<misterromdescription>
+    <name>Bega's Battle</name>
+    <region>World</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version></version>
+    <alternative></alternative>
+    <platform></platform>
+    <series></series>
+    <year>1983</year>
+    <manufacturer>Data East</manufacturer>
+    <category>LaserDisc</category>
+
+    <setname same_dir="1">begas</setname>
+    <parent>begas</parent>
+    <mameversion>0270</mameversion>
+    <rbf>LaserdiscGames</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>2 (alternating)</players>
+    <joystick>8-way</joystick>
+    <special_controls></special_controls>
+    <num_buttons>3</num_buttons>
+    <buttons names="Fire,Barrier,Teleport,-,Coin,Start 1P,Start 2P,Pause" default="A,B,X,Y,Select,Start,R,L"/>
+
+    <!-- DSW1 (port 1001, bits 0-3 only) and DSW2 (port 1002), active low. Meanings read from the program;
+         MAME and Daphne do not list them. -->
+    <switches default="FF,FF">
+        <dip bits="2,3"   name="Coin 1"        ids="2C/1C,1C/2C,3C/1C,1C/1C"/>
+        <dip bits="0,1"   name="Coin 2"        ids="2C/1C,1C/2C,3C/1C,1C/1C"/>
+        <dip bits="8,9"   name="Lives"         ids="6,4,5,3"/>
+        <dip bits="10"    name="Continue"      ids="On,Off"/>
+        <dip bits="11,12" name="Extra Life"    ids="None (hold fire to repeat),Every 30000,Every 50000,Every 20000"/>
+        <dip bits="13"    name="Difficulty"    ids="Hard,Normal"/>
+        <dip bits="15"    name="Test Mode"     ids="On,Off"/>
+    </switches>
+
+    <!-- GAME-ID byte 0: 10 = Bega's Battle. Byte 1: post-seek film ticks. Byte 2: player from the board.
+         Bytes 3-4: disc frame the .m2v starts at when it is mounted without a framefile. -->
+    <rom index="1">
+        <part>10 00 00 2B 01</part>
+    </rom>
+    <!-- high scores, kept in config/nvram. Must come after index 1, which says which game this is. -->
+    <nvram index="4" size="61"/>
+
+    <!-- Index 0, packed to match rtl/boards/roadblaster/RoadBlaster.sv:
+         0x00000 sound 6502 E000-FFFF, 0x04000 main 6502 4000-FFFF, 0x10000 graphics (2 sets of 3 planes of 8K). -->
+    <rom index="0" md5="none" zip="begas.zip|bega.zip">
+        <part crc="cbbcd730" name="an06"/>
+        <part repeat="0x2000">00</part>
+        <part crc="c917a283" name="an05-3"/>
+        <part crc="935b2b0a" name="an04-3"/>
+        <part crc="79438d80" name="an03-3"/>
+        <part crc="98ce4ca0" name="an02-3"/>
+        <part crc="15f8921d" name="an01"/>
+        <part crc="124a3a36" name="an00-3"/>
+        <part crc="0c127207" name="an0c"/>
+        <part crc="09e4b780" name="an0b"/>
+        <part crc="e429305d" name="an0a"/>
+        <part crc="b7375fd7" name="an09"/>
+        <part crc="b5518391" name="an08"/>
+        <part crc="6b8ad735" name="an07"/>
+    </rom>
+
+    <remark>Bega's Battle (Data East) - Sony LDP-1000 - two 6502, two AY-3-8910</remark>
+    <mratimestamp>20261223000000</mratimestamp>
+</misterromdescription>

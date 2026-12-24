@@ -1,4 +1,4 @@
-// rtl/score_keeper.sv on each board that uses it (`define RB, BL, GP or CO), with the real program (Cobra Command: a short
+// rtl/score_keeper.sv on each board that uses it (`define RB, BG, BL, GP or CO), with the real program (Cobra Command: a short
 // 8088 program that starts the way the real one does). The player only says yes. See sim/run_score_keeper_sim.py.
 `timescale 1ns/1ps
 module dpram_dc #(parameter init_file=" ", parameter widthad_a=8, parameter width_a=8,
@@ -15,9 +15,14 @@ endmodule
 module gpw_sound #(parameter CLK_HZ=0)(input clk, reset_n, da01_wr, dac_wr, ign_clr, gear_evt, input [7:0] wr_data, input gear_low,
     output rd_req, output [17:1] rd_addr, input rd_valid, input [15:0] rd_data, output signed [15:0] sound); assign sound = 0; assign rd_req = 0; endmodule
 `endif
+`ifdef BG
+`define RB
+`endif
 module score_keeper_tb;
     import chip_pool_pkg::*;
-`ifdef RB
+`ifdef BG
+    localparam HZ = 12_000_000, N = 57, W = 'h233, XA = -1;
+`elsif RB
     localparam HZ = 12_000_000, N = 50, W = 'h270, XA = 'hB2;
 `elsif BL
     localparam HZ = 14_318_184, N = 128, W = 'h120, XA = -1;
@@ -25,6 +30,13 @@ module score_keeper_tb;
     localparam HZ = 20_000_000, N = 594, W = 'h1800, XA = -1;
 `else
     localparam HZ = 80_000_000, N = 50, W = 'h140, XA = 'h13A;
+`endif
+`ifdef BG
+    localparam BEGA = 1'b1;
+    wire [7:0] ID = dut.u_scores.ID2;
+`else
+    localparam BEGA = 1'b0;
+    wire [7:0] ID = dut.u_scores.ID;
 `endif
     reg clk = 0;  always #10 clk = ~clk;
     reg reset = 0, nvd = 0, nvw = 0;  reg [11:0] nva = 0;  reg [7:0] nvi = 0;  wire [7:0] nvq;  wire req;
@@ -50,7 +62,7 @@ module score_keeper_tb;
     chip_pool_pkg::m6502_i_t c0i, c1i;  chip_pool_pkg::m6502_o_t c0o, c1o;    // both processors are in the core's chip pool
     cpu6502 u_main (.clk(clk), .reset_n(c0i.reset_n), .ce(c0i.ce), .irq_n(c0i.irq_n), .nmi_n(c0i.nmi_n), .di(c0i.di), .a(c0o.a), .dout(c0o.dout), .we(c0o.we), .sync(), .dbg());
     cpu6502 u_snd  (.clk(clk), .reset_n(c1i.reset_n), .ce(c1i.ce), .irq_n(c1i.irq_n), .nmi_n(c1i.nmi_n), .di(c1i.di), .a(c1o.a), .dout(c1o.dout), .we(c1o.we), .sync(), .dbg());
-    RoadBlaster #(.CLK_HZ(HZ)) dut (.reset(reset), .clk_sys(clk), .p1(7'd0), .cab(4'd0), .dsw(16'hFFFF), .sound_l(), .sound_r(),
+    RoadBlaster #(.CLK_HZ(HZ)) dut (.reset(reset), .clk_sys(clk), .bega(BEGA), .p1(7'd0), .cab(4'd0), .dsw(16'hFFFF), .sound_l(), .sound_r(),
         .rom_addr(ra), .rom_data(rq), .gfx_addr(), .gfx_data(8'd0), .pause(1'b0), .disc_hold(1'b0), .post_seek_frames(4'd0), .disc_2997(1'b1),
         .disc_leader(17'd0), .vblank(vb), .ld_search_cmd_o(), .ld_play_end_o(), .ld_frame_o(), .ld_playing_o(), .ovl_hraw(16'd600), .ovl_vpos(16'd0),
         .ovl_vnext(16'd0), .ovl_rgb(), .ovl_opaque(), .dbg_led(), .ldp_0_i(li), .ldp_0_o(lo), .cpu_0_i(c0i), .cpu_0_o(c0o), .cpu_1_i(c1i), .cpu_1_o(c1o), .ay_0_i(), .ay_0_o('0), .jt49_0_i(), .jt49_0_o('0),
@@ -103,7 +115,7 @@ module score_keeper_tb;
     task load(input integer flip); begin
         s = 0; nvd = 1; @(posedge clk);
         for (i = 0; i < N + 4; i = i + 1) begin
-            x = (i < N) ? file[i] : (i == N) ? "H" : (i == N+1) ? "S" : (i == N+2) ? dut.u_scores.ID : s;  if (i < N) s = s + x;
+            x = (i < N) ? file[i] : (i == N) ? "H" : (i == N+1) ? "S" : (i == N+2) ? ID : s;  if (i < N) s = s + x;
             if (i == flip) x = x ^ 8'h10;
             @(posedge clk); nva <= i; nvi <= x; nvw <= 1; @(posedge clk); nvw <= 0;
         end @(posedge clk); nvd = 0; end endtask
@@ -130,7 +142,7 @@ module score_keeper_tb;
         i = 0; while (nreq == 0 && i < 400000) begin @(posedge clk); i = i + 1; end
         check(nreq == 1, "save asked for once");                                    runs("program goes on");
         s = 0; bad = 0;                                                             // what MiSTer reads back
-        for (i = 0; i < N + 4; i = i + 1) begin nva = i; repeat (3) @(posedge clk); x = (i < N) ? file[i] : (i == N) ? "H" : (i == N+1) ? "S" : (i == N+2) ? dut.u_scores.ID : s;
+        for (i = 0; i < N + 4; i = i + 1) begin nva = i; repeat (3) @(posedge clk); x = (i < N) ? file[i] : (i == N) ? "H" : (i == N+1) ? "S" : (i == N+2) ? ID : s;
             if (nvq !== x) bad = bad + 1; if (i < N) s = s + x; end
         check(bad == 0, "file read back");
         reset = 0; boot; table_is(0, "new score survives a reset");

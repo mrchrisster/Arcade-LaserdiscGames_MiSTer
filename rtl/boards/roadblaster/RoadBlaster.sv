@@ -1,9 +1,9 @@
 //============================================================================
-// Road Blaster (Data East, 1985) — VDO-1 / VDO-2 board pair: 2x 6502A, 2x AY-3-8910,
-// MC68B50 serial link to a Sony LDP-1000. Same hardware as Bega's Battle.
+// Road Blaster (Data East, 1985) and Bega's Battle (1983) — VDO-1 / VDO-2 board pair: 2x 6502A,
+// 2x AY-3-8910, MC68B50 serial link to a Sony LDP-1000.
 //
 // Facts come from the game program itself (disassembly), Daphne bega.cpp and MAME deco_ld.cpp;
-// what is still a guess is listed in docs/road_blaster_board.md.
+// what is still a guess is listed in docs/road_blaster_board.md and docs/begas_battle.md.
 //
 // Main 6502:   0000-0FFF RAM            1000 R joystick / W coin counters
 //              1001 R coins, starts, DSW1 / W clears the coin NMI
@@ -12,7 +12,7 @@
 //              1800-1837 palette (write only, inverted BBGGGRRR)
 //              2000-3FFF two tile planes, A11 not decoded: 2000 code / 2400 attribute (plane A),
 //              3000 / 3400 (plane B); the first and last tile rows double as the sprite lists
-//              C000-FFFF ROM
+//              C000-FFFF ROM, Bega's Battle 4000-FFFF
 //   IRQ = MC68B50 receive, NMI = coin.
 // Sound 6502:  0000-07FF RAM, 2000/4000 AY 1 data/address, 6000/8000 AY 2 data/address,
 //              A000 R command (IRQ until read), C000 W unknown, E000-FFFF ROM
@@ -27,6 +27,7 @@ module RoadBlaster
 (
     input                reset,        // active LOW
     input                clk_sys,
+    input                bega,         // 1 = Bega's Battle: 48K program, a second set of graphics for plane A
 
     input          [6:0] p1,           // {button 3, brake, turbo, right, left, up, down} active HIGH
     input          [3:0] cab,          // {coin2, coin1, start2, start1} active HIGH
@@ -35,10 +36,11 @@ module RoadBlaster
     output signed [15:0] sound_l,
     output signed [15:0] sound_r,
 
-    // ---- shared program ROM: 0000 main (C000-FFFF), 4000 sound (E000-FFFF) ----
+    // ---- shared program ROM: 0000 main (C000-FFFF), 4000 sound (E000-FFFF);
+    //      Bega's Battle: 4000 main (4000-FFFF), 0000 sound ----
     output reg    [15:0] rom_addr,
     input          [7:0] rom_data,
-    // ---- shared sprite ROM: 3 planes of 8K ----
+    // ---- shared sprite ROM: 3 planes of 8K; Bega's Battle: 3 at 2000 (plane B), 3 at 8000 (plane A) ----
     output reg    [15:0] gfx_addr,
     input          [7:0] gfx_data,
 
@@ -123,15 +125,17 @@ module RoadBlaster
     reg [3:0] md, sd;
     reg [3:0] vec = 4'd0;
     reg [7:0] mrom, srom;
+    wire [15:0] m_ra = bega ? ma : {2'b00, ma[13:0]};
+    wire [15:0] s_ra = {1'b0, ~bega, 1'b0, sa[12:0]};
     always @(posedge clk_sys) begin
         md <= {md[2:0], ce_m};  sd <= {sd[2:0], ce_s};
-        if (md[0]) rom_addr <= {2'b00, ma[13:0]};
-        if (sd[0]) rom_addr <= {3'b010, sa[12:0]};
+        if (md[0]) rom_addr <= m_ra;
+        if (sd[0]) rom_addr <= s_ra;
         if (md[3]) mrom <= rom_data;
         if (sd[3]) srom <= rom_data;
         if (!reset) begin                           // reset vectors ready before either CPU starts
             md <= 4'd0; sd <= 4'd0; vec <= vec + 4'd1;
-            rom_addr <= vec[3] ? {3'b010, sa[12:0]} : {2'b00, ma[13:0]};
+            rom_addr <= vec[3] ? s_ra : m_ra;
             if (vec == 4'd7)  mrom <= rom_data;
             if (vec == 4'd15) srom <= rom_data;
         end
@@ -147,13 +151,16 @@ module RoadBlaster
     wire  [7:0] sk_din;
     // Best five drivers: 0270-02A1, a name (8) and a score (2) each. C02F follows the call that writes the defaults;
     // the same routine puts the best score in B2-B3.
-    wire sk_trap  = (ma == 16'hC02F) & ~mwe;
-    wire sk_touch = m_ram & mwe & (ma[11:0] >= 12'h270) & (ma[11:0] < 12'h2A2);
+    // Bega's Battle: 0233-026B, the best score (3), eight more slots of scores and names; 4427 ends the defaults routine.
+    wire sk_trap  = (ma == (bega ? 16'h4427 : 16'hC02F)) & ~mwe;
+    wire sk_touch = m_ram & mwe & (bega ? (ma[11:0] >= 12'h233) & (ma[11:0] < 12'h26C)
+                                        : (ma[11:0] >= 12'h270) & (ma[11:0] < 12'h2A2));
     assign ram0_i.a_addr = sk_own ? sk_addr : {2'd0, ma[11:0]};  assign ram0_i.a_we = sk_own ? sk_we : m_ram & mwe;
     assign ram0_i.a_din  = sk_own ? sk_din : mdo;                assign ram0_i.b_addr = sk_raddr;
     assign nv_q = ram0_o.b_q;
-    score_keeper #(.N(10'd50), .ID(8'h12), .WORK(14'h0270), .XTRA(1'b1), .XA(14'h00B2), .QUIET(CLK_HZ[27:0])) u_scores (
-        .clk(clk_sys), .run(reset), .en(1'b1), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
+    score_keeper #(.N(10'd50), .ID(8'h12), .WORK(14'h0270), .XTRA(1'b1), .XA(14'h00B2),
+                   .N2(10'd57), .ID2(8'h14), .WORK2(14'h0233), .QUIET(CLK_HZ[27:0])) u_scores (
+        .clk(clk_sys), .run(reset), .alt(bega), .en(1'b1), .trap(sk_trap), .touch(sk_touch), .hold(sk_hold),
         .own(sk_own), .addr(sk_addr), .we(sk_we), .din(sk_din), .q(ram0_o.a_q),
         .nv_download(nv_download), .nv_wr(nv_wr), .nv_addr(nv_addr), .nv_din(nv_din), .nv_raddr(sk_raddr), .request(nv_request)
     );
@@ -177,7 +184,7 @@ module RoadBlaster
             default: m_ioq <= 8'hBF;              // 1004-1005: sound CPU status, never read by this game
         endcase
     always @(*)
-        if      (ma[15]) mdi = mrom;
+        if      (ma[15] | (bega & ma[14])) mdi = mrom;
         else if (m_ram)  mdi = ram0_o.a_q;
         else if (m_vram) mdi = ram1_o.a_q;
         else if (m_io)   mdi = m_ioq;
@@ -332,6 +339,7 @@ module RoadBlaster
     wire [12:0] s_cell = {s_code, s_half, s_row};
     wire [12:0] t_cell = {ram1_o.b_q[1:0], t_code, ~y[2:0]};           // valid when the attribute arrives
     reg  [12:0] gcell;
+    wire  [2:0] g_base = !bega ? 3'd0 : pl ? 3'd1 : 3'd4;             // first 8K of this plane's graphics
     wire [2:0] bitn   = (spr && s_at[2]) ? 3'd7 - px : px;             // bit 0 is the leftmost pixel
     wire [2:0] pix    = {g0[bitn], g1[bitn], g2[bitn]};
     wire [10:0] slot  = {(n[3] ? 6'b011111 : 6'b000000), n[2:0], 2'b00};
@@ -358,15 +366,15 @@ module RoadBlaster
             R_G0: begin
                 if (spr) begin
                     if (!wide) s_x <= ram1_o.b_q;
-                    gcell <= s_cell; gfx_addr <= {3'b000, s_cell};
+                    gcell <= s_cell; gfx_addr <= {g_base, s_cell};
                     wx <= {1'b0, wide ? s_x : ram1_o.b_q} + {5'd0, wide, 3'd0};
                 end else begin
-                    gcell <= t_cell; gfx_addr <= {3'b000, t_cell}; wx <= {1'b0, n, 3'd0};
+                    gcell <= t_cell; gfx_addr <= {g_base, t_cell}; wx <= {1'b0, n, 3'd0};
                 end
                 rw <= 2'd2; rs <= (spr && s_dy[7:4] != 4'd0) ? R_NEXT : R_G1;
             end
-            R_G1: begin g0 <= gfx_data; gfx_addr <= {3'b001, gcell}; rw <= 2'd2; rs <= R_G2; end
-            R_G2: begin g1 <= gfx_data; gfx_addr <= {3'b010, gcell}; rw <= 2'd2; rs <= R_G3; end
+            R_G1: begin g0 <= gfx_data; gfx_addr <= {g_base + 3'd1, gcell}; rw <= 2'd2; rs <= R_G2; end
+            R_G2: begin g1 <= gfx_data; gfx_addr <= {g_base + 3'd2, gcell}; rw <= 2'd2; rs <= R_G3; end
             R_G3: begin g2 <= gfx_data; px <= 3'd0; rs <= R_PX; end
             R_PX: begin
                 lb_wa <= {half, wx[7:0]}; wx <= wx + 9'd1; px <= px + 3'd1;

@@ -5,10 +5,10 @@ module road_blaster_ovl_tb;
     reg clk = 0;  always #6 clk = ~clk;
     reg reset = 0;  reg [15:0] hraw = 0, vpos = 300, vnext = 300;
     wire [23:0] rgb;  wire op;  wire [15:0] ga;  reg [7:0] gq;
-    reg [7:0] gfx [0:24575], m1 [0:4095];
+    reg [7:0] gfx [0:65535], m1 [0:4095];
     chip_pool_pkg::ram_i_t r1i;  chip_pool_pkg::ram_o_t r1o;
-    always @(posedge clk) begin gq <= gfx[ga[14:0]]; r1o.b_q <= m1[r1i.b_addr[11:0]]; r1o.a_q <= 0; end
-    RoadBlaster dut (.reset(reset), .clk_sys(clk), .p1(7'd0), .cab(4'd0), .dsw(16'hFFFF), .sound_l(), .sound_r(), .rom_addr(), .rom_data(8'hEA),
+    always @(posedge clk) begin gq <= gfx[ga]; r1o.b_q <= m1[r1i.b_addr[11:0]]; r1o.a_q <= 0; end
+    RoadBlaster dut (.reset(reset), .clk_sys(clk), .bega($test$plusargs("BEGA") != 0), .p1(7'd0), .cab(4'd0), .dsw(16'hFFFF), .sound_l(), .sound_r(), .rom_addr(), .rom_data(8'hEA),
         .gfx_addr(ga), .gfx_data(gq), .pause(1'b1), .disc_hold(1'b0), .post_seek_frames(4'd0), .disc_2997(1'b1), .disc_leader(17'd0),
         .vblank(1'b0), .ld_search_cmd_o(), .ld_play_end_o(), .ld_frame_o(), .ld_playing_o(), .ovl_hraw(hraw), .ovl_vpos(vpos), .ovl_vnext(vnext),
         .ovl_rgb(rgb), .ovl_opaque(op), .dbg_led(), .ldp_0_i(), .ldp_0_o('0), .ay_0_i(), .ay_0_o('0), .jt49_0_i(), .jt49_0_o('0),

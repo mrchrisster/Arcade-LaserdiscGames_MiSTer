@@ -1,23 +1,25 @@
-"""Score saving: rtl/score_keeper.sv on Road Blaster, Badlands, GP World and Cobra Command's boards, and Cliff Hanger's
+"""Score saving: rtl/score_keeper.sv on Road Blaster, Bega's Battle, Badlands, GP World and Cobra Command's boards, and Cliff Hanger's
 battery RAM, in ModelSim (all at once).
 
-python sim/run_score_keeper_sim.py --rb DIR --bl DIR --gp IDX0.BIN --co IDX0.BIN --cl DIR [--work DIR]
---rb / --bl: the ROM directories of the other two scripts; --cl: cliff_u1.bin to cliff_u5.bin; --gp / --co: index 0 of the launcher as one file. None is in the repository.
+python sim/run_score_keeper_sim.py --rb DIR --bg IDX0.BIN --bl DIR --gp IDX0.BIN --co IDX0.BIN --cl DIR [--work DIR]
+--rb / --bl: the ROM directories of the other two scripts; --cl: cliff_u1.bin to cliff_u5.bin; --bg / --gp / --co: index 0 of the launcher as one file. None is in the repository.
 """
 import argparse, random, subprocess, sys, tempfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MS = Path("C:/intelFPGA_lite/17.0/modelsim_ase/win32aloem")
-ap = argparse.ArgumentParser(); [ap.add_argument("--" + x) for x in ("rb", "bl", "gp", "co", "cl", "work")]; o = ap.parse_args()
+ap = argparse.ArgumentParser(); [ap.add_argument("--" + x) for x in ("rb", "bg", "bl", "gp", "co", "cl", "work")]; o = ap.parse_args()
 tmp = Path(o.work or tempfile.mkdtemp()); hx = lambda b: "\n".join("%02x" % x for x in b)
 M = "rtl/cpu/MCL86/"
-B = {"RB": ["rtl/cpu/cpu6502.sv", "rtl/boards/roadblaster/RoadBlaster.sv"], "BL": ["rtl/cpu/MC6809/mc6809is.v", "rtl/boards/badlands/Badlands.sv"],
+B = {"RB": ["rtl/cpu/cpu6502.sv", "rtl/boards/roadblaster/RoadBlaster.sv"], "BG": ["rtl/cpu/cpu6502.sv", "rtl/boards/roadblaster/RoadBlaster.sv"],
+     "BL": ["rtl/cpu/MC6809/mc6809is.v", "rtl/boards/badlands/Badlands.sv"],
      "GP": ["rtl/gpworld/gpw_sprites.sv", "rtl/gpworld/GPWorld.sv"],
      "CO": [M + "Core/biu_max.v", M + "Core/eu.v", M + "EU4Kx32.sv", "rtl/dlair2/dl2_bus.sv", "rtl/mach3/Mach3.sv"],
      "CL": ["rtl/cliff/bin17_to_bcd5.sv", "rtl/cliff/tms9928a_regs.sv", "rtl/cliff/tms9928a_render.sv", "rtl/cliff/CliffHanger.sv"]}
 def image(b):
     if b == "RB":
         r = lambda n: (Path(o.rb) / n).read_bytes(); p = r("01.bin") + r("00.bin") + r("02.bin"); return p, p[0x1784:0x1784 + 50]
+    if b == "BG": p = Path(o.bg).read_bytes()[:0x10000]; return p, b"\x50\x39\x01" + p[0x4460:0x4460 + 54]
     if b == "BL":
         p = b"".join((Path(o.bl) / n).read_bytes() for n in ("badlands.a13", "badlands.a14"))
         p = p[:-2] + b"\xe0\x00"          # start after the self test (ten million clocks), where the program also restarts itself

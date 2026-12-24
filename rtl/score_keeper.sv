@@ -18,10 +18,15 @@ module score_keeper #(
     parameter [13:0] WORK  = 14'h0270,
     parameter        XTRA  = 1'b0,
     parameter [13:0] XA    = 14'h0000,
+    // the board's other game (alt = 1), without XTRA
+    parameter  [9:0] N2    = N,
+    parameter  [7:0] ID2   = ID,
+    parameter [13:0] WORK2 = WORK,
     parameter [27:0] QUIET = 28'd80_000_000
 )(
     input             clk,
     input             run,             // board out of reset
+    input             alt,
     input             en,              // this board is running the game the keeper is for
     input             trap,
     input             touch,
@@ -50,14 +55,15 @@ module score_keeper #(
     reg        bad, store, ready, dirty, touch_q, trap_q;
     reg [27:0] quiet;
 
-    // header bytes at N .. N+3
-    wire [9:0] hi  = i - N;
-    wire       hdr = (i >= N);
-    wire [7:0] hd  = (hi[1:0] == 2'd0) ? "H" : (hi[1:0] == 2'd1) ? "S" : (hi[1:0] == 2'd2) ? ID : sum;
+    // header bytes at n .. n+3
+    wire [9:0] n   = alt ? N2 : N;
+    wire [9:0] hi  = i - n;
+    wire       hdr = (i >= n);
+    wire [7:0] hd  = (hi[1:0] == 2'd0) ? "H" : (hi[1:0] == 2'd1) ? "S" : (hi[1:0] == 2'd2) ? (alt ? ID2 : ID) : sum;
     wire       act = (st == CHECK) | (st == LOAD) | (st == STORE);
 
     wire [13:0] va = VAULT + {4'd0, i};
-    wire [13:0] wa = WORK + {4'd0, i};
+    wire [13:0] wa = (alt ? WORK2 : WORK) + {4'd0, i};
     wire [13:0] load_src = hdr ? VAULT + (hi[0] ? 14'd8 : 14'd9) : va;
     wire [13:0] load_dst = hdr ? XA + {13'd0, hi[0]} : wa;
 
@@ -101,7 +107,7 @@ module score_keeper #(
                 if (t == 2'd2) d <= q;
                 if (t == 2'd3) begin
                     i <= i + 10'd1;
-                    if (i == N - 10'd1 + (XTRA ? 10'd2 : 10'd0)) st <= RELEASE;
+                    if (i == n - 10'd1 + ((XTRA && !alt) ? 10'd2 : 10'd0)) st <= RELEASE;
                 end
             end
             STORE: begin
