@@ -156,6 +156,13 @@ The firmware logs every mount, seek, play start/stop and unexplained frame jump 
   - `sdram_phase_cal|t_* -> tgt*` (boot-only calibration sweep)
   - `CliffHanger|u_tms|regs*` (Z80-written TMS9928A registers, ≤ 1 MHz)
 
+### H. Making Room (Interstellar, Dec 2026)
+With Interstellar the design needed 4,196 to 4,201 LABs; the chip has 4,191. What made it fit (97 to 98% of the ALMs):
+- **One 8088** (`rtl/cpu/MCL86/mcl88.sv`, `mcl88_0`) for Dragon's Lair II and the M.A.C.H. 3 family, shared at its pins; each board had a private one.
+  `biu_max` takes the timing as an input (`FAST`) instead of parameters. Compared with the old pair clock by clock on random programs, bus waits, interrupts and resets.
+- **Super Don Quix-ote's score table** (`sdq_hiscore.sv`) in MLAB memory instead of 960 registers.
+- `OPTIMIZATION_TECHNIQUE BALANCED` instead of `SPEED` saves about 300 ALMs more. An `AREA` assignment on single instances had no effect.
+
 ---
 
 ## 5. Verification & Build Commands

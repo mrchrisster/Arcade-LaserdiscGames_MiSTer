@@ -14,7 +14,7 @@ M = "rtl/cpu/MCL86/"
 B = {"RB": ["rtl/cpu/cpu6502.sv", "rtl/boards/roadblaster/RoadBlaster.sv"], "BG": ["rtl/cpu/cpu6502.sv", "rtl/boards/roadblaster/RoadBlaster.sv"],
      "BL": ["rtl/cpu/MC6809/mc6809is.v", "rtl/boards/badlands/Badlands.sv"],
      "GP": ["rtl/gpworld/gpw_sprites.sv", "rtl/gpworld/GPWorld.sv"],
-     "CO": [M + "Core/biu_max.v", M + "Core/eu.v", M + "EU4Kx32.sv", "rtl/dlair2/dl2_bus.sv", "rtl/mach3/Mach3.sv"],
+     "CO": [M + "Core/biu_max.v", M + "Core/eu.v", M + "EU4Kx32.sv", M + "mcl88.sv", "rtl/dlair2/dl2_bus.sv", "rtl/mach3/Mach3.sv"],
      "CL": ["rtl/cliff/bin17_to_bcd5.sv", "rtl/cliff/tms9928a_regs.sv", "rtl/cliff/tms9928a_render.sv", "rtl/cliff/CliffHanger.sv"]}
 def image(b):
     if b == "RB":

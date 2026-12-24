@@ -190,34 +190,24 @@ typedef struct packed {
     logic        we;
 } m6502_o_t;
 
-// MCL86 8088 execution unit (mcl86_eu_core, TEST_N inactive). The bus unit (biu_max) stays on each board: its timing
-// parameters differ per board. reset_n is on the bus: Dragon's Lair II holds its CPU in reset during the SDRAM phase sweep
+// 8088 (rtl/cpu/MCL86/mcl88.sv), at its pins. reset_n is on the bus: Dragon's Lair II holds its CPU in reset during the
+// SDRAM phase sweep
 typedef struct packed {
     logic        reset_n;
-    logic        biu_done;
-    logic        biu_clk_counter_zero;
-    logic        biu_nmi_caught;
-    logic        biu_intr;
-    logic  [7:0] pfq_top_byte;
-    logic        pfq_empty;
-    logic [15:0] pfq_addr_out;
-    logic [15:0] biu_es;
-    logic [15:0] biu_ss;
-    logic [15:0] biu_cs;
-    logic [15:0] biu_ds;
-    logic [15:0] biu_rm;
-    logic [15:0] biu_reg;
-    logic [15:0] biu_ret;
-} mcl86eu_i_t;
+    logic        clk;       // 8088 CLK pin
+    logic        ready;
+    logic        nmi;
+    logic        intr;
+    logic  [7:0] ad_in;
+} mcl88_i_t;
 
 typedef struct packed {
-    logic [15:0] eu_biu_command;
-    logic [15:0] eu_biu_dataout;
-    logic [15:0] eu_register_r3;
-    logic        eu_prefix_lock;
-    logic        eu_flag_i;
-    logic        biu_nmi_debounce;
-} mcl86eu_o_t;
+    logic        lock_n;
+    logic        ad_oe;
+    logic [19:0] ad_out;
+    logic        s6_3_mux;
+    logic  [2:0] s2_s0;
+} mcl88_o_t;
 
 // Laserdisc player HLE (rtl/ldp/ldp_top.sv: shared transport + LD-V1000 / PR-7820 / PR-8210 / LDP-1450 front-ends)
 typedef struct packed {

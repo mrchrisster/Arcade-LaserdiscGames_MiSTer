@@ -43,7 +43,7 @@ GAMES = [
     ("esh",          "Esh's Aurunmilla",             R2997,  0x0F, ("esh",)),
     ("firefox",      "Firefox",                      R2997,  GAME_UNKNOWN, ("firefox",)),
     ("galaxy",       "Galaxy Ranger",                R2997,  GAME_UNKNOWN, ("galaxy",)),
-    ("interstellar", "Interstellar",                 R2997,  GAME_UNKNOWN, ("interstellar",)),
+    ("interstellar", "Interstellar",                 R2997,  0x11, ("interstellar",)),
     ("roadblaster",  "Road Blaster",                 R2997,  0x0D, ("rb", "roadblaster")),
     ("blazer",       "Star Blazers",                 R2997,  GAME_UNKNOWN, ("starblazers", "blazer")),
     # PAL. --game only, never auto-detected, and the core cannot play it yet.

@@ -36,6 +36,7 @@ GAMES = [
     ("begas",    "Bega's Battle",                [r"^bega"]),
     ("rblaster", "Road Blaster",                 [r"road[ _]?blaster"]),
     ("konblands", "Badlands",                    [r"badlands"]),
+    ("istellar", "Interstellar",                 [r"^interstellar", r"^istellar"]),
     ("esh",      "Esh's Aurunmilla",             [r"^esh", r"aurun"]),
     # Singe games (American Laser Games, RDG2010's "ALG Collection for SINGE"): Lua scripts
     # drive the video; the core runs them with its Singe engine.

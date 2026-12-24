@@ -1,0 +1,65 @@
+<misterromdescription>
+    <name>Interstellar</name>
+    <region>World</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version></version>
+    <alternative></alternative>
+    <platform></platform>
+    <series></series>
+    <year>1983</year>
+    <manufacturer>Funai / Gakken</manufacturer>
+    <category>LaserDisc</category>
+
+    <setname same_dir="1">istellar</setname>
+    <parent>istellar</parent>
+    <mameversion>0270</mameversion>
+    <rbf>LaserdiscGames</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>1</players>
+    <joystick>8-way</joystick>
+    <special_controls></special_controls>
+    <num_buttons>2</num_buttons>
+    <buttons names="Fire,Button 2,-,-,Coin,Start 1P,Start 2P,Pause" default="A,B,X,Y,Select,Start,R,L"/>
+
+    <!-- Two six-way switches, active high, read as port 02 and bits 0-2 of port 03. -->
+    <switches default="01,00">
+        <dip bits="0"     name="Demo Sounds"   ids="Off,On"/>
+        <dip bits="1,3"   name="Coin 1"        ids="1C/1C,2C/1C,1C/3C,2C/3C,1C/2C,1C/1C,1C/6C,1C/1C"/>
+        <dip bits="7,9"   name="Coin 2"        ids="1C/1C,2C/1C,1C/3C,2C/3C,1C/2C,1C/1C,1C/6C,1C/1C"/>
+        <dip bits="4,5"   name="Lives"         ids="3,4,5,10"/>
+        <dip bits="6"     name="Barrier UFO"   ids="Yes,No"/>
+    </switches>
+
+    <!-- GAME-ID byte 0: 11 = Interstellar. Byte 1: post-seek film ticks. Byte 2: player from the board.
+         Bytes 3-4: disc frame the .m2v starts at when it is mounted without a framefile. -->
+    <rom index="1">
+        <part>11 00 00 01 00</part>
+    </rom>
+
+    <!-- Index 0, packed to match rtl/boards/interstellar/Interstellar.sv:
+         0x0000 main Z80 40K, 0xA000 sound Z80 8K, 0xC000 disc Z80 8K, 0xE000 graphics (3 planes of 8K), 0x14000 colour PROMs (R, G, B). -->
+    <rom index="0" md5="none" zip="istellar.zip|interstellar.zip">
+        <part crc="5d643381" name="rom2.top"/>
+        <part crc="ce5a2b09" name="rom3.top"/>
+        <part crc="7c2cb1f1" name="rom4.top"/>
+        <part crc="354377f6" name="rom5.top"/>
+        <part crc="0319bf40" name="rom6.top"/>
+        <part crc="4f34fb1d" name="rom1.top"/>
+        <part crc="165cbc57" name="rom11.bot"/>
+        <part crc="9d79acb6" name="rom9.bot"/>
+        <part crc="e9c9e490" name="rom8.bot"/>
+        <part crc="1447ce3a" name="rom7.bot"/>
+        <part crc="5c52f844" name="red6b.bot"/>
+        <part crc="7d8c845c" name="green6c.bot"/>
+        <part crc="5ebb81f9" name="blue6d.bot"/>
+    </rom>
+
+    <remark>Interstellar (Funai) - Pioneer LD-V1000 - three Z80, two SN76489</remark>
+    <mratimestamp>20261223000000</mratimestamp>
+</misterromdescription>

@@ -37,6 +37,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/roadblaster/RoadBlaste
 set_global_assignment -name VERILOG_FILE rtl/cpu/MC6809/mc6809is.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/badlands/Badlands.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/esh/EshsAurunmilla.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/interstellar/Interstellar.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cpu/cpu6502.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mach3/Mach3.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mach3/mach3_sound.sv
@@ -65,6 +66,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/dlair2/DragonsLair2.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cpu/MCL86/EU4Kx32.sv
 set_global_assignment -name VERILOG_FILE rtl/cpu/MCL86/Core/biu_max.v
 set_global_assignment -name VERILOG_FILE rtl/cpu/MCL86/Core/eu.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/cpu/MCL86/mcl88.sv
 
 # CPU - Z80
 set_global_assignment -name QIP_FILE rtl/cpu/T80/T80.qip

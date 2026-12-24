@@ -6,7 +6,7 @@
 <h1 align="center">Laserdisc Games FPGA Core</h1>
 
 <p align="center">
-  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Bega's Battle, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Galaxy Ranger, Us vs Them and Cobra Command.
+  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Bega's Battle, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Galaxy Ranger, Interstellar, Us vs Them and Cobra Command.
 </p>
 
 <p align="center">
@@ -122,6 +122,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Astron Belt | 1983 | Sega | original arcade program with ship, shots and explosions, and its analog sound board rebuilt from the circuit diagram; new; see [`docs/astron_belt_sound_board.md`](docs/astron_belt_sound_board.md) and [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md) |
 | Galaxy Ranger | 1983 | Sega | original arcade program on Astron Belt's boards; new; one sound effect missing; see [`docs/galaxy_ranger.md`](docs/galaxy_ranger.md) |
 | Bega's Battle | 1983 | Data East | original arcade program on Road Blaster's board; new, see [`docs/begas_battle.md`](docs/begas_battle.md) |
+| Interstellar | 1983 | Funai / Gakken | original arcade program with its sound effects; new, see [`docs/interstellar_board.md`](docs/interstellar_board.md) |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
 | GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds included (Hypseus samples, see below) |
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |
@@ -265,6 +266,7 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Bega's Battle | `begas.zip` (MAME) or `bega.zip` (Daphne). The sound program `an06` is missing from some copies |
 | Badlands | `konblands.zip` (or Daphne's `badlands.zip`), `ldv1000.zip`. MAME's own `badlands.zip` is a different game, Atari's 1989 racer |
 | Esh's Aurunmilla | `esh.zip`, `ldv1000.zip` |
+| Interstellar | `istellar.zip` (MAME) or `interstellar.zip` (Daphne) |
 | M.A.C.H. 3 | `mach3.zip`, and `m3target.bin` ([why](#missing-files)) |
 | Astron Belt | `astron.zip`, `ldv1000.zip` |
 | Galaxy Ranger | `galaxyrp.zip` or `galaxyp.zip`, `ldv1000.zip` |
@@ -354,6 +356,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Bega's Battle | Fire | Barrier | Teleport | | 1 Player Start | 2 Player Start | Pause |
 | Badlands | Shoot | Shoot | | Service | Start | Start, skipping the opening dialogue | Pause |
 | Esh's Aurunmilla | Action | Action | | Test menu | 1 Player Start | 2 Player Start | Pause |
+| Interstellar | Fire | Button 2 | | Test switch | 1 Player Start | 2 Player Start | Pause |
 | Cobra Command | Gun | Missile | | | 1 Player Start | 2 Player Start | Pause |
 | M.A.C.H. 3 | Fire | Bomb | | | 1 Player Start | 2 Player Start | Pause |
 | Astron Belt | Fire | Continue | | | 1 Player Start | 2 Player Start | Pause |
@@ -404,7 +407,7 @@ This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (
   - Integer **Tremor** (`libvorbisidec` + `libogg`) feeding a 4096-word 44.1 kHz stereo hardware PCM ring buffer mixed with the arcade board audio
   - Uncompressed POSIX `.tar` (`ustar`) + Daphne `.txt` multi-file framefile parser
   - Hardware `m2v_es_streamer` DMA with Sequence Header replay (`hdr_ram`)
-- **All 10 Arcade Boards Enabled**: Dragon's Lair / Space Ace / Thayer's Quest, Cliff Hanger / Goal To Go (TMS9928A overlay), Super Don Quix-ote, Dragon's Lair II (8088 + SDRAM + LDP-1450 text overlay), M.A.C.H. 3 / Cobra Command / Us vs Them, GP World (sprite ROM arbitrated onto `ram2`), Astron Belt, Road Blaster (two 6502, two AY-3-8910, LDP-1000), Badlands (6809, SN76489, LD-V1000), and Esh's Aurunmilla (Z80, battery RAM, LD-V1000).
+- **All 11 Arcade Boards Enabled**: Dragon's Lair / Space Ace / Thayer's Quest, Cliff Hanger / Goal To Go (TMS9928A overlay), Super Don Quix-ote, Dragon's Lair II (8088 + SDRAM + LDP-1450 text overlay), M.A.C.H. 3 / Cobra Command / Us vs Them, GP World (sprite ROM arbitrated onto `ram2`), Astron Belt, Road Blaster (two 6502, two AY-3-8910, LDP-1000), Badlands (6809, SN76489, LD-V1000), Esh's Aurunmilla (Z80, battery RAM, LD-V1000), and Interstellar (three Z80, two SN76489, LD-V1000).
 - **CRT H offset / CRT V offset** (Video page, `CRT 480i` and `CRT 240p` only): move the picture, as in other arcade cores. + is right and down; down ends at +3.
 - **CRT scale** (same page, same modes): shrinks film and game graphics together, 100% to 88%, so that a TV set up for consoles does not cut off the edges. The launcher remembers all three with "Save settings".
 - **OSD Video Timing**: `HDMI 480p` (59.94 Hz), `CRT 480i` (15.734 kHz interlaced), `CRT 240p` (15.734 kHz progressive), and `Film 24Hz` (23.976 Hz exact).

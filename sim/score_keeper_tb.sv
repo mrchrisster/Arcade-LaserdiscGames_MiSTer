@@ -94,13 +94,15 @@ module score_keeper_tb;
     wire [15:0] pc = zo.a;
 `else
     reg pause = 0;
+    chip_pool_pkg::mcl88_i_t ci;  chip_pool_pkg::mcl88_o_t co;
+    mcl88 cpu (.core_clk(clk), .fast(1'b0), .i(ci), .o(co));
     Mach3 #(.CLK_HZ(HZ)) dut (.pause(pause), .core_clk(clk), .reset_n(reset), .in1(8'h11), .in4(8'd0), .dsw(8'd0), .track_h(8'hFF), .track_v(8'hFF),
         .ioctl_addr(25'd0), .ioctl_data(8'd0), .ioctl_wr(1'b0), .ioctl_index(8'd0), .rom_addr(ra), .rom_data(rq), .ld_blip(), .ld_cmd_stb(),
         .ld_cmd_byte(), .ld_frame(17'd0), .ld_video_active(1'b1), .ld_overlay_en(), .bg_priority(), .spritebank(), .video_en(), .tgt_addr(),
         .tgt_data(8'd0), .tgt_start(1'b0), .tgt_bank(1'b0), .snd_data(), .snd_stb(), .vram_rd_a(12'd0), .vram_rd_d(), .chram_rd_a(12'd0),
         .chram_rd_d(), .spram_rd_a(8'd0), .spram_rd_d(), .pal_we(), .pal_wa(), .pal_wd(), .vblank(1'b0), .dbg_addr(), .dbg_type(), .dbg_halt(),
         .is_cobra(1'b1), .nv_download(nvd), .nv_wr(nvw), .nv_addr(nva), .nv_din(nvi), .nv_q(nvq), .nv_request(req),
-        .mcl86eu_0_i(), .mcl86eu_0_o('0), .ram0_i(ri), .ram0_o(ro), .ram1_i(oi[0]), .ram1_o(oo[0]), .ram2_i(oi[1]), .ram2_o(oo[1]),
+        .mcl88_0_i(ci), .mcl88_0_o(co), .ram0_i(ri), .ram0_o(ro), .ram1_i(oi[0]), .ram1_o(oo[0]), .ram2_i(oi[1]), .ram2_o(oo[1]),
         .ram3_i(oi[2]), .ram3_o(oo[2]));
     wire [15:0] pc = dut.a;
 `endif
