@@ -44,6 +44,7 @@
 - **Update:** unpack the new zip over the old files and run the script again. Your games and high scores are kept.
 - **Goal To Go and the light gun games** (Mad Dog McCree and others): also copy their `.mra` from the zip's **Launchers in progress** folder to `_Arcade` before step 3. The light gun games are described under [Singe games](#singe-games-american-laser-games).
 - **A game is skipped or a file is missing:** see [If the script skips a game](#if-the-script-skips-a-game) and [Missing files](#missing-files).
+- **Picture:** the core starts in `CRT 480i`, for a 15 kHz CRT; HDMI screens show it too. For HDMI only, `HDMI 480p` on the OSD Video page (**Video Timing**, then "Save settings") gives a steadier picture. With `forced_scandoubler=1` or `vga_scaler=1` in `MiSTer.ini`, `CRT 480i` is replaced by 480p by itself.
 - **A game started from the main Arcade list has no picture:** start it from **_Laserdisc Games** instead.
 
 ### What the script does for you
@@ -410,7 +411,7 @@ This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (
 - **All 11 Arcade Boards Enabled**: Dragon's Lair / Space Ace / Thayer's Quest, Cliff Hanger / Goal To Go (TMS9928A overlay), Super Don Quix-ote, Dragon's Lair II (8088 + SDRAM + LDP-1450 text overlay), M.A.C.H. 3 / Cobra Command / Us vs Them, GP World (sprite ROM arbitrated onto `ram2`), Astron Belt, Road Blaster (two 6502, two AY-3-8910, LDP-1000), Badlands (6809, SN76489, LD-V1000), Esh's Aurunmilla (Z80, battery RAM, LD-V1000), and Interstellar (three Z80, two SN76489, LD-V1000).
 - **CRT H offset / CRT V offset** (Video page, `CRT 480i` and `CRT 240p` only): move the picture, as in other arcade cores. + is right and down; down ends at +3.
 - **CRT scale** (same page, same modes): shrinks film and game graphics together, 100% to 88%, so that a TV set up for consoles does not cut off the edges. The launcher remembers all three with "Save settings".
-- **OSD Video Timing**: `HDMI 480p` (59.94 Hz), `CRT 480i` (15.734 kHz interlaced), `CRT 240p` (15.734 kHz progressive), and `Film 24Hz` (23.976 Hz exact).
+- **OSD Video Timing**: `CRT 480i` (15.734 kHz interlaced, the default), `HDMI 480p` (59.94 Hz), `CRT 240p` (15.734 kHz progressive), and `Film 24Hz` (23.976 Hz exact).
 - LaserDisc is simulated, but not fully accurate.
 
 ### Building from Source
