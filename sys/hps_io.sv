@@ -108,6 +108,7 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 
 	output      [1:0] buttons,
 	output            forced_scandoubler,
+	output            vga_scaler,
 	output            direct_video,
 	input             video_rotated,
 
@@ -195,7 +196,7 @@ assign HPS_BUS[15:0] = EXT_BUS[32] ? EXT_BUS[15:0] : fp_enable ? fp_dout : io_do
 
 reg [15:0] cfg;
 assign buttons = cfg[1:0];
-//cfg[2] - vga_scaler handled in sys_top
+assign vga_scaler = cfg[2];   // also handled in sys_top
 //cfg[3] - csync handled in sys_top
 assign forced_scandoubler = cfg[4];
 //cfg[5] - ypbpr handled in sys_top

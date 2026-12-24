@@ -201,12 +201,12 @@ wire  [7:0] prog_qb;
 // tile+sprite overlay genlocked onto the disc picture, so the band would only
 // duplicate it and steal rows from the game's own display.
 wire band_off = status[20] | cliff_board | is_dl2 | is_sdq | mach3_board | is_gpw | is_astron | is_singe | is_rblast | is_badl | is_esh | is_istel;
-// Video Timing (status[22:21]):
+// Video Timing (menu entry status[55:54], see rtl/video/vid_timing_pick.sv):
 //   2'd0 = HDMI 480p (59.94 Hz progressive, 27 MHz)
 //   2'd1 = CRT 480i  (15.734 kHz interlaced fields w/ N64 half-line, pixrep)
 //   2'd2 = CRT 240p  (15.734 kHz progressive 240p60 scanlines, pixrep)
 //   2'd3 = Film 24Hz (23.976024 Hz exact 875x1287 progressive film raster)
-wire [1:0] vid_timing_sel = status[22:21];
+wire [1:0] vid_timing_sel;
 wire       crt_480i_mode  = (vid_timing_sel == 2'd1);
 wire       crt_240p_mode  = (vid_timing_sel == 2'd2);
 wire       film_24p_mode  = (vid_timing_sel == 2'd3);
@@ -230,7 +230,7 @@ localparam CONF_STR = {
 	"H4O[42],Autosave Scores,On,Off;",
 	"-;",
 	"P1,Video;",
-	"P1OLM,Video Timing,HDMI 480p,CRT 480i,CRT 240p,Film 24Hz;",
+	"P1O[55:54],Video Timing,CRT 480i,HDMI 480p,CRT 240p,Film 24Hz;",
 	"H5P1O[49:46],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[53:50],CRT V offset,0,+1,+2,+3,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[45:43],CRT scale,100%,98%,97%,95%,93%,92%,90%,88%;",
@@ -262,7 +262,9 @@ localparam CONF_STR = {
 	"V,v",`BUILD_DATE
 };
 
-wire        forced_scandoubler;
+wire        forced_scandoubler, vga_scaler;
+wire [63:0] status_new;
+wire        status_migrate;
 wire  [1:0] buttons;
 // DIAG-REVERT-2026-10-15: original below
 // wire [31:0] status;
@@ -335,9 +337,12 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.video_rotated(video_rotated),
 
 	.forced_scandoubler(forced_scandoubler),
+	.vga_scaler(vga_scaler),
 
 	.buttons(buttons),
 	.status(status),
+	.status_in({64'd0, status_new}),
+	.status_set(status_migrate),
 	.status_menumask({~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(hps_ioctl_download),
@@ -374,6 +379,13 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_din(sd_buff_din_arr),
 	.sd_buff_wr(sd_buff_wr)
+);
+
+vid_timing_pick vid_timing_pick
+(
+	.clk(CLK_CORE), .status(status),
+	.forced_scandoubler(forced_scandoubler), .vga_scaler(vga_scaler), .direct_video(direct_video),
+	.timing(vid_timing_sel), .status_new(status_new), .migrate(status_migrate)
 );
 
 ////////////////////   CLOCKS   ///////////////////

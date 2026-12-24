@@ -158,6 +158,7 @@ set_global_assignment -name VERILOG_FILE rtl/mpeg2/yuv2rgb.v
 # Streamer, Overlay CDC & Scoreboard LED Band
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/m2v_es_streamer.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/ovl_line_cdc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/vid_timing_pick.sv
 set_global_assignment -name VERILOG_FILE rtl/video/led_band.v
 
 # RV32IMC Soft-Core (Hazard3) + Dedicated DDR3 ram2 D-Cache + Audio PCM FIFO + VLDP Subsystem
