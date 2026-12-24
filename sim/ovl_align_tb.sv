@@ -86,11 +86,13 @@ module ovl_align_tb;
         .dot_h_blank     (dot_h_blank),
         .dot_v_blank     (dot_v_blank),
         .dot_pixrep      (1'b0),
-        .dot_interlaced  (1'b0),
+        .dot_interlaced  (1'b1),         // 480i: the lines below step by two
         .dot_p240        (1'b0),
         .dot_act_w       (12'd720),
         .dot_act_h       (12'd480),
         .dot_flip        (1'b0),
+        .dot_shrink      (4'd0),
+        .dot_in_pic      (),
         .dot_x_512       (),
         .dot_y_vid       (),
         .dot_ovl_rgb     (),
@@ -339,13 +341,17 @@ module ovl_align_tb;
     reg [7:0] as_pval;
     reg [23:0] exp_as_rgb;
     reg        exp_as_op;
+    reg        sd_in;
 
     // Verify AT THE EXACT line_bram write edge (u_cdc_sdq.core_wr_en == 1)!
     always @(posedge clk_core) begin
         if (check_active && u_cdc_sdq.core_wr_en) begin
             sx = u_cdc_sdq.core_wr_x[8:1];
             // --- SuperDon expected pixel ---
-            sd_sy   = (core_sy * 16'd239) >> 8;
+            // placed as on the cabinet (docs/sdq_text_position.md): first row on line 15, 5 columns in
+            sd_in   = (u_cdc_sdq.core_wr_x >= 9'd5);
+            sx      = (u_cdc_sdq.core_wr_x - 9'd5) >> 1;
+            sd_sy   = core_sy - 16'd15;
             sd_code = sd_vram[{sd_sy[7:3], sx[7:3]}];
             sd_row32 = {sd_chr_rom[{sd_code, sd_sy[2:0], 2'd0}],
                         sd_chr_rom[{sd_code, sd_sy[2:0], 2'd1}],
@@ -353,7 +359,7 @@ module ovl_align_tb;
                         sd_chr_rom[{sd_code, sd_sy[2:0], 2'd3}]};
             sd_pix     = (sd_row32 >> ({2'd0, ~sx[2:0]} << 2)) & 4'hF;
             exp_sd_rgb = sdq_prom_rgb(sdq_pal[sd_pix]);
-            exp_sd_op  = (sd_pix != 4'd15);
+            exp_sd_op  = sd_in && (sd_pix != 4'd15);
 
             checked_sdq = checked_sdq + 1;
             if (sdq_ovl_opaque !== exp_sd_op || (exp_sd_op && sdq_ovl_rgb !== exp_sd_rgb)) begin
@@ -365,6 +371,7 @@ module ovl_align_tb;
             end
 
             // --- Astron expected pixel ---
+            sx = u_cdc_sdq.core_wr_x[8:1];
             as_sy   = core_sy[7:0] + 8'd16;
             as_code = as_fix[{as_sy[7:3], sx[7:3]}];
             as_p0   = as_chr_rom[{1'b0, as_code, as_sy[2:0]}];
@@ -528,11 +535,13 @@ module ovl_align_tb;
         @(posedge clk_core); m3_pal_we <= 1'b0;
 
         // Warm up 1 line (hblank prefetches next line cell 0)
-        run_dot_line(12'd16);
+        run_dot_line(12'd36);
+        run_dot_line(12'd38);
         check_active = 1;
-        run_dot_line(12'd18);
-        run_dot_line(12'd20);
-        run_dot_line(12'd22);
+        run_dot_line(12'd40);
+        run_dot_line(12'd42);
+        run_dot_line(12'd44);
+        for (i = 46; i < 246; i = i + 2) run_dot_line(i[11:0]);
         check_active = 0;
 
         $display("[OVL-ALIGN] SuperDon checked=%0d pixels, errors=%0d", checked_sdq, fail_sdq);

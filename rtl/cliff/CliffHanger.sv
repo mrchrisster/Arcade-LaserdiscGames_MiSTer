@@ -267,25 +267,28 @@ module CliffHanger
     wire [19:0] frame_bcd;
     bin17_to_bcd5 u_bcd (.clk(clk_sys), .reset_n(reset), .bin(ld_curr_frame), .bcd(frame_bcd));
 
-    // Goal To Go's disc carries CHAPTER codes alongside picture numbers, and the
-    // game identifies the disc side from one: 0x881DDD = side 1, 0x8F7DDD = side 2.
-    // The ISR at $040E requires the low 12 bits to be 0xDDD, shifts right 4 and
-    // masks 0x7F, giving 0x01 / 0x77 at $E1BA; the side check at $0845 compares
-    // against exactly those. The .dlv carries no chapter data, so synthesise one on
-    // 1 field in 16 -- often enough for the side check, rare enough to leave the
-    // picture-number stream intact for the up-to-speed test at $0341, which needs
-    // consecutive picture codes to agree.
-    reg [3:0] phil_slot;
+    // Goal To Go. A disc carries its code on lines 17 and 18, so the board interrupts twice per field, and the game wants
+    // that: $0176 stores two codes, the NMI ($0300) then takes the picture number only when both agree (that is what
+    // clears bit 1 of $E126, WAITING FOR DISC TO COME UP TO SPEED at $07BA). The two have to arrive after the NMI: it runs
+    // for up to 1.3 ms and its end throws away what is stored. On a real screen line 17 is 44 lines after the VDP's
+    // interrupt (end of row 192). The second code comes two lines later instead of one, the handler needs 60 us.
+    // The picture number is on the first field of a film frame, the CHAPTER code on the other. The game tells the disc side
+    // by it: 0x881DDD = side 1, 0x8F7DDD = side 2 ($040E makes 01 / 77 of it at $E1BA, checked at $0845).
+    localparam [31:0] VBI_17 = (64'd2796 * CLK_HZ) / 64'd1_000_000, VBI_18 = (64'd2923 * CLK_HZ) / 64'd1_000_000;
+    reg  [21:0] vbi_cnt;
+    reg         vbi_field;                                                    // 1 = the field with the chapter code
+    reg  [23:0] vbi_code;
+    wire        vbi_17 = is_gtg && (vbi_cnt == VBI_17[21:0]), vbi_18 = is_gtg && (vbi_cnt == VBI_18[21:0]);
     always @(posedge clk_sys) begin
-        if (!reset)          phil_slot <= 4'd0;
-        else if (vblank_tick) phil_slot <= phil_slot + 4'd1;
+        if (!reset) begin vbi_cnt <= 22'd0; vbi_field <= 1'b0; vbi_code <= 24'd0; end
+        else begin
+            vbi_cnt <= vblank_tick ? 22'd0 : vbi_cnt + 22'd1;
+            if (vblank_tick) vbi_field <= ~vbi_field;
+            if (vbi_17) vbi_code <= ~ld_frame_valid ? 24'd0 : vbi_field ? (disc_side2 ? 24'h8F7DDD : 24'h881DDD) : {4'hF, 1'b1, frame_bcd[18:0]};
+        end
     end
-    wire        chapter_field = is_gtg && (phil_slot == 4'd15);
-    wire [23:0] chapter_code  = disc_side2 ? 24'h8F7DDD : 24'h881DDD;
 
-    wire [23:0] philips_code = ~ld_frame_valid ? 24'd0
-                             : chapter_field   ? chapter_code
-                                               : {4'hF, frame_bcd};
+    wire [23:0] philips_code = is_gtg ? vbi_code : ~ld_frame_valid ? 24'd0 : {4'hF, frame_bcd};
 
     // The READY flag on port 0x52 is FIVE bits, not four. Daphne cliff.cpp:
     //     result = frame_digit0 & 0x0F;
@@ -305,7 +308,7 @@ module CliffHanger
             // 0x52: digit 0 in the low nibble, ready flag in the upper FIVE bits.
             // 0x52 is the HIGH byte. A picture number must read >= 0xF8 or the
             // dispatcher at $03E6 routes it to the chapter path and discards it.
-            default: phil_bus = chapter_field ? philips_code[23:16]
+            default: phil_bus = is_gtg        ? philips_code[23:16]
                               : frame_ready   ? (8'hF8 | {4'd0, frame_bcd[19:16]})
                                               : {4'd0, frame_bcd[19:16]};
         endcase
@@ -439,7 +442,7 @@ module CliffHanger
     always @(posedge clk_sys) begin
         if (!reset) n_irq <= 1'b1;
         else begin
-            if (vblank_tick && ld_frame_valid) n_irq <= 1'b0;
+            if ((is_gtg ? vbi_17 | vbi_18 : vblank_tick) && ld_frame_valid) n_irq <= 1'b0;
             else if (cpu_ce && cs_irqack)      n_irq <= 1'b1;
         end
     end

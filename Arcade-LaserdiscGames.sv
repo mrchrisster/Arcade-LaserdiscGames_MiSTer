@@ -218,9 +218,7 @@ assign VIDEO_ARY = (!ar) ? 13'd3 : 13'd0;
 `include "build_id.v"
 localparam CONF_STR = {
 	"LaserdiscGames;;",
-	"SC0,M2VTAR,Load Game (.tar/.m2v);",
-	"SC1,OGG,Load Audio (.ogg);",
-	"SC2,DAT,Load Index (.dat);",
+	"SC0,TAR,Load Game (.tar);",
 	"H1O9,Disc Side,Side 1,Side 2;",
 	"H2O[40:39],Steering,Normal,Soft,Softer;",
 	"H3O[41],Up/Down,Normal,Swapped;",
@@ -228,6 +226,9 @@ localparam CONF_STR = {
 	"-;",
 	"P1,Video;",
 	"P1OLM,Video Timing,HDMI 480p,CRT 480i,CRT 240p,Film 24Hz;",
+	"H5P1O[49:46],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"H5P1O[53:50],CRT V offset,0,+1,+2,+3,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"H5P1O[45:43],CRT scale,100%,98%,97%,95%,93%,92%,90%,88%;",
 	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OK,LED Bar,On,Off;",
 	"P1OB,Flip Screen,Off,On;",
@@ -332,7 +333,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
+	.status_menumask({~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(hps_ioctl_download),
 	.ioctl_upload(ioctl_upload),
@@ -1054,7 +1055,8 @@ wire [31:0] singe_pos = {4'd0, sg_my_acc, 4'd0, sg_mx_acc};
 wire [15:0] singe_pad = joystick_0 |
     {4'd0, btn_pause, btn_2p_start, btn_1p_start, btn_coin1, btn_service, 1'b0, btn_fire2, btn_fire,
      btn_up, btn_down, btn_left, btn_right};
-wire [31:0] singe_btn = {13'd0, ps2_mouse[2:0], singe_pad};
+// [22:19]: CRT scale (k of (120-k)/120 on a 15 kHz raster): a light gun aims at the raster, the crosshair is in the picture
+wire [31:0] singe_btn = {9'd0, ((vid_timing_sel == 2'd1) | (vid_timing_sel == 2'd2)) ? {status[45:43], 1'b0} : 4'd0, ps2_mouse[2:0], singe_pad};
 wire [31:0] singe_ana = {16'd0, joy_analog_0};
 wire  [3:0] ldx_op;
 wire [16:0] ldx_arg;
@@ -1390,12 +1392,14 @@ wire        [10:0] spr_eng_a;
 wire         [7:0] spr_px;
 wire         [8:0] gp_spr_x, as_spr_x;
 wire signed  [8:0] gp_spr_vofs, as_spr_vofs;
+reg spr_15k_s, spr_15k;
+always @(posedge CLK_CORE) begin spr_15k_s <= (vid_timing_sel == 2'd1) | (vid_timing_sel == 2'd2); spr_15k <= spr_15k_s; end
 gpw_sprites sega_sprites
 (
 	.clk(CLK_CORE), .reset(game_run & (brd[BRD_GPW] | brd[BRD_AST])), .astron(brd[BRD_AST]),
 	.spr_a(spr_eng_a), .spr_q(ram2_o.b_q),
 	.rd_req(gp_spr_req), .rd_addr(gp_spr_addr), .rd_valid(gp_spr_valid), .rd_data(gp_spr_data),
-	.vpos(ovl_sy), .v_ofs(brd[BRD_AST] ? as_spr_vofs : gp_spr_vofs), .src_x(brd[BRD_AST] ? as_spr_x : gp_spr_x),
+	.vpos(ovl_sy), .vnx(ovl_sy_nx), .use_vnx(spr_15k), .v_ofs(brd[BRD_AST] ? as_spr_vofs : gp_spr_vofs), .src_x(brd[BRD_AST] ? as_spr_x : gp_spr_x),
 	.px(spr_px)
 );
 
@@ -2405,6 +2409,11 @@ wire dec_ready = (dec_rdy_cnt == 3'd7);
 reg [1:0] vt_s1, vt_s2, vt_prev;
 reg       vt_init;
 reg       seq_run;
+// CRT H/V offset: the sync pulses move, the picture data does not. + is right / down, like the other cores' options of that name.
+// One H step is 2 of 858 dots (0.15 us), one V step is one line. Down ends at +3: the vertical sync may not start inside the picture.
+reg  [7:0] co_s1, co_s2, co;             // {V, H} menu entries
+wire signed [5:0] co_h = {{2{co[3]}}, co[3:0]};
+wire signed [5:0] co_v = (co[7:4] < 4'd4) ? {2'b0, co[7:4]} : $signed({2'b0, co[7:4]}) - 6'sd12;
 reg [2:0] seq_step;
 
 always @(posedge clk_dec_81) begin
@@ -2415,14 +2424,18 @@ always @(posedge clk_dec_81) begin
         vt_init  <= 1'b0;
         seq_run  <= 1'b0;
         seq_step <= 3'd0;
+        co_s1 <= 8'd0;  co_s2 <= 8'd0;  co <= 8'd0;
     end else begin
         vt_s1 <= vid_timing_sel;
         vt_s2 <= vt_s1;
+        co_s1 <= status[53:46];
+        co_s2 <= co_s1;
         if (seq_run) begin
             if (seq_step == 3'd5) seq_run <= 1'b0;
             seq_step <= seq_step + 3'd1;
-        end else if (dec_ready && (!vt_init || (vt_s2 != vt_prev))) begin
+        end else if (dec_ready && (!vt_init || (vt_s2 != vt_prev) || (co_s2 != co && co_s2 == co_s1))) begin
             vt_prev  <= vt_s2;
+            co       <= co_s2;
             vt_init  <= 1'b1;
             seq_run  <= 1'b1;
             seq_step <= 3'd0;
@@ -2440,6 +2453,8 @@ wire [10:0] ml_trick = { ml_il ? 1'b0 : 1'b1, // [10] deinterlace=0 on 480i fiel
                          3'b000,              // [3:1] source_select = 0
                          1'b0 };              // [0] flush_vbuf = 0
 
+wire [11:0] ml_hs = ml_15k ? 12'd735 - {{5{co_h[5]}}, co_h, 1'b0} : 12'd735;      // 721..751, sync 63 dots wide
+wire [11:0] ml_vs = 12'd244 - {{6{co_v[5]}}, co_v};                                 // 241..252, 3 lines
 reg  [3:0]  ml_addr;
 reg  [31:0] ml_data;
 always @* begin
@@ -2451,7 +2466,7 @@ always @* begin
         end
         3'd1: begin
             ml_addr = REG_WR_HOR_SYNC;
-            ml_data = {4'b0, 12'd735, 4'b0, 12'd797};
+            ml_data = {4'b0, ml_hs, 4'b0, ml_hs + 12'd62};
         end
         3'd2: begin
             ml_addr = REG_WR_VER;
@@ -2462,7 +2477,7 @@ always @* begin
         end
         3'd3: begin
             ml_addr = REG_WR_VER_SYNC;
-            ml_data = ml_15k ? {4'b0, 12'd244, 4'b0, 12'd247}
+            ml_data = ml_15k ? {4'b0, ml_vs, 4'b0, ml_vs + 12'd3}
                              : {4'b0, 12'd488, 4'b0, 12'd494};
         end
         3'd4: begin
@@ -2503,6 +2518,10 @@ wire       hfill_dec  = ml_15k && (mpeg_hsz_dec != 14'd0) && (mpeg_hsz_dec < 14'
 wire [1:0] vscale_dec = (ml_p240 && (mpeg_vsz_dec > 14'd288))                         ? 2'd3 : // 480 -> 240p decimate
                         (ml_il   && (mpeg_vsz_dec != 14'd0) && (mpeg_vsz_dec <= 14'd288)) ? 2'd2 : // 240 -> 480i line double
                                                                                         2'd0;
+
+// CRT scale (status[45:43]): the film and the overlay shrunk together inside a black border, for a CRT set up for
+// console-sized pictures. 15 kHz only; k = 2 x the menu entry, picture = (120-k)/120. A film wider than 720 is left alone.
+wire [3:0] shrink_dec = (ml_15k && (mpeg_hsz_dec != 14'd0) && (mpeg_hsz_dec <= 14'd720)) ? {status[45:43], 1'b0} : 4'd0;
 
 wire  [1:0] mpeg_mem_cmd;
 wire [21:0] mpeg_mem_addr;
@@ -2555,6 +2574,7 @@ mpeg2video u_mpeg2video (
     .dbg_seek               (mpeg_dbg_seek_dec),
     .disp_hfill_en          (hfill_dec),
     .disp_vscale_mode       (vscale_dec),
+    .disp_shrink            (shrink_dec),
 
     .error                  (),
     .interrupt              (),
@@ -2723,6 +2743,7 @@ reg        tq_dot_s1,   tq_dot;
 reg  [1:0] skl_dot_s1,  skl_dot;
 reg [63:0] led_dot_s1,  led_dot;
 reg  [1:0] sl_dot_s1,   sl_dot;
+reg  [2:0] ps_dot_s1,   ps_dot;
 
 always @(posedge clk_vid_27) begin
     hsz_dot_s1  <= mpeg_hsz_dec;    hsz_dot  <= hsz_dot_s1;
@@ -2736,6 +2757,7 @@ always @(posedge clk_vid_27) begin
     skl_dot_s1  <= skill_level;     skl_dot  <= skl_dot_s1;
     led_dot_s1  <= led_digits_flat; led_dot  <= led_dot_s1;
     sl_dot_s1   <= status[16:15];   sl_dot   <= sl_dot_s1;
+    ps_dot_s1   <= status[45:43];   ps_dot   <= ps_dot_s1;
 end
 
 wire        il_dot      = (vt_dot == 2'd1);
@@ -2743,7 +2765,10 @@ wire        p240_dot    = (vt_dot == 2'd2);
 wire        crt15k_dot  = il_dot | p240_dot;
 wire        hfill_dot   = crt15k_dot && (hsz_dot != 14'd0) && (hsz_dot < 14'd720);
 wire [11:0] act_w_dot   = (hfill_dot || (hsz_dot == 14'd0) || (hsz_dot >= 14'd720)) ? 12'd720 : hsz_dot[11:0];
-wire [11:0] act_h_dot   = p240_dot ? 12'd240 : ((vsz_dot == 14'd0) ? 12'd480 : vsz_dot[11:0]);
+wire [11:0] act_h_dot   = p240_dot ? 12'd240 : ((vsz_dot == 14'd0) || (il_dot && vsz_dot <= 14'd288)) ? 12'd480 : vsz_dot[11:0];   // 480i doubles a 240-line film
+
+wire  [3:0] shrink_dot  = (crt15k_dot && (hsz_dot != 14'd0) && (hsz_dot <= 14'd720)) ? {ps_dot, 1'b0} : 4'd0;
+wire        dot_in_pic;
 
 wire [15:0] dot_x_512;
 wire [15:0] dot_y_vid;
@@ -2778,6 +2803,8 @@ ovl_line_cdc u_ovl_cdc (
     .dot_act_w       (act_w_dot),
     .dot_act_h       (act_h_dot),
     .dot_flip        (flip_dot),
+    .dot_shrink      (shrink_dot),
+    .dot_in_pic      (dot_in_pic),
     .dot_x_512       (dot_x_512),
     .dot_y_vid       (dot_y_vid),
     .dot_ovl_rgb     (dot_ovl_rgb),
@@ -2797,7 +2824,7 @@ led_band #(.X_START(16'd58), .SCALE_LOG2(2'd1), .X_START_SKILL(16'd22)) led_band
     .seg_lit    (led_lit)
 );
 
-wire       dot_band_lit = led_lit & ~boff_dot & mpeg_pixel_en;
+wire       dot_band_lit = led_lit & ~boff_dot & mpeg_pixel_en & dot_in_pic;
 wire       dot_ovl_lit  = dot_ovl_opaque & mpeg_pixel_en;
 wire [7:0] comp_dot_r   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'hFF : dot_ovl_lit ? dot_ovl_rgb[23:16] : (sblk_dot ? 8'h00 : mpeg_r);
 wire [7:0] comp_dot_g   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_ovl_lit ? dot_ovl_rgb[15:8]  : (sblk_dot ? 8'h00 : mpeg_g);

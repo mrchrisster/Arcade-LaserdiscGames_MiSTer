@@ -19,7 +19,7 @@ module sega_sprites_tb;
         else if (hold != 0) begin hold = hold - 1; if (hold == 0) begin rv <= 1; rd <= gfx[la]; end end
     end
     gpw_sprites dut (.clk(clk), .reset(reset), .astron(astron), .spr_a(sa), .spr_q(sq), .rd_req(rr), .rd_addr(ra), .rd_valid(rv), .rd_data(rd),
-        .vpos(vpos), .v_ofs(ofs[8:0]), .src_x(sx), .px(px));
+        .vpos(vpos), .vnx(16'd0), .use_vnx(1'b0), .v_ofs(ofs[8:0]), .src_x(sx), .px(px));
     integer busy_max = 0, n;
     initial begin
         astron = $test$plusargs("ASTRON");  if (!$value$plusargs("LAT=%d", lat)) lat = 30;

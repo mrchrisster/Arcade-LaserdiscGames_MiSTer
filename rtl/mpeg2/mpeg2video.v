@@ -89,6 +89,7 @@ module mpeg2video #(
     output      [31:0]dbg_seek,               // LD-FORK (flush-only seek): decoder state for a preroll timeout
     input            disp_hfill_en,           // 15 kHz CRT horizontal stretch (<720 -> 720)
     input       [1:0]disp_vscale_mode,        // 0 = 1:1, 2 = SIF 2x vertical line repeat, 3 = 240p decimate
+    input       [3:0]disp_shrink,             // LD-FORK (CRT scale): k = 0..14, picture = (120-k)/120; 0 = off. Needs a 720-dot line
 
     /* Status & stream geometry taps (clk domain) */
     output           error,
@@ -1317,13 +1318,13 @@ module mpeg2video #(
     .deinterlace(deinterlace),
     .persistence(persistence),
     .repeat_frame(repeat_frame),
-    .y(y_resample),
-    .u(u_resample),
-    .v(v_resample),
-    .osd_out(osd_resample),
-    .position_out(position_resample),
-    .pixel_wr_en(pixel_wr_en),
-    .pixel_wr_almost_full(pixel_wr_almost_full),
+    .y(y_rs),
+    .u(u_rs),
+    .v(v_rs),
+    .osd_out(),
+    .position_out(position_rs),
+    .pixel_wr_en(pixel_wr_en_rs),
+    .pixel_wr_almost_full(pixel_wr_almost_full_rs),
     .frame_late(),
     .pickup_cnt(dbg_pickups),
     .video_live(video_live),
@@ -1351,19 +1352,68 @@ module mpeg2video #(
     .scan_bob_bot()
     );
 
+  /* LD-FORK (CRT scale): the whole picture shrunk to (120-k)/120 inside a black border, both axes, from
+   * MiSTer_DVD docs/overscan.md. k is even, so the 480i borders (2k frame lines) keep the field parity.
+   *   480i: 480-4k lines from line 2k      240p: 240-2k lines from line k      720-6k dots from dot 3k
+   * k = 0 is the plain path: disp_vscale passes through, disp_hstretch and the mixer are fed as before. */
+  reg   [3:0] shr_s1, shr_s2, shr_k;
+  reg         shr_on;
+  reg  [11:0] shr_hcon, shr_padl, shr_voff;
+  always @(posedge clk) begin
+    shr_s1 <= disp_shrink;  shr_s2 <= shr_s1;
+    if (shr_s2 == shr_s1) shr_k <= shr_s2;
+    shr_on   <= (shr_k != 4'd0);
+    shr_hcon <= 12'd720 - {6'd0, shr_k, 2'b00} - {7'd0, shr_k, 1'b0};
+    shr_padl <= {7'd0, shr_k, 1'b0} + {8'd0, shr_k};
+    shr_voff <= interlaced ? {7'd0, shr_k, 1'b0} : {8'd0, shr_k};
+  end
+  wire  [7:0] y_rs, u_rs, v_rs;
+  wire  [2:0] position_rs;
+  wire        pixel_wr_en_rs, pixel_wr_almost_full_rs;
+  assign osd_resample = 8'd0;
+
+  disp_vscale disp_vscale (
+    .clk(clk),
+    .clk_en(1'b1),
+    .rst(disp_rst),
+    .vscale_en(shr_on),
+    .vs_num(11'd120),
+    .vs_den(11'd120 - {7'd0, shr_k}),
+    .vs_bot(1'b1),
+    .scan_start(1'b0),
+    .scan_half(1'b0),
+    .in_y(y_rs),
+    .in_u(u_rs),
+    .in_v(v_rs),
+    .in_osd(8'd0),
+    .in_pos(position_rs),
+    .in_wr(pixel_wr_en_rs),
+    .in_almost_full(pixel_wr_almost_full_rs),
+    .out_y(y_resample),
+    .out_u(u_resample),
+    .out_v(v_resample),
+    .out_osd(),
+    .out_pos(position_resample),
+    .out_wr(pixel_wr_en),
+    .out_almost_full(pixel_wr_almost_full),
+    .f_late(),
+    .q_ovf()
+    );
+
   /* Horizontal stretch for 15 kHz analog CRT fill (512/352/640 -> 720); pure wire when disp_hfill_en=0 */
   wire [11:0] disp_hsrc_w = {mb_width, 4'b0000};
-  wire [11:0] disp_hdst_w = disp_hfill_en ? 12'd720 : disp_hsrc_w;
+  wire        disp_hs_en  = disp_hfill_en | shr_on;
+  wire [11:0] disp_hdst_w = disp_hs_en ? 12'd720 : disp_hsrc_w;
 
   disp_hstretch disp_hstretch (
     .clk(clk),
     .clk_en(1'b1),
     .rst(disp_rst),   // LD-FORK (seek hold): display path survives a seek reset
-    .hcrop_en(disp_hfill_en),
+    .hcrop_en(disp_hs_en),
     .hsrc_width(disp_hsrc_w),
     .hdst_width(disp_hdst_w),
-    .hcon_width(disp_hdst_w),
-    .hpad_l(12'd0),
+    .hcon_width(shr_on ? shr_hcon : disp_hdst_w),
+    .hpad_l(shr_on ? shr_padl : 12'd0),
     .in_y(y_resample),
     .in_u(u_resample),
     .in_v(v_resample),
@@ -1459,6 +1509,9 @@ module mpeg2video #(
     .syncrst(dot_syncgen_rst_n)
     );
 
+  reg [11:0] dot_shr_voff_s, dot_shr_voff;      // changes only from the menu
+  always @(posedge dot_clk) begin dot_shr_voff_s <= shr_voff; dot_shr_voff <= dot_shr_voff_s; end
+
   /* Mixer (4 dot_clk pipeline stages) */
   mixer mixer (
     .clk(dot_clk),
@@ -1489,7 +1542,7 @@ module mpeg2video #(
     .dbg_lines_displayed(),
     .dbg_first_vpos(),
     .dbg_last_vpos(),
-    .disp_v_offset(12'd0),
+    .disp_v_offset(dot_shr_voff),
     .frame_top_par_err(dot_frame_top_par_err),
     .interlaced(dot_interlaced),
     .raster_restart(~dot_syncgen_rst_n),

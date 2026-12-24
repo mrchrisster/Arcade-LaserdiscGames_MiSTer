@@ -33,5 +33,12 @@ The cabinet's monitor cuts off the left edge of the film: the "1" of `1ST` is no
 `sim/run_sdq_ovl_sim.py <rom index 0 file>` fills the whole screen with characters, runs the renderer at the raster speed
 of `ovl_line_cdc.sv` and compares every pixel.
 
-Build 20261223c has this position. In it `ovl_line_cdc.sv` still puts every overlay one raster line too low (found 2026-12-23, `sim/crt_size_ovl_tb.sv`),
-so the text stands one line below the numbers above until that fix ships.
+Build 20261223c has this position, but its `ovl_line_cdc.sv` put every overlay one raster line too low (found with `sim/crt_size_ovl_tb.sv`).
+20261223d fixes that, for all games with an overlay, so the numbers above are exact from that build on.
+
+## Open: INSERT COIN on the UNIVERSAL screen
+
+The program always writes `INSERT COIN` into text row 16, column 8. With the measured position it touches the bottom edge of the
+UNIVERSAL logo. The gap between the logo and the copyright line (film rows 296 to 315) would hold it if the whole text layer stood
+about 4 lines lower. That is an assumption only: there is no cabinet photo of this screen, and the photo used above does not show
+such a shift, so the position was not changed. A cabinet photo or video of the UNIVERSAL screen without credits would settle it.

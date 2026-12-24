@@ -360,6 +360,7 @@ typedef struct { uint8_t w, h; int8_t xoff, yoff; uint8_t adv; uint32_t off; } g
 typedef struct { uint8_t line_h, ascent; glyph_t g[95]; const uint8_t *bits; uint8_t *blob; } font_t;
 #define MAXFONT 32
 static font_t fonts[MAXFONT];
+static const char *font_conv[MAXFONT];   /* the manifest entry each one came from */
 static int nfont, curfont = -1;
 
 static int font_parse(font_t *f, uint8_t *d, uint32_t n)
@@ -569,11 +570,16 @@ static int l_fontLoad(lua_State *l)
     const char *conv = map_find('f', path, size);
     char name[96];
     if (!conv) return luaL_error(l, "fontLoad: %s size %d is not in the manifest", path, size);
+    /* The Karis framework loads its four fonts again on every visit to its options: hand out the
+     * loaded one, or the eighth visit ends in "too many fonts". */
+    for (int i = 0; i < nfont; i++)
+        if (font_conv[i] == conv) { curfont = i; return ret_int(l, i); }
     if (nfont >= MAXFONT) return luaL_error(l, "too many fonts");
     snprintf(name, sizeof name, "singe/fnt/%s", conv);
     uint32_t n;
     uint8_t *d = load_member(name, &n);
     if (!d || font_parse(&fonts[nfont], d, n)) return luaL_error(l, "fontLoad: bad %s", name);
+    font_conv[nfont] = conv;
     curfont = nfont;
     return ret_int(l, nfont++);
 }
@@ -973,6 +979,18 @@ static int call_cb(const char *fn, int nargs, int *result)
     lua_pop(L, 2);                             /* result, handler */
     return 0;
 }
+/* _karis_step, already pushed: true when another update should follow at once */
+static int call_step(int *again)
+{
+    if (lua_pcall(L, 0, 1, 0)) {
+        logf_("singe: error in _karis_step: %s", lua_tostring(L, -1));
+        lua_pop(L, 1);
+        return -1;
+    }
+    *again = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return 0;
+}
 static int has_fn(const char *fn)
 {
     lua_getglobal(L, fn);
@@ -1063,6 +1081,63 @@ void singe_main(const struct singe_hal *hal)
         logf_("singe: %s", lua_tostring(L, -1));
         lua_pop(L, 1);
     }
+    /* The same framework ends a scene in steps, one per update (last input frame, end of the move,
+     * end of the scene, set up the next one), 5 to 7 film frames in all. Films made for it go
+     * black one to three frames after the scene's last frame, so the jump started on a black
+     * picture, and the player holds that picture until the next scene is there: 0.2 to 0.3 s of
+     * black after every decision (Brain Dead 13). Two changes: scenes and death clips end five
+     * script frames earlier, and _karis_step tells the main loop to run the steps at once. */
+    static const char karis_cut[] =
+        "if setupFramesMoves and setupDeathClip and lvlEnd and lvlSetup and moveFrmEnd then "
+        "local frames, death = setupFramesMoves, setupDeathClip "
+        "setupFramesMoves = function(...) local m = move[totalMoves] "
+        "if sceneEnd and sceneStart and sceneEnd - sceneStart > 20 and m and m[2] and m[1] and m[2] - m[1] > 10 then "
+        "sceneEnd = sceneEnd - 5 if m[2] >= sceneEnd then m[2] = sceneEnd - 1 end end "
+        "return frames(...) end "
+        "setupDeathClip = function(...) local r = death(...) "
+        "if lvlState == lvlPlayDeath and iFrameEnd and iFrameEnd - iFrameStart > 10 then iFrameEnd = iFrameEnd - 5 end "
+        "return r end "
+        "local last "
+        "_karis_step = function() local s, was = lvlState, last last = s "
+        "if currentLevel == nil or currentLevel >= 100 then return false end "
+        "return s == lvlEnd or s == lvlSetup or s == branch12 or (s == lvlPlayRest and was == lvlRunning) end "
+        "end";
+    if (luaL_loadbuffer(L, karis_cut, sizeof karis_cut - 1, "karis_cut") || lua_pcall(L, 0, 0, 0)) {
+        logf_("singe: %s", lua_tostring(L, -1));
+        lua_pop(L, 1);
+    }
+    /* Its option screens print in the game's own, often ornamental, font at 6 to 8 pixels: not
+     * readable on a CRT. Use the framework's plain font there, and for the small texts over the
+     * film (FREE PLAY, INSERT COIN, SKIP, SCENE, the death count and the numbers), which also
+     * sat 3 pixels from the edge of the picture: 12 now. The rankings keep the game's font, their
+     * lines are too long for the wider one. */
+    static const char karis_font[] =
+        "if getFont and getRes and theMiddle and doServiceMenu and doServiceMenuG and doServiceMenuP then "
+        "local orig, plain, small, res = getFont, false, false, getRes "
+        "local function pf() local ok, f = pcall(fontLoad, 'fontul.ttf', 8) return ok and f or nil end "
+        "getFont = function() orig() if (plain or small) and dip_Res == 0 then "
+        "local f = pf() if f then fontGame = f if plain then fontLCD = f end end end end "
+        "getRes = function(...) small = true res(...) small = false "
+        "if dip_Res == 0 and OVLH == 240 then "
+        "if CoinPos ~= 1 then ycoinpos = OVLH - TEXTH - 12 end "
+        "if yscopos and yscopos < 12 then yscopos = 12 elseif yscopos then yscopos = OVLH - NUMH - 12 end "
+        "if ylvlpos and ylvlpos < 12 then ylvlpos = 12 elseif ylvlpos then ylvlpos = OVLH - RENDH - 12 end end "
+        "getFont() theMiddle() fontSelect(fontGame) end "
+        "local skip = drawSkip "
+        "if skip then drawSkip = function(...) local h = LINEH if dip_Res == 0 then LINEH = 12 end skip(...) LINEH = h end end "
+        "for _, n in ipairs{'drawScore','drawLvl'} do local f = _G[n] if f then _G[n] = function(...) "
+        "local g, w = fontGame, LINEW if dip_Res == 0 then fontGame = pf() or g LINEW = 12 end "
+        "f(...) fontGame = g LINEW = w end end end "
+        "local function set(on) if plain ~= on then plain = on getFont() theMiddle() fontSelect(fontGame) end end "
+        "for _, n in ipairs{'doServiceMenu','doServiceMenuG','doServiceMenuP'} do local f = _G[n] "
+        "_G[n] = function(...) set(true) local lvl = currentLevel local r = f(...) "
+        "if currentLevel ~= lvl and currentLevel ~= levelService and currentLevel ~= levelGraphic "
+        "and currentLevel ~= levelPerf then set(false) end return r end end "
+        "end";
+    if (luaL_loadbuffer(L, karis_font, sizeof karis_font - 1, "karis_font") || lua_pcall(L, 0, 0, 0)) {
+        logf_("singe: %s", lua_tostring(L, -1));
+        lua_pop(L, 1);
+    }
     logf_("singe: loaded; heap %lu KB in use", (unsigned long)(heap_used >> 10));
 
     uint32_t prev_buttons = 0, last_cmds = 0;
@@ -1150,6 +1225,16 @@ void singe_main(const struct singe_hal *hal)
         int updated = 1;
         uint32_t t_upd = H->millis();
         if (has_fn("onOverlayUpdate") && call_cb("onOverlayUpdate", 0, &updated)) return;
+        /* Karis framework between two scenes (karis_cut above): the remaining steps to the jump
+         * now, not one per film frame. Only the first update's drawing is kept. */
+        for (int n = 0; n < 8 && !disc_paused_flag && disc_cmds == override_cmds && has_fn("_karis_step"); n++) {
+            int again = 0, dummy = 1;
+            if (call_step(&again)) return;
+            if (!again || !has_fn("onOverlayUpdate")) break;
+            drawing_off = 1;
+            if (call_cb("onOverlayUpdate", 0, &dummy)) return;
+            drawing_off = 0;
+        }
         frame_override = -1;
         /* Garbage collection: a ~4 ms slice per pass, in small steps. If memory still runs high
          * (engine heap past 8 MB of the 10 MB), collect fully at once and say so. */

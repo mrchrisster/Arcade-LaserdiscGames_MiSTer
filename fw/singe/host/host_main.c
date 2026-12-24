@@ -6,6 +6,7 @@
  * env: ATTRACT=seconds of attract before coin+start (default 60)
  *      PNG_EVERY=n   write the overlay every n-th update (default 150; 0 = never)
  *      KEYS="sw first last,..."  hold switch sw while the disc shows pictures first..last
+ *      PRESS="sw seconds,..."  press switch sw for 3 updates at that time
  *      SHOOT=1       random aim with a shot every 9 updates after start (default 1)
  *
  * Writes <out>/log.txt (engine log, disc commands, sounds) and <out>/ovl_<update>.png
@@ -156,6 +157,11 @@ static void h_wait(void)
     for (const char *k = getenv("KEYS"); k && *k; k = strchr(k, ',') ? strchr(k, ',') + 1 : NULL) {
         int sw, f0, f1;
         if (sscanf(k, "%d %d %d", &sw, &f0, &f1) == 3 && tick >= attract_ticks && frame >= f0 && frame <= f1) cur_buttons |= 1u << sw;
+    }
+    /* PRESS="sw seconds,...": hold switch sw for 3 updates at that time (menus: the disc stands still there). */
+    for (const char *k = getenv("PRESS"); k && *k; k = strchr(k, ',') ? strchr(k, ',') + 1 : NULL) {
+        int sw; double at;
+        if (sscanf(k, "%d %lf", &sw, &at) == 2 && tick >= (uint32_t)(at * FPS) && tick < (uint32_t)(at * FPS) + 3) cur_buttons |= 1u << sw;
     }
     if (tick >= attract_ticks) {
         if (t < 3) cur_buttons |= 1u << SINGE_SW_COIN1;

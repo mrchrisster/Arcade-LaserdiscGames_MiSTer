@@ -269,8 +269,11 @@ static void h_mouse(int16_t *x, int16_t *y)
 
     if (a != in_ana) {
         in_ana = a;
-        pos_x = (((int32_t)(int8_t)(a & 0xFFU) + 127) * ((SINGE_OVL_W - 1) << 8)) / 254;
-        pos_y = (((int32_t)(int8_t)(a >> 8) + 127) * ((SINGE_OVL_H - 1) << 8)) / 254;
+        /* a gun aims at the whole raster; with CRT scale the picture is (120-k)/120 of it */
+        int32_t d = 120 - (int32_t)((SINGE_BTN >> 19) & 15U);
+        int32_t gx = (int32_t)(int8_t)(a & 0xFFU) * 1920 / d, gy = (int32_t)(int8_t)(a >> 8) * 1920 / d;   /* 28.4 */
+        pos_x = ((gx + 2032) * ((SINGE_OVL_W - 1) << 4)) / 254;
+        pos_y = ((gy + 2032) * ((SINGE_OVL_H - 1) << 4)) / 254;
     }
 
     if (j) {

@@ -71,7 +71,15 @@ def _samples(line, w, depth, channels):
 
 def read_png(path):
     with open(path, "rb") as fh:
-        d = fh.read()
+        return _png(fh.read(), path)
+
+
+def read_png_bytes(data):
+    """-> (width, height, RGBA bytes)"""
+    return _png(data, "picture")
+
+
+def _png(d, path):
     if d[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError(path + ": not a PNG")
     pos, idat, plte, trns = 8, [], None, None

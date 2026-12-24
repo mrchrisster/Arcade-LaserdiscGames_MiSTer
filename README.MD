@@ -22,34 +22,38 @@
 
 You need a MiSTer, the ROM `.zip` files of your games and their Daphne (or Hypseus) video sets. You do not convert, rename or edit anything: the **setup script** checks your games, packs each one for the core and writes its launcher.
 
-**Download first:** on this page choose **Code → Download ZIP** and unpack it. Everything below named `releases/...` is in there. Newest core: [`LaserdiscGames_20261223c.rbf`](releases/LaserdiscGames_20261223c.rbf).
+**Download first:** on this page choose **Code → Download ZIP** and unpack it. Everything below named `releases/...` is in there. Newest core: [`LaserdiscGames_20261223d.rbf`](releases/LaserdiscGames_20261223d.rbf).
 
 | | Do this | Copy from the download | To the MiSTer's SD card |
 |---|---|---|---|
-| **1** | **Core** | `releases/LaserdiscGames_20261223c.rbf` | `/_Arcade/cores/` |
+| **1** | **Core** | `releases/LaserdiscGames_20261223d.rbf` | `/_Arcade/cores/` |
 | | **Launchers** | the `.mra` files directly in `releases/` | `/_Arcade/` |
-| | **Setup script** | `releases/scripts/laserdisc_setup.sh` | `/Scripts/` |
+| | **Setup script** | all files in `releases/scripts` | `/Scripts/` |
 | **2** | **ROMs** | your own ROM `.zip` files, still zipped ([which ones](#what-you-need)) | `/games/mame/` |
 | **3** | **Videos** | each Daphne game, as a folder or the `.zip` it came in | `/games/LaserdiscGames/` (create it if needed) |
 | | *GP World only* | `releases/gpworld/gpwsound.bin` (race sounds) | `/games/LaserdiscGames/` |
 
-**4. Run the script.** On the MiSTer open **Scripts** and start **laserdisc_setup**. It takes about 4 minutes per GB, and lists anything that is missing.
+**4. Run the script**, either way:
+- **On the MiSTer:** open **Scripts** and start **laserdisc_setup**. About 4 minutes per GB.
+- **On a Windows or Mac computer:** put the SD card or USB drive in the computer and run `laserdisc_setup.py` ([how](#on-a-windows-or-mac-computer)). Much faster, and it can also convert HD video.
+
+It lists anything that is missing.
 
 **5. Play.** Start a game from **Arcade → _Laserdisc Games**. (The copies directly in **Arcade** have no video attached; use the ones in **_Laserdisc Games**.) **Select** inserts a coin, **Start** begins, and the rest is under [Controls](#controls).
 
 The card should look like this before step 4:
 
 ```
-_Arcade/cores/LaserdiscGames_20261223c.rbf
+_Arcade/cores/LaserdiscGames_20261223d.rbf
 _Arcade/Dragon's Lair.mra
-Scripts/laserdisc_setup.sh
+Scripts/laserdisc_setup.sh               (and the other files from releases/scripts)
 games/mame/dlair.zip
 games/mame/ldv1000.zip
 games/LaserdiscGames/Dragon's Lair/      (framefile .txt, .m2v and .ogg files)
 ```
 
 - **Adding a game later:** repeat steps 2 to 4. Games already packed are skipped.
-- **Updating from an older version:** copy the new core, launchers and script over the old ones and run the script once more. It updates your launchers and keeps your packed games and high scores.
+- **Updating from an older version:** copy the new core, launchers and script over the old ones and run the script once more. It updates your launchers, puts the newest Singe engine into the Singe games you already packed, and keeps your packed games and high scores.
 - **Something is skipped or missing:** see [If the script skips a game](#if-the-script-skips-a-game) and [Missing files](#missing-files).
 - **Mad Dog McCree and the other light gun games** need a few more files: see [Singe games](#singe-games-american-laser-games).
 
@@ -79,18 +83,31 @@ lair_HD/  ->  Dragon's Lair
 - **Recognises your games** from the folder name, the framefile and the clip names. Folders or `.zip` files both work.
 - **Checks before it copies.** If a set will not play, for example a 1080p encode, it says so and why, instead of leaving you with a black screen.
 - **Packs each game** into one self-contained uncompressed `.tar` ([why](#why-a-tar)) containing the video, audio, index, ROMs, board config, and default DIP switches. Nothing is converted or re-encoded.
-- **Writes ROM-less launchers** into `/_Arcade/_Laserdisc Games/`, built from the official `.mra` files you installed — once packed, the `.tar` runs with no files needed in `/games/mame`. You can also launch `LaserdiscGames.rbf` directly and pick any self-contained `.tar` from the OSD (**Load Game (.tar/.m2v)**) or switch games live without reloading the core.
+- **Writes ROM-less launchers** into `/_Arcade/_Laserdisc Games/`, built from the official `.mra` files you installed — once packed, the `.tar` runs with no files needed in `/games/mame`. You can also launch `LaserdiscGames.rbf` directly and pick any self-contained `.tar` from the OSD (**Load Game (.tar)**) or switch games live without reloading the core.
 - **Speeds up Dragon's Lair and Space Ace** so the attract mode starts in about 5 seconds instead of about 30 ([quick boot](#quick-boot)).
 - **Leaves everything else alone.** Your ROMs, your Daphne folders and the core are never modified.
 
 ### Good to know
 
 - **Free space:** packing makes one extra copy of each game. For a `.zip`, the unpacked files need room too while it works; they are removed afterwards. Use `--delete-source` to get the originals' space back.
-- **Speed:** on the MiSTer, about 4 minutes per GB (a 1.1 GB game took 3 min 42 s). On a PC it is much faster:
+- **Speed:** on the MiSTer, about 4 minutes per GB (a 1.1 GB game took 3 min 42 s), and more for a video that comes without a `.dat` index, because the script makes one. A PC is much faster.
+- **Packing a game again:** delete its `.tar` and run the script.
+
+### On a Windows or Mac computer
+
+1. Install [Python](https://www.python.org/downloads/) 3.7 or newer. On Windows, tick **Add python.exe to PATH** in its installer. Nothing else is required.
+2. Only for HD video: install [ffmpeg](https://ffmpeg.org/download.html), or put `ffmpeg.exe` next to the script.
+3. Connect the MiSTer's SD card or USB drive to the computer.
+4. In the downloaded `releases/scripts` folder, double-click `laserdisc_setup.py` (Windows), or open a terminal there:
 
 ```bash
-bash laserdisc_setup.sh --sd /Volumes/MiSTer_Data      # Linux or macOS with Python 3
+python laserdisc_setup.py                                # finds the drive with the _Arcade folder, or asks for it
+python laserdisc_setup.py --sd E:\                       # Windows: name the drive yourself
+python laserdisc_setup.py --sd \\MiSTer\sdcard           # over the network
+python3 laserdisc_setup.py --sd /Volumes/MiSTer_Data     # Mac
 ```
+
+It is the same program as on the MiSTer, with the same options:
 
 | Option | What it does |
 |--------|--------------|
@@ -124,7 +141,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 
 Not finished yet; its launcher is in [`releases/Not Working`](releases/Not%20Working):
 
-- **Goal To Go** (Stern) is in the core but does not work yet.
+- **Goal To Go** (Stern, 1983): from 20261223d on the board gets past "waiting for disc", which stopped it before. It starts and plays on hardware; a completed play is not confirmed there yet. On-screen move hints are on by default (OSD, **DIP Switches**: Action/Stick Hints and Should Have Hint); [how to play](docs/goal_to_go.md#how-to-play). ROMs: `goaltogo.zip` in `/games/mame`. A disc has two sides; if yours is side 2, set **Disc Side** in the OSD. See [`docs/goal_to_go.md`](docs/goal_to_go.md).
 
 ### High scores
 
@@ -182,21 +199,29 @@ The launchers for these games are in [`releases/Not Working`](releases/Not%20Wor
   - its pictures (`.png`), font (`.ttf`) and sound effects (`.wav`);
   - a `cdrom` folder with the video (`.m2v`), audio (`.ogg`) and index (`.dat`) for every clip.
 - **No ROM zips.** The launcher carries everything the core needs besides the game folder.
-- **The Singe files from [`releases/scripts`](releases/scripts):** `laserdisc_setup.sh`, `convert_singe.py`, `singe_pure.py` and `singe_engine.bin`. The engine is the program the core runs; the setup script packs it into each game's `.tar`.
+- **All files from [`releases/scripts`](releases/scripts)**, side by side. `singe_engine.bin` is the program the core runs; the setup script packs it into each game's `.tar`.
 
 ### Setup
 
 | | Step |
 |---|------|
 | **1** | **Core and launchers.** Copy the newest `.rbf` from [`releases/`](releases) to `/_Arcade/cores`, and the `.mra` of each Singe game you have from [`releases/Not Working`](releases/Not%20Working) to `/_Arcade`. The script needs the launcher to recognise the game. |
-| **2** | **Scripts.** Copy all four files above to `/Scripts`, side by side. |
+| **2** | **Scripts.** Copy all files from `releases/scripts` to `/Scripts` (not needed when you run the script on a computer). |
 | **3** | **Your games.** Copy each game folder (for example `maddog`) from Daphne's `singe/ALG/` into `/games/LaserdiscGames/` on the SD card or USB drive. |
 | **4** | **Run the script.** On the MiSTer, open **Scripts** and run **laserdisc_setup**. For a Singe game it converts the scripts, pictures, font and sounds for the core, then packs the game, the converted files and the engine into one `.tar`. About 4 minutes per GB. |
 | **5** | **Play.** Start the game from **Arcade → _Laserdisc Games**. |
 
-Run the script **on the MiSTer**, or on a Linux or macOS PC with `--sd` as shown above. Run on Windows it writes paths the MiSTer cannot open.
+**Updating the engine.** Copy the new files from `releases/scripts` over the old ones and run the script again. It puts the new engine into every Singe game you have packed, also in folders inside `games/LaserdiscGames`.
 
-**Updating the engine.** When a new `singe_engine.bin` comes out, copy it to `/Scripts` and run the script again on games you want to update. Delete the game's `.tar` first so it is packed again.
+### Brain Dead 13 and other Hypseus games
+
+The script also prepares games made for [Hypseus Singe](https://github.com/DirtBagXon/hypseus-singe) with the Kimmy framework, such as Brain Dead 13 and the remakes of Badlands, Esh's Aurunmilla and Road Blaster. No launcher file is needed for these.
+
+1. Unpack the `.rar` it came in. The game folder must hold the framefile (for example `BD13.txt`), the scripts (`BD13.zip`, leave it zipped), and the `.m2v` and `.ogg`.
+2. Copy that folder into `/games/LaserdiscGames/`.
+3. Run the script **on a computer with ffmpeg**: these games come with HD video, which has to be converted to 720×480.
+
+The direction arrows are switched on. To turn them off, open the game's options (Y) and change **Show Moves**.
 
 ### Controls
 
@@ -288,7 +313,7 @@ The script still installs a game when something it needs to play fully is missin
 
 ### Converting HD sets
 
-Have only a 1280×720, 1440×1080 or 1920×1080 set? [`convert_hd_set.py`](releases/scripts/convert_hd_set.py) shrinks it to 720×480 so the core can play it. **It runs on your PC (Windows, macOS or Linux), not on the MiSTer.** It keeps every clip's frame rate and exact frame count, so the set's framefile still lines up. It writes a fresh `.dat` index for each converted clip and copies the framefile and `.ogg` audio unchanged. Clips that are already 720×576 or smaller are copied as they are. Your original folder is not changed.
+Have only a 1280×720, 1440×1080 or 1920×1080 set? The easiest way is to run the [setup script on a computer with ffmpeg](#on-a-windows-or-mac-computer): it converts such a set while packing it. To convert a set by itself, [`convert_hd_set.py`](releases/scripts/convert_hd_set.py) shrinks it to 720×480 so the core can play it. **It runs on your PC (Windows, macOS or Linux), not on the MiSTer.** It keeps every clip's frame rate and exact frame count, so the set's framefile still lines up. It writes a fresh `.dat` index for each converted clip and copies the framefile and `.ogg` audio unchanged. Clips that are already 720×576 or smaller are copied as they are. Your original folder is not changed.
 
 **1. Install Python 3 and ffmpeg** (once):
 
@@ -363,10 +388,7 @@ Zips as downloaded are compressed, and a compressed file cannot be jumped around
 
 You do not need the script. Launch the core from the MiSTer Arcade menu and mount media from the OSD:
 
-- **Load Video (.m2v/.tar)** (`SC0`): a single `.m2v` elementary stream, or an uncompressed POSIX `.tar` with the Daphne framefile as its first `.txt` file.
-- **Load Audio (.ogg)** (`SC1`): the matching Ogg Vorbis stereo track (automatic for `.tar` files).
-- **Load Index (.dat)** (`SC2`, optional): the Daphne `.m2v.dat` I-frame index (without it the in-FPGA RISC-V controller scans the clip when it loads).
-- **Disc offset:** a standalone `.m2v` is assumed to start at disc frame 150 for Dragon's Lair and 0 for every other game. If your framefile gives a different number, put it in the `.mra` as bytes 3–4 of `<rom index="1">`, little-endian. For example `<part>00 03 00 96 00</part>` sets 150 (`0x0096`). A `.tar` reads it from its own framefile.
+- **Load Game (.tar)** (`SC0`): an uncompressed POSIX `.tar` with the Daphne framefile as its first `.txt` file, and the video, audio (`.ogg`) and index (`.dat`) of every clip. The disc offset comes from the framefile.
 
 To make a launcher that loads a game on start, add a line like this to an `.mra`:
 
@@ -387,6 +409,8 @@ This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (
   - Uncompressed POSIX `.tar` (`ustar`) + Daphne `.txt` multi-file framefile parser
   - Hardware `m2v_es_streamer` DMA with Sequence Header replay (`hdr_ram`)
 - **All 10 Arcade Boards Enabled**: Dragon's Lair / Space Ace / Thayer's Quest, Cliff Hanger / Goal To Go (TMS9928A overlay), Super Don Quix-ote, Dragon's Lair II (8088 + SDRAM + LDP-1450 text overlay), M.A.C.H. 3 / Cobra Command / Us vs Them, GP World (sprite ROM arbitrated onto `ram2`), Astron Belt, Road Blaster (two 6502, two AY-3-8910, LDP-1000), Badlands (6809, SN76489, LD-V1000), and Esh's Aurunmilla (Z80, battery RAM, LD-V1000).
+- **CRT H offset / CRT V offset** (Video page, `CRT 480i` and `CRT 240p` only): move the picture, as in other arcade cores. + is right and down; down ends at +3.
+- **CRT scale** (same page, same modes): shrinks film and game graphics together, 100% to 88%, so that a TV set up for consoles does not cut off the edges. The launcher remembers all three with "Save settings".
 - **OSD Video Timing**: `HDMI 480p` (59.94 Hz), `CRT 480i` (15.734 kHz interlaced), `CRT 240p` (15.734 kHz progressive), and `Film 24Hz` (23.976 Hz exact).
 - LaserDisc is simulated, but not fully accurate.
 

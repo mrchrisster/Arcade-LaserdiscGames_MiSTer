@@ -40,6 +40,8 @@ module gpw_sprites
 
     // ---- raster ----
     input      [15:0] vpos,         // overlay line, 0..239 visible
+    input      [15:0] vnx,          // the line after it on a 15 kHz raster (a shrunk picture skips some)
+    input             use_vnx,      // 0 = 31 kHz, where every line comes twice: the next one is vpos + 1
     input signed [8:0] v_ofs,       // sprite row = overlay line + v_ofs; rows outside 0..255 are empty
     input       [8:0] src_x,        // 0..359
     output      [7:0] px
@@ -82,7 +84,7 @@ module gpw_sprites
     reg         rd_pend, rd_drop;
 
     // Next line to draw: V+1, and line 0 is drawn during the lines after the last visible one.
-    wire [15:0] vnext   = (vpos >= 16'd239) ? 16'd0 : vpos + 16'd1;
+    wire [15:0] vnext   = use_vnx ? vnx : (vpos >= 16'd239) ? 16'd0 : vpos + 16'd1;
     wire signed [10:0] ty = $signed({3'b000, vnext[7:0]}) + $signed({{2{v_ofs[8]}}, v_ofs});
     wire [3:0]  pen     = pix4[15:12];
     // Hypseus 3.0.2 draw_sprite: every sprite 12 rows down (v_ofs), but sprite #1 (the course-select

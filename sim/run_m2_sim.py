@@ -196,6 +196,7 @@ def main():
         "rtl/mpeg2/xilinx_fifo216.v",
         "rtl/mpeg2/yuv2rgb.v",
         "rtl/mpeg2/vidfeed_cdc.sv",
+        "rtl/mpeg2/disp_vscale.sv",
         "rtl/mpeg2/disp_hstretch.sv",
         "rtl/mpeg2/ref_dta_gate.sv",
         "rtl/mpeg2/mem_req_prefetch.sv",

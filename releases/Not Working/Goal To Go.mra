@@ -33,7 +33,7 @@
          bank selected by port 0x60.  BANK0 is not DIPs on the real board: it is
          the two service pushbuttons on the CPU PCB.  BANK2 and BANK4 are
          identical to Cliff Hanger; BANK1 and BANK3 are Goal To Go's own. -->
-    <switches default="FF,FF,FF,1F,FF">
+    <switches default="FF,5F,FF,1F,FF">
         <!-- BANK0 (byte 0) -->
         <dip bits="6"     name="Service 2 (SW2)"     ids="On,Off"/>
         <dip bits="7"     name="Service 1 (SW1)"     ids="On,Off"/>

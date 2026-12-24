@@ -346,3 +346,21 @@ still fail. The sprites of a hold or mash prompt were also read from the card ag
 slots; the same picture is now loaded once.
 
 `os.clock` jumped back to 0 every 107 s (counter wrap), which could freeze the framework's timers; it now keeps counting.
+
+## Brain Dead 13: black after a decision, options not readable (2026-12-23)
+
+**Black.** Recorded on the hardware: all jumps landed in 0.2-0.3 s with no timeout, and every target picture is a normal one. The
+black is in the film: it is black from 1 to 3 frames after a scene's last frame. The Kimmy framework ends a scene in several steps, one
+per update, so the jump was issued 2 to 7 film frames after the scene end, on a black picture, and the player holds that picture until
+the target lands. `karis_cut` (`singe_engine.c`) ends scenes and death clips five script frames (0.2 s) earlier (three still left on the first black frame at times, measured on the hardware), and `_karis_step` runs
+the remaining steps in the same pass. On the PC harness the jumps now leave 3-5 frames before the scene end instead of 1-4 after it,
+over the same routes. The seven other loadable Singe games use older frameworks without these functions: same log and pictures as before.
+The user finds it much better on the CRT. The jump itself still holds the last picture for 0.2-0.3 s.
+
+**Options.** They were drawn in the game's ornamental font at 6-8 pixels. The option screens now use the framework's plain font
+(`karis_font`). The small texts over the film (FREE PLAY, INSERT COIN, SKIP, SCENE, the
+death count, the numbers) use it too, and sit 12 pixels from the edge instead of 3. Fonts are also loaded once only: the framework loads its four again on every visit, and there are 32 slots.
+
+**Direction arrows** are the option "Show Moves" ("Normal"); the `game.cfg` in the game's own zip has it on "Nothing".
+
+`singe_host` has a new `PRESS="switch seconds,..."` for menus.

@@ -465,6 +465,7 @@ module m3_rv32_seek_tb;
         .dbg_preroll_cnt        (mpeg_dbg_preroll_cnt_dec),
         .disp_hfill_en          (1'b0),
         .disp_vscale_mode       (2'd0),
+        .disp_shrink            (4'd0),
         .error                  (),
         .interrupt              (),
         .watchdog_rst           (),

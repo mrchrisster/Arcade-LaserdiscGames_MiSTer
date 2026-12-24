@@ -108,6 +108,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_rom/dl2_sdram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mpeg2/sys_pll.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mpeg2/vidfeed_cdc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mpeg2/disp_hstretch.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mpeg2/disp_vscale.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mpeg2/ref_dta_gate.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mpeg2/mem_req_prefetch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mpeg2/mem_shim_burst.sv
