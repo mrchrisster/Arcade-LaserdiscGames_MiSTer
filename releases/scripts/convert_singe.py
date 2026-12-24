@@ -32,7 +32,7 @@ except ImportError:
 
 OVERLAY = "360x240"
 COLOR_RE = re.compile(r'colorForeground\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)')
-FONT_RE = re.compile(r'fontLoad\s*\(\s*"([^"]+)"\s*,\s*(\d+)\s*\)')
+FONT_RE = re.compile(r'fontLoad\s*\(\s*(?:\w+\s*\.\.\s*)?"([^"]+)"\s*,\s*(\d+)\s*\)')
 FIRST, LAST = 0x20, 0x7E
 
 

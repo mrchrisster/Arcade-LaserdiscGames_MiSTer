@@ -58,6 +58,7 @@ HYPSEUS = {
     "hayate":        ("Ninja Hayate", "1984", "Taito", "Remake", [r"hayate"]),
     "timegal":       ("Time Gal", "1985", "Taito", "Remake", [r"time[ _]?gal"]),
     "triadstone":    ("Triad Stone", "1985", "", "Remake", [r"triad"]),
+    "freedomf":      ("Freedom Fighter", "1987", "", "Remake", [r"freedom[ _]?fighter"]),
     "hologram":      ("Hologram Time Traveler", "1991", "Sega", "Remake", [r"hologram", r"time ?traveler"]),
 }
 HYPSEUS_MRA = """<misterromdescription>
@@ -1276,7 +1277,12 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
             if setname not in templates:
                 templates[setname] = hypseus_template(setname, name)
         else:
-            setname = detect(name, ffpath, [c for _, c in clips], any(k.endswith(".singe") for k in idx))
+            has_scripts = any(k.endswith(".singe") for k in idx)
+            setname = detect(name, ffpath, [c for _, c in clips], has_scripts)
+            if not setname and has_scripts:       # a fan game with its scripts in one folder, like the ALG games
+                setname = hypseus_detect([name, os.path.splitext(os.path.basename(ffpath))[0]])
+                if setname and setname not in templates:
+                    templates[setname] = hypseus_template(setname, name)
         infos, shrink, reaudio = {}, [], set()
         rates = set()
         for _, clip in clips:
@@ -1344,14 +1350,23 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
             if sprob:
                 problems.append(sprob)
             members[1:1] = smembers or []
-        elif setname in SINGE:
+        elif setname in SINGE or setname in HYPSEUS:
             entry = singe_entry(idx, ffpath)
             if not entry:
                 problems.append("no main .singe script found (a Singe game needs its .singe files)")
             elif not problems:
                 singe_work = tempfile.mkdtemp(prefix=".singe-", dir=d)
                 temp_dirs.append(singe_work)
-                smembers, sprob = singe_convert(p, entry, singe_work)
+                sdir = os.path.dirname(idx[entry])
+                try:
+                    if setname in HYPSEUS:        # needs Hypseus calls; pictures and buttons already fit
+                        flat, rate = os.path.join(singe_work, "flat"), RATES[infos[clips[0][1]][2]]
+                        entry = hypseus_game.flatten(sdir, flat, os.path.splitext(entry)[0],
+                                                     (hypseus_game.OVL_W, hypseus_game.OVL_H), rate, rate, False)
+                        sdir = flat
+                    smembers, sprob = singe_convert(sdir, entry, os.path.join(singe_work, "out"), d)
+                except (OSError, ValueError, zipfile.BadZipFile) as e:
+                    smembers, sprob = [], str(e)
                 if sprob:
                     problems.append(sprob)
                 else:
@@ -1427,13 +1442,13 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
             else:
                 # Already self-contained from a previous run even if /games/mame was later removed?
                 has_idx1 = "idx1.bin" in _names
-                has_idx0 = "idx0.bin" in _names or setname in SINGE
+                has_idx0 = "idx0.bin" in _names or setname in SINGE or setname in HYPSEUS
                 if has_idx1 and has_idx0:
                     self_contained = True
                 else:
                     need.extend(rom_miss)
         elif setname:
-            self_contained = ("idx1.bin" in _names) and ("idx0.bin" in _names or setname in SINGE)
+            self_contained = ("idx1.bin" in _names) and ("idx0.bin" in _names or setname in SINGE or setname in HYPSEUS)
         for member, src, why in (find_extra(setname, None, zip_dirs) if setname else []):
             if member in _names:
                 continue

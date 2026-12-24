@@ -29,7 +29,7 @@ local _SHIM_FONTS = {
 }
 local _SHIM_DEFAULT_FONT = "@DEFAULT_FONT@"
 local _SHIM_MIN_FONT = @MIN_FONT@
-local _SHIM_REMAP_BTN = true
+local _SHIM_REMAP_BTN = @REMAP@
 
 function singeVersion() return 2.12 end
 function setOverlaySize(m) end
@@ -223,6 +223,22 @@ if _SHIM_SCALE and onOverlayUpdate ~= nil then
     end
 end
 
+-- Older games test for the last picture of a clip in two states in a row, or for the only picture of a still
+-- right after the jump to it. That needs several updates per picture; the core gives one, so update again
+-- until the state stays the same.
+if not _SHIM_REMAP_BTN and onOverlayUpdate ~= nil then
+    local _upd = onOverlayUpdate
+    function onOverlayUpdate()
+        local ret
+        for i = 1, 5 do
+            local state, level = lvlState, currentLevel
+            ret = _upd()
+            if lvlState == state and currentLevel == level then break end
+        end
+        return ret
+    end
+end
+
 if _SHIM_REMAP_BTN then
     local function _map_sw(sw)
         if sw == 8 then return 6 elseif sw == 6 then return 7 elseif sw == 7 then return 8 end
@@ -319,9 +335,10 @@ def scale_png(data, bw, bh):
             + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b""))
 
 
-def flatten(src, dest, game, video, game_fps, disc_fps):
+def flatten(src, dest, game, video, game_fps, disc_fps, remap=True):
     """src: the script zip or an unpacked package. game: main script's name without .singe (or None).
-    video: (w, h) of the original video. Returns the entry script's name. Raises ValueError."""
+    video: (w, h) of the original video. remap: swap the buttons as Karis's framework expects.
+    Returns the entry script's name. Raises ValueError."""
     files = _collect(src)
     os.makedirs(dest, exist_ok=True)
     scripts = [p for p, _ in files if p.lower().endswith(".singe")]
@@ -378,7 +395,7 @@ def flatten(src, dest, game, video, game_fps, disc_fps):
             .replace("@LFS@", ", ".join('"%s"' % n for n in sorted(pngs)))
             .replace("@FONTS@", ",\n".join('  ["%s"] = {%s}' % (f.lower(), sizes) for f in sorted(fonts)))
             .replace("@DEFAULT_FONT@", default.lower()).replace("@MIN_FONT@", str(FONT_SIZES[0]))
-            .replace("@ENTRY@", entry))
+            .replace("@ENTRY@", entry).replace("@REMAP@", "true" if remap else "false"))
     # convert_singe.py renders the font sizes it finds in fontLoad calls
     shim += "\n" + "".join('-- fontLoad("%s", %d)\n' % (f, s) for f in sorted(fonts) for s in FONT_SIZES)
     with open(os.path.join(dest, "_shim_entry.singe"), "w", encoding="latin-1", newline="\n") as fh:
