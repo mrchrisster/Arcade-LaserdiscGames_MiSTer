@@ -921,6 +921,9 @@ def build_tar_roms(template_txt, setname, quick, zip_dirs, idx=None):
         idx5, _ = _flatten_rom_elem(roms["5"], zip_dirs, idx)
         if idx5 is not None:
             members.append(("rom/idx5.bin", len(idx5), idx5))
+        elif setname not in LDV_HLE:
+            missing.append("%s was not found in games/mame: the disc player's own firmware. The game runs with the "
+                           "core's built-in player instead" % ((roms["5"].attrib.get("zip") or "ldv1000.zip").split("|")[0]))
 
     return members, missing, has_req, qb
 
@@ -1360,8 +1363,7 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
             if has_req:
                 members[1:1] = rom_members        # right after the framefile
                 self_contained = True
-            else:
-                need.extend(rom_miss)
+            need.extend(rom_miss)
         for member, src, why in find_extra(setname, idx, zip_dirs):
             if src is None:
                 need.append(why)
@@ -1420,6 +1422,8 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                     if os.path.basename(mpath).lower() not in _names:
                         append.append((mpath, mdata))
                 self_contained = True
+                if "idx5.bin" not in _names:
+                    need.extend(rom_miss)
             else:
                 # Already self-contained from a previous run even if /games/mame was later removed?
                 has_idx1 = "idx1.bin" in _names

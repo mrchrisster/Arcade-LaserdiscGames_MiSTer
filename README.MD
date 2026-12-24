@@ -298,6 +298,7 @@ The script still installs a game when something it needs to play fully is missin
 |---------|-----------|
 | `m3target.bin ... was not found` | M.A.C.H. 3 only. The game's target data, which the real board reads from the disc's audio track. Without it the attract mode plays, but after a coin the game stops at the CHECKLIST screen. Copy `m3target.bin` (971,776 bytes, from Daphne's `mach3` ROM set) into the game folder, or put Daphne's `mach3.zip` that contains it in `games/mame`, and run the script again. It adds the file to the game's `.tar`, also to one packed earlier. |
 | `gpwsound.bin was not found` | GP World only: the race sound samples. It is in the release zip; copy `gpwsound.bin` into `games/LaserdiscGames` (or next to the script) and run the script again. Without it the race has disc audio only, which the player mutes whenever the disc is not at 1x. |
+| `ldv1000.zip was not found` | The disc player's own firmware. The game still runs, with the core's built-in player. To use the real firmware, put `ldv1000.zip` in `games/mame` and run the script again; it adds the file to the game's `.tar`. |
 | `ROM zip ... is not in games/mame` | The launcher can't start the game without its ROMs. Put the zip the `.mra` names in `games/mame`. |
 
 ### Converting HD sets
