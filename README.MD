@@ -36,7 +36,7 @@
 **4. Play.** Go to **Arcade → _Laserdisc Games** and pick a game. **Select** inserts a coin, **Start** begins.
 
 > [!CAUTION]
-> **On a Mac**, don't drag the folders onto the card and choose *Replace*: Finder would delete what is already in them. Unpack the zip, then run this in Terminal (use your file and card names); it merges the folders: `ditto ~/Downloads/LaserdiscGames_20261223d /Volumes/MiSTer_Data`
+> **On a Mac**, don't drag the folders onto the card and choose *Replace*: Finder would delete what is already in them. Unpack the zip, then run this in Terminal (use your file and card names); it merges the folders: `ditto ~/Downloads/LaserdiscGames_20261224c /Volumes/MiSTer_Data`
 
 ### Later
 
