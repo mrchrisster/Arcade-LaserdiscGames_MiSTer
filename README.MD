@@ -18,44 +18,33 @@
 
 ---
 
-## Get playing in five steps
+## Install
 
-You need a MiSTer, the ROM `.zip` files of your games and their Daphne (or Hypseus) video sets. You do not convert, rename or edit anything: the **setup script** checks your games, packs each one for the core and writes its launcher.
+**[⬇ Download the latest release](https://github.com/mrchrisster/Arcade-LaserdiscGames_MiSTer/releases/latest)** (the `.zip` file). You also need your own game ROMs and Daphne video sets; they are not included.
 
-**Download first:** on this page choose **Code → Download ZIP** and unpack it. Everything below named `releases/...` is in there. Newest core: [`LaserdiscGames_20261223d.rbf`](releases/LaserdiscGames_20261223d.rbf).
+**1. Unpack the zip and copy everything in it to the top of the MiSTer's SD card**, so that `_Arcade`, `Scripts` and `games` merge with the folders of the same name already there.
 
-| | Do this | Copy from the download | To the MiSTer's SD card |
-|---|---|---|---|
-| **1** | **Core** | `releases/LaserdiscGames_20261223d.rbf` | `/_Arcade/cores/` |
-| | **Launchers** | the `.mra` files directly in `releases/` | `/_Arcade/` |
-| | **Setup script** | all files in `releases/scripts` | `/Scripts/` |
-| **2** | **ROMs** | your own ROM `.zip` files, still zipped ([which ones](#what-you-need)) | `/games/mame/` |
-| **3** | **Videos** | each Daphne game, as a folder or the `.zip` it came in | `/games/LaserdiscGames/` (create it if needed) |
-| | *GP World only* | `releases/gpworld/gpwsound.bin` (race sounds) | `/games/LaserdiscGames/` |
+**2. Add your games.**
 
-**4. Run the script**, either way:
-- **On the MiSTer:** open **Scripts** and start **laserdisc_setup**. About 4 minutes per GB.
-- **On a Windows or Mac computer:** put the SD card or USB drive in the computer and run `laserdisc_setup.py` ([how](#on-a-windows-or-mac-computer)). Much faster, and it can also convert HD video.
+| Copy | To |
+|---|---|
+| your ROM `.zip` files, still zipped ([which ones](#what-you-need)) | `games/mame` |
+| each Daphne video set, as a folder or `.zip` | `games/LaserdiscGames` |
 
-It lists anything that is missing.
+**3. Run the setup script.** On the MiSTer, open **Scripts** and start **laserdisc_setup**. It prepares each game and tells you if a file is missing. Allow about 4 minutes per GB, or [run it on a computer](#on-a-windows-or-mac-computer), which is much faster.
 
-**5. Play.** Start a game from **Arcade → _Laserdisc Games**. (The copies directly in **Arcade** have no video attached; use the ones in **_Laserdisc Games**.) **Select** inserts a coin, **Start** begins, and the rest is under [Controls](#controls).
+**4. Play.** Go to **Arcade → _Laserdisc Games** and pick a game. **Select** inserts a coin, **Start** begins.
 
-The card should look like this before step 4:
+> [!CAUTION]
+> **On a Mac**, don't drag the folders onto the card and choose *Replace*: Finder would delete what is already in them. Unpack the zip, then run this in Terminal (use your file and card names); it merges the folders: `ditto ~/Downloads/LaserdiscGames_20261223d /Volumes/MiSTer_Data`
 
-```
-_Arcade/cores/LaserdiscGames_20261223d.rbf
-_Arcade/Dragon's Lair.mra
-Scripts/laserdisc_setup.sh               (and the other files from releases/scripts)
-games/mame/dlair.zip
-games/mame/ldv1000.zip
-games/LaserdiscGames/Dragon's Lair/      (framefile .txt, .m2v and .ogg files)
-```
+### Later
 
-- **Adding a game later:** repeat steps 2 to 4. Games already packed are skipped.
-- **Updating from an older version:** copy the new core, launchers and script over the old ones and run the script once more. It updates your launchers, puts the newest Singe engine into the Singe games you already packed, and keeps your packed games and high scores.
-- **Something is skipped or missing:** see [If the script skips a game](#if-the-script-skips-a-game) and [Missing files](#missing-files).
-- **Mad Dog McCree and the other light gun games** need a few more files: see [Singe games](#singe-games-american-laser-games).
+- **Add a game:** repeat steps 2 and 3. Games already set up are skipped.
+- **Update:** unpack the new zip over the old files and run the script again. Your games and high scores are kept.
+- **Goal To Go and the light gun games** (Mad Dog McCree and others): also copy their `.mra` from the zip's **Launchers in progress** folder to `_Arcade` before step 3. The light gun games are described under [Singe games](#singe-games-american-laser-games).
+- **A game is skipped or a file is missing:** see [If the script skips a game](#if-the-script-skips-a-game) and [Missing files](#missing-files).
+- **A game started from the main Arcade list has no picture:** start it from **_Laserdisc Games** instead.
 
 ### What the script does for you
 
@@ -98,7 +87,7 @@ lair_HD/  ->  Dragon's Lair
 1. Install [Python](https://www.python.org/downloads/) 3.7 or newer. On Windows, tick **Add python.exe to PATH** in its installer. Nothing else is required.
 2. Only for HD video: install [ffmpeg](https://ffmpeg.org/download.html), or put `ffmpeg.exe` next to the script.
 3. Connect the MiSTer's SD card or USB drive to the computer.
-4. In the downloaded `releases/scripts` folder, double-click `laserdisc_setup.py` (Windows), or open a terminal there:
+4. In the `Scripts` folder on the card (or in the unpacked zip), double-click `laserdisc_setup.py` (Windows), or open a terminal there:
 
 ```bash
 python laserdisc_setup.py                                # finds the drive with the _Arcade folder, or asks for it
@@ -139,7 +128,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Us vs Them | 1984 | Mylstar | original arcade program with its complete sound board; new; see [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) |
 | Cobra Command | 1984 | Data East | original arcade program (M.A.C.H. 3 hardware version) with its sound board; new, later missions untested; OSD option to swap up and down; see [`docs/cobra_command_8088_divide.md`](docs/cobra_command_8088_divide.md) |
 
-Not finished yet; its launcher is in [`releases/Not Working`](releases/Not%20Working):
+Not finished yet; its launcher is in the release zip's **Launchers in progress** folder:
 
 - **Goal To Go** (Stern, 1983): from 20261223d on the board gets past "waiting for disc", which stopped it before. It starts and plays on hardware; a completed play is not confirmed there yet. On-screen move hints are on by default (OSD, **DIP Switches**: Action/Stick Hints and Should Have Hint); [how to play](docs/goal_to_go.md#how-to-play). ROMs: `goaltogo.zip` in `/games/mame`. A disc has two sides; if yours is side 2, set **Disc Side** in the OSD. See [`docs/goal_to_go.md`](docs/goal_to_go.md).
 
@@ -190,7 +179,7 @@ The American Laser Games titles run from their **Daphne Singe** versions. These 
 | The Last Bounty Hunter | `lastbountyhunter` | not tested yet |
 | Space Pirates | `spacepirates` | not tested yet |
 
-The launchers for these games are in [`releases/Not Working`](releases/Not%20Working) until each one has been played through.
+The launchers for these games are in the release zip's **Launchers in progress** folder until each one has been played through.
 
 ### What you need
 
@@ -199,19 +188,19 @@ The launchers for these games are in [`releases/Not Working`](releases/Not%20Wor
   - its pictures (`.png`), font (`.ttf`) and sound effects (`.wav`);
   - a `cdrom` folder with the video (`.m2v`), audio (`.ogg`) and index (`.dat`) for every clip.
 - **No ROM zips.** The launcher carries everything the core needs besides the game folder.
-- **All files from [`releases/scripts`](releases/scripts)**, side by side. `singe_engine.bin` is the program the core runs; the setup script packs it into each game's `.tar`.
+- **The release zip**, unpacked onto the card ([Install](#install), step 1). `singe_engine.bin` in `Scripts` is the program the core runs; the setup script packs it into each game's `.tar`.
 
 ### Setup
 
 | | Step |
 |---|------|
-| **1** | **Core and launchers.** Copy the newest `.rbf` from [`releases/`](releases) to `/_Arcade/cores`, and the `.mra` of each Singe game you have from [`releases/Not Working`](releases/Not%20Working) to `/_Arcade`. The script needs the launcher to recognise the game. |
-| **2** | **Scripts.** Copy all files from `releases/scripts` to `/Scripts` (not needed when you run the script on a computer). |
+| **1** | **Core and scripts.** Unpack the [release zip](https://github.com/mrchrisster/Arcade-LaserdiscGames_MiSTer/releases/latest) onto the SD card. |
+| **2** | **Launchers.** Copy the `.mra` of each Singe game you have from the zip's **Launchers in progress** folder to `/_Arcade`. The script needs it to recognise the game. |
 | **3** | **Your games.** Copy each game folder (for example `maddog`) from Daphne's `singe/ALG/` into `/games/LaserdiscGames/` on the SD card or USB drive. |
 | **4** | **Run the script.** On the MiSTer, open **Scripts** and run **laserdisc_setup**. For a Singe game it converts the scripts, pictures, font and sounds for the core, then packs the game, the converted files and the engine into one `.tar`. About 4 minutes per GB. |
 | **5** | **Play.** Start the game from **Arcade → _Laserdisc Games**. |
 
-**Updating the engine.** Copy the new files from `releases/scripts` over the old ones and run the script again. It puts the new engine into every Singe game you have packed, also in folders inside `games/LaserdiscGames`.
+**Updating the engine.** Unpack the new release zip over the old files and run the script again. It puts the new engine into every Singe game you have packed, also in folders inside `games/LaserdiscGames`.
 
 ### Brain Dead 13 and other Hypseus games
 
@@ -279,7 +268,7 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Us vs Them | `usvsthem.zip` |
 | Cobra Command | `cobra.zip` (MAME merged set, it must include the M.A.C.H. 3 version's `bh..` files) |
 
-ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player. GP World always uses the built-in model: at boot it sends the player a command the real firmware never takes, and would stop before its coin check. Its launcher says so (`<rom index="1">` byte 2 = `04`), and `laserdisc_setup.sh` writes it into every GP World launcher, so the OSD **LD-V1000 Player** option can stay on Firmware for the other games.
+ROM files are **not included**. The `.mra` files list every ROM and its checksum, and the zip names follow MAME naming (see the [MiSTer Arcade ROM guide](https://github.com/MiSTer-devel/Main_MiSTer/wiki/Arcade-Roms)). `ldv1000.zip` is the Pioneer LD-V1000 player's own firmware; without it the core uses a built-in model of the player. GP World always uses the built-in model: at boot it sends the player a command the real firmware never takes, and would stop before its coin check. Its launcher says so (`<rom index="1">` byte 2 = `04`), and the setup script writes it into every GP World launcher, so the OSD **LD-V1000 Player** option can stay on Firmware for the other games.
 
 A **Daphne video set** is the folder you already use with Daphne or Hypseus:
 
@@ -308,7 +297,7 @@ The script still installs a game when something it needs to play fully is missin
 | It says | What to do |
 |---------|-----------|
 | `m3target.bin ... was not found` | M.A.C.H. 3 only. The game's target data, which the real board reads from the disc's audio track. Without it the attract mode plays, but after a coin the game stops at the CHECKLIST screen. Copy `m3target.bin` (971,776 bytes, from Daphne's `mach3` ROM set) into the game folder, or put Daphne's `mach3.zip` that contains it in `games/mame`, and run the script again. It adds the file to the game's `.tar`, also to one packed earlier. |
-| `gpwsound.bin was not found` | GP World only: the race sound samples. Copy [`releases/gpworld/gpwsound.bin`](releases/gpworld) into `games/LaserdiscGames` (or next to the script) and run the script again. Without it the race has disc audio only, which the player mutes whenever the disc is not at 1x. |
+| `gpwsound.bin was not found` | GP World only: the race sound samples. It is in the release zip; copy `gpwsound.bin` into `games/LaserdiscGames` (or next to the script) and run the script again. Without it the race has disc audio only, which the player mutes whenever the disc is not at 1x. |
 | `ROM zip ... is not in games/mame` | The launcher can't start the game without its ROMs. Put the zip the `.mra` names in `games/mame`. |
 
 ### Converting HD sets
