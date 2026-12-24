@@ -1,0 +1,84 @@
+<misterromdescription>
+    <name>Galaxy Ranger</name>
+    <region>US</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version></version>
+    <alternative></alternative>
+    <platform></platform>
+    <series></series>
+    <year>1983</year>
+    <manufacturer>Sega</manufacturer>
+    <category>LaserDisc</category>
+
+    <setname same_dir="1">galaxyrp</setname>
+    <parent>galaxyr</parent>
+    <mameversion>0270</mameversion>
+    <rbf>LaserdiscGames</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>1</players>
+    <joystick>8-way</joystick>
+    <special_controls></special_controls>
+    <num_buttons>4</num_buttons>
+    <buttons names="Fire,Continue,-,-,Coin,Start 1P,Start 2P,Pause" default="A,B,Select,Start,R,L"/>
+
+    <!-- DSW A at $D000, DSW B at $D001, read straight (active low, every switch OFF = 1).
+         Values from MAME sega/segald.cpp INPUT_PORTS astron; defaults FF,FF. -->
+    <switches default="FF,FF">
+        <!-- DSW A (byte 0) -->
+        <dip bits="0,3"   name="Coin B" ids="1C/2C+,3C/1C,2C/1C 4C/3C,1C/4C,1C/1C+ 4C/5C,1C/6C,2C/3C,1C/2C,1C/1C 2C/3C,2C/1C,2C/1C+ 6C/4C,1C/3C,1C/1C+ 5C/6C,1C/5C,4C/1C,1C/1C"/>
+        <dip bits="4,7"   name="Coin A" ids="1C/2C+,3C/1C,2C/1C 4C/3C,1C/4C,1C/1C+ 4C/5C,1C/6C,2C/3C,1C/2C,1C/1C 2C/3C,2C/1C,2C/1C+ 6C/4C,1C/3C,1C/1C+ 5C/6C,1C/5C,4C/1C,1C/1C"/>
+        <!-- DSW B (byte 1) -->
+        <dip bits="9"     name="Allow Continue"      ids="Off,On"/>
+        <dip bits="10,11" name="Reserve Ships Score" ids="10K 20K 40K,5K 20K 40K,10K 20K 30K,5K 10K 20K"/>
+        <dip bits="12"    name="Difficulty"          ids="Hard,Normal"/>
+        <dip bits="13,14" name="Play Timer"          ids="Infinite,50 sec,40 sec,60 sec"/>
+        <dip bits="15"    name="Demo Sounds"         ids="Off,On"/>
+    </switches>
+
+    <!-- GAME-ID byte 0: 0B = the Astron Belt boards, which Galaxy Ranger uses too. -->
+    <!-- POST-SEEK-FRAMES byte 1: extra film ticks before seek commits. -->
+    <rom index="1">
+        <part>0B 03</part>
+    </rom>
+
+    <!-- Index 0, packed as rtl/boards/astron/Astron.sv expects. Same boards as Astron Belt, other program and sprites:
+           0x00000  64K  Z80 program: epr-5613.bin, epr-5614.bin, gr5592 (bank 0), gr5593 (bank 1)
+           0x10000   4K  char generator 5280 (plane 0), 5281 (plane 1)
+           0x11000  512  tile colour PROM 5279
+           0x11200       pr-5278 (256), pr-5277 (256), pr-5276 (32), pr-5275 (32)
+           0x20000  64K  sprites: gr5594 + gr5611 at +0x0000, gr5595 + gr5612 at +0x8000 -->
+    <rom index="0" md5="none" zip="galaxyrp.zip|galaxyp.zip|galaxyr.zip|galaxy.zip">
+        <part crc="6617e702" name="epr-5613.bin"/>
+        <part crc="73ad8932" name="epr-5614.bin"/>
+        <part crc="d13715f8" name="gr5592.bin"/>
+        <part crc="b0a557aa" name="gr5593.bin"/>
+
+        <part crc="583af1ff" name="5280"/>
+        <part crc="7b5c820c" name="5281"/>
+        <part crc="8716aeb5" name="5279"/>
+        <part crc="e81613da" name="pr-5278.bin"/>
+        <part crc="bf2c33ab" name="pr-5277.bin"/>
+        <part crc="91267e8a" name="pr-5276.bin"/>
+        <part crc="0c872a9b" name="pr-5275.bin"/>
+        <part repeat="0xEBC0">00</part>
+
+        <part crc="4403ef5a" name="gr5594.bin"/>
+        <part crc="b16bdfe4" name="gr5611.bin"/>
+        <part crc="ccbaec4f" name="gr5595.bin"/>
+        <part crc="e312d080" name="gr5612.bin"/>
+    </rom>
+
+    <!-- Index 5: Pioneer LD-V1000 player firmware (the player's own Z80 ROM). Without it the core uses the HLE. -->
+    <rom index="5" md5="none" zip="ldv1000.zip">
+        <part crc="31ec4687" name="z03_1001_vyw-053_v1-0.bin"/>
+    </rom>
+
+    <remark>Galaxy Ranger (Sega)</remark>
+    <mratimestamp>20261016000000</mratimestamp>
+</misterromdescription>

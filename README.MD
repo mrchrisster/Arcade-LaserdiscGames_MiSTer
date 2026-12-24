@@ -6,7 +6,7 @@
 <h1 align="center">Laserdisc Games FPGA Core</h1>
 
 <p align="center">
-  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Us vs Them and Cobra Command.
+  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Galaxy Ranger, Us vs Them and Cobra Command.
 </p>
 
 <p align="center">
@@ -120,6 +120,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Cliff Hanger | 1983 | Stern | tested on hardware |
 | M.A.C.H. 3 | 1983 | Mylstar | original arcade program with its complete sound board (effects, music, speech); new; see [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) and [`docs/mach3_disc_error.md`](docs/mach3_disc_error.md) |
 | Astron Belt | 1983 | Sega | original arcade program with ship, shots and explosions, and its analog sound board rebuilt from the circuit diagram; new; see [`docs/astron_belt_sound_board.md`](docs/astron_belt_sound_board.md) and [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md) |
+| Galaxy Ranger | 1983 | Sega | original arcade program on Astron Belt's boards; new; one sound effect missing; see [`docs/galaxy_ranger.md`](docs/galaxy_ranger.md) |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
 | GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds included (Hypseus samples, see below) |
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |
@@ -264,6 +265,7 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Esh's Aurunmilla | `esh.zip`, `ldv1000.zip` |
 | M.A.C.H. 3 | `mach3.zip`, and `m3target.bin` ([why](#missing-files)) |
 | Astron Belt | `astron.zip`, `ldv1000.zip` |
+| Galaxy Ranger | `galaxyrp.zip` or `galaxyp.zip`, `ldv1000.zip` |
 | GP World | `gpworld.zip`, `ldv1000.zip` |
 | Us vs Them | `usvsthem.zip` |
 | Cobra Command | `cobra.zip` (MAME merged set, it must include the M.A.C.H. 3 version's `bh..` files) |
@@ -352,6 +354,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Cobra Command | Gun | Missile | | | 1 Player Start | 2 Player Start | Pause |
 | M.A.C.H. 3 | Fire | Bomb | | | 1 Player Start | 2 Player Start | Pause |
 | Astron Belt | Fire | Continue | | | 1 Player Start | 2 Player Start | Pause |
+| Galaxy Ranger | Fire | Continue | | | 1 Player Start | 2 Player Start | Pause |
 | Us vs Them | Fire | Missile | Button 3 | | 1 Player Start | 2 Player Start | Pause |
 
 The D-Pad or joystick moves. On a keyboard, Road Blaster uses the arrow keys, Ctrl (turbo), Left Shift (brake), 5 (coin) and 1 (start). Thayer's Quest is played with a **USB keyboard**: the real machine has a full keypad, and the four pad buttons above only cover the numbered choice keys. Keep the sound on: the game asks its questions by voice. After coins, wait for "Press any key to continue", type your name a letter at a time and press Enter, then answer Yes with **F1** (No is **F10**). Keys pressed while it is speaking are ignored.

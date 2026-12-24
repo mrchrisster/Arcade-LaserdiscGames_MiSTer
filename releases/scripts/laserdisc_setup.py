@@ -32,6 +32,7 @@ GAMES = [
     ("usvsthem", "Us Vs Them",                   [r"^uvt", r"us ?vs?\.? ?them"]),
     ("gpworld",  "GP World",                     [r"gp ?world", r"^gpw"]),
     ("astronp",  "Astron Belt",                  [r"astron"]),
+    ("galaxyrp", "Galaxy Ranger",                [r"^galaxy"]),
     ("rblaster", "Road Blaster",                 [r"road[ _]?blaster"]),
     ("konblands", "Badlands",                    [r"badlands"]),
     ("esh",      "Esh's Aurunmilla",             [r"^esh", r"aurun"]),
