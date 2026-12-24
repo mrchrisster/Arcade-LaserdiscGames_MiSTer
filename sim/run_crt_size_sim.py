@@ -61,6 +61,8 @@ s += '''
 endmodule
 '''
 s = s.replace("parameter integer MAX_M2V_BYTES = 262144;", "parameter integer MAX_M2V_BYTES = 1048576;")
+# the raster restarts with part of a line still queued: the first fields are black or partial, so measure fields 5 and 6
+sub("if (fields == 4)", "if (fields == 7)"); sub("if (fields >= 2 &&", "if (fields >= 5 &&")
 if not os.environ.get("FULL"): sub("    always #5.556  clk_mem  = ~clk_mem;\n", "")     # no memory to run: see below
 open(f"{W}/tb.sv", "w", encoding="utf8").write(s)
 m1 = open("sim/run_m1_sim.py", encoding="utf8").read(); src = [f for f in re.findall(r'"(rtl/[^"]+\.s?v)"', m1) if "led_band" not in f]
@@ -130,7 +132,7 @@ def one(a):
     else: r = ms("vsim", "-c", "-l", f"log_{k}_{p}_{m}.txt", "-t", "1ps", "-wlf", f"x_{k}_{p}_{m}.wlf", "-do", "run -all; quit -f", "crt_size_tb", f"+K={k}", f"+P240={p}", f"+MARK={m}", f"+OUT={o}", f"+M2V_SIZE={len(d)}")
     n = f"{'240p' if p else '480i'} k={k:2d} {'mark ' if m else 'align'}"
     if "RESULT done" not in r.stdout: return False, n + " no picture: " + r.stdout[-200:]
-    t = np.loadtxt(f"{W}/{o}", dtype=np.int32); H = 240 if p else 480; g = np.zeros((H, 720), int); op = g.copy(); row = g.copy()
+    t = np.loadtxt(f"{W}/{o}", dtype=np.int32, converters=lambda v: int(v) if v.isdigit() else -1, encoding="ascii"); H = 240 if p else 480; g = np.zeros((H, 720), int); op = g.copy(); row = g.copy()
     ok = (t[:, 0] < H) & (t[:, 1] < 720); t = t[ok]; g[t[:, 0], t[:, 1]] = t[:, 2]; op[t[:, 0], t[:, 1]] = t[:, 3]; row[t[:, 0], t[:, 1]] = t[:, 4]
     top = (k if p else 2 * k); x0 = 3 * k; box = np.zeros_like(g, bool); box[top:H - top, x0:720 - x0] = True
     if m:
