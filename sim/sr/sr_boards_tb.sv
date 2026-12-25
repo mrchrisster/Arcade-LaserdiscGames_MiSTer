@@ -10,7 +10,7 @@ module sr_boards_tb;
     logic [23:0] disc = 0; wire [23:0] rgb; wire signed [15:0] l, r; wire [7:0] led; wire [3:0] nvq; wire nvw; wire [15:0] nf;
     sr_boards #(.FAST(1), .SPINUP_MS(300)) dut (.clk, .reset, .dl_we, .dl_addr, .dl_data, .rom_addr(ra), .rom_data(rd), .prg_addr(pa), .prg_data(pd),
         .sw_coin(coin), .sw_x, .sw_y, .mem_protect(1'b0), .wd_enable(1'b0), .led, .nv_addr(10'd0), .nv_we(1'b0), .nv_din(4'd0), .nv_q(nvq), .nv_written(nvw),
-        .frame, .next_frame(nf), .line_start(ls), .line, .moving, .unmute, .disc_field(df), .disc_active(da), .field_start(fs), .disc_px(px), .disc_py(py), .disc_rgb(disc),
+        .frame, .next_frame(nf), .step(), .phase(), .line_start(ls), .line, .moving, .unmute, .disc_field(df), .disc_active(da), .field_start(fs), .disc_px(px), .disc_py(py), .disc_rgb(disc),
         .ce_pix, .ce_pix2(), .rgb, .hsync(hs), .vsync(vs), .hblank(hb), .vblank(vb), .snd_left(l), .snd_right(r));
 
     logic [7:0] img [0:'h7FFFF]; string dir; integer f, n, i, k, log, o = 0;

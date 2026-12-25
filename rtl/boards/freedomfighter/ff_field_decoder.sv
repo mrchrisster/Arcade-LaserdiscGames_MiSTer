@@ -6,8 +6,10 @@
 // The picture goes into a ring of two block rows (32 lines). The decoder waits
 // before it would overwrite a row that is still on screen.
 //
-// One bit per clk; a block's transform takes about 160 clks and overlaps with the
-// next block's bits. At 80 MHz a field has 1.33 million clks and needs about 0.7.
+// One bit per clk and two clks per coefficient; its scaling overlaps with the next
+// code. A block's transform takes about 160 clks and overlaps with the next block.
+// A row of blocks has 81,000 clks (16 lines) at 80 MHz. Star Rider's fullest rows
+// need about 62,000 at 40 KB per field.
 //============================================================================
 module ff_field_decoder
 (
@@ -65,7 +67,7 @@ module ff_field_decoder
         end
 
     //---------------------------------------------------------------- entropy decoder
-    typedef enum logic [3:0] {ROW, CODE, SYM1, SYM2, VAL, MUL1, MUL2, PUT, NEXT, STOP} state_t;
+    typedef enum logic [3:0] {ROW, CODE, SYM1, SYM2, VAL, END1, END2, END3, NEXT, STOP} state_t;
     state_t      st;
     logic  [2:0] blk;                       // 0-3 Y, 4 Cb, 5 Cr
     logic  [5:0] mcu;                       // 0-44
@@ -83,6 +85,10 @@ module ff_field_decoder
     logic        wb, rb;                    // coefficient banks
     logic  [1:0] full;
     logic        blk_done;
+    // a coefficient on its way to the bank: scaled while the next code is read
+    logic        c1, c2, c3, c_ac;
+    logic  [2:0] c_blk;
+    logic  [5:0] c_k;
 
     wire       chroma = blk[2];
     wire       is_ac  = (k != 7'd0);
@@ -92,13 +98,19 @@ module ff_field_decoder
     wire [3:0]  s_size = is_ac ? sym[3:0] : sym_a[3:0];
     assign use_bit = have & ((st == CODE) | (st == VAL));
     wire signed [12:0] ext  = (val[size - 4'd1] || size == 4'd0) ? $signed({1'b0, val}) : $signed({1'b0, val}) - 13'((14'd1 << size) - 14'd1);
-    wire signed [12:0] pred = (blk == 3'd5) ? dc_cr : (blk == 3'd4) ? dc_cb : dc_y;
+    wire signed [12:0] pred = (c_blk == 3'd5) ? dc_cr : (c_blk == 3'd4) ? dc_cb : dc_y;
     wire signed [15:0] put_d = prod[15:0];
-    wire        [5:0]  put_a = ZZ[{k[5:0], 3'b000} +: 6];
+    wire        [5:0]  put_a = ZZ[{c_k, 3'b000} +: 6];
 
     always_ff @(posedge clk) begin
         sym      <= sym_rom[sym_a];
         blk_done <= 1'b0;
+        c1 <= 1'b0;  c2 <= c1 & ~clr;  c3 <= c2 & ~clr;
+        if (c1) begin
+            coeff <= c_ac ? ext : pred + ext;
+            q     <= qt[c_k[5:3]][{c_k[2:0], 3'b000} +: 8];
+        end
+        if (c2) prod <= coeff * $signed({1'b0, q});
         if (clr) begin
             st <= ROW;  blk <= 3'd0;  mcu <= 6'd0;  row <= 4'd0;  k <= 7'd0;  wb <= 1'b0;
             dc_y <= 13'sd0;  dc_cb <= 13'sd0;  dc_cr <= 13'sd0;
@@ -132,32 +144,25 @@ module ff_field_decoder
                         st <= (k + {3'd0, sym[7:4]} > 7'd63) ? STOP : VAL;
                     end
                 end else
-                    st <= (s_size == 4'd0) ? MUL1 : VAL;
+                    if (s_size == 4'd0) begin
+                        c1 <= 1'b1;  c_ac <= 1'b0;  c_k <= 6'd0;  c_blk <= blk;
+                        k  <= 7'd1;  st <= CODE;
+                    end else
+                        st <= VAL;
             end
             VAL: if (have) begin
                 val  <= {val[10:0], sh[63]};
                 togo <= togo - 4'd1;
-                if (togo == 4'd1) st <= MUL1;
+                if (togo == 4'd1) begin
+                    c1 <= 1'b1;  c_ac <= is_ac;  c_k <= k[5:0];  c_blk <= blk;
+                    k  <= k + 7'd1;
+                    st <= (k == 7'd63) ? END1 : CODE;
+                end
             end
-            MUL1: begin
-                coeff <= is_ac ? ext : pred + ext;
-                q     <= qt[k[5:3]][{k[2:0], 3'b000} +: 8];
-                st    <= MUL2;
-            end
-            MUL2: begin
-                prod <= coeff * $signed({1'b0, q});
-                if (!is_ac) case (blk)
-                    3'd4:    dc_cb <= coeff;
-                    3'd5:    dc_cr <= coeff;
-                    default: dc_y  <= coeff;
-                endcase
-                st <= PUT;
-            end
-            PUT: begin
-                k   <= k + 7'd1;
-                val <= 12'd0;
-                st  <= (k == 7'd63) ? NEXT : CODE;
-            end
+            // the last coefficient must be in the bank before the banks change; an end code takes longer than this
+            END1: st <= END2;
+            END2: st <= END3;
+            END3: st <= NEXT;
             NEXT: begin
                 blk_done <= 1'b1;
                 k  <= 7'd0;
@@ -174,6 +179,11 @@ module ff_field_decoder
                     blk <= blk + 3'd1;
             end
             default: ;
+        endcase
+        if (c2 && !c_ac && !clr) case (c_blk)
+            3'd4:    dc_cb <= coeff;
+            3'd5:    dc_cr <= coeff;
+            default: dc_y  <= coeff;
         endcase
     end
 
@@ -226,7 +236,7 @@ module ff_field_decoder
     generate
         for (g = 0; g < 2; g = g + 1) begin : bank
             (* ramstyle = "MLAB, no_rw_check" *) logic signed [15:0] mem [0:63];
-            wire mine = (wb == g[0]) & (st == PUT);
+            wire mine = (wb == g[0]) & c3;
             wire wipe = rd_q & ~pass & (rb == g[0]);
             always_ff @(posedge clk) begin
                 if (clr)              mem[sweep] <= 16'sd0;     // clr lasts at least 64 clks

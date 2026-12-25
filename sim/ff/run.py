@@ -24,7 +24,7 @@ T48 = [ROOT / 'rtl/cpu/T48' / f'{f}.vhd' for f in '''t48_pack-p t48_tb_pack-p al
 LDROM = (ROOT / 'roms/at-6-1_a.bin').as_posix()
 BOARDS = LDP + PIF[:-1] + SND[:3] + [RTL / f'ff_{f}.sv' for f in ('boards', 'clocks', 'disc_sync', 'expander', 'vgg', 'vgg_mem', 'vgg_timing')]
 STREAM = [RTL / f'ff_{f}.sv' for f in ('disc_sync', 'ram', 'field_decoder', 'disc_stream')]
-FFD = f'+ffd={(BUILD / "test.ffd").as_posix()}'       # tools/ff/make_disc.py, frames 1800-1900
+FFD = f'+ffd={(BUILD / "test.ffd").as_posix()}'       # tools/ff/make_disc.py ... --frames 1800 1900
 VIDEO = ROOT / 'Freedom Fighter/ffr.m2v'
 DISC = BUILD / 'disc'
 ROMS = f'+roms={(ROOT / "roms/ffr_conv/extracted").as_posix()}/'
@@ -33,6 +33,7 @@ TESTS = {  # name: (top, sources, plusargs, use ModelSim)
     'pia': ('pia_tb', [RTL / 'pia6821.sv'], [], False),
     'clocks': ('clocks_tb', [RTL / 'ff_clocks.sv', BUILD / 'clocks/vgg3.v', NET / 'sim74.v'], [], False),
     'vgg_timing': ('vgg_timing_tb', [RTL / 'ff_clocks.sv', RTL / 'ff_vgg_timing.sv', BUILD / 'vgg_timing/vgg3.v', NET / 'sim74.v'], [], False),
+    'player_audio': ('player_audio_tb', LDP, [], False),
     'gun': ('gun_tb', [RTL / 'ff_gun.sv', RTL / 'ff_image_rom.sv'], [], False),
     'vgg_mem': ('vgg_mem_tb', [RTL / 'ff_vgg_mem.sv', RTL / 'ff_ram.sv'], [f'+proms={(ROOT / "roms/starrider/extracted").as_posix()}/'], False),
     'disc_video': ('disc_video_tb', [RTL / 'ff_disc_sync.sv', RTL / 'ff_expander.sv', RTL / 'ff_ram.sv'], [], False),
@@ -54,6 +55,10 @@ SLOW = {'player_full_clock': ('vp931_tb', LDP + [RTL / 'ff_ram.sv'], [f'+rom={LD
         'stream_jump': ('stream_tb', STREAM, [FFD, '+first=1', '+count=4'], True),
         'stream_miss': ('stream_tb', STREAM, [FFD, '+first=5', '+count=5'], True),
         'stream_slow': ('stream_tb', STREAM, [FFD, '+first=1', '+count=4', '+lat=3000', '+hw=40'], True),
+        # Star Rider at top speed, with what MiSTer really hands over: 16 KB in 3.2 ms
+        'stream_fast': ('stream_tb', STREAM, [FFD, '+speed=932', '+lat=1100', '+hw=20'], True),
+        'stream_over': ('stream_tb', STREAM, [FFD, '+speed=300', '+lat=5000', '+hw=40'], True),     # the card is too slow: 1.2 turns per frame
+        'stream_idle': ('stream_tb', STREAM, [FFD, '+speed=680', '+count=6', '+lat=100', '+hw=2'], True),       # a fast card: the reader is idle when the player jumps
         'emu': ('emu_tb', BOARDS + [RTL / f'ff_{f}.sv' for f in ('field_decoder', 'disc_stream', 'gun', 'image_rom', 'tar')] + [SIM / 'emu_stubs.sv', ROOT / 'FreedomFighter.sv'], ['+image=index0.bin'], True),
         'boards_menu': ('boards_tb', BOARDS, [ROMS, '+menu', '+fields=90'], True),
         'boards_attract': ('boards_tb', BOARDS, [ROMS, '+nvram=good.hex', '+attract', '+quick', '+fields=60', '+from=30', '+every=5', f'+disc={DISC.as_posix()}'], True),
@@ -132,7 +137,8 @@ def run(name):
             r = call('vvp', 'a.vvp', *args)
     more = call(sys.executable, SIM / 'sound_check.py', d).stdout if top == 'sound_tb' and not r.returncode else ''
     if top == 'stream_tb' and not r.returncode:
-        more = call(sys.executable, SIM / 'stream_check.py', d, BUILD / 'test.ffd', 6).stdout
+        c = call(sys.executable, SIM / 'stream_check.py', d, BUILD / 'test.ffd', 6)
+        more = c.stdout if c.returncode == 0 else c.stdout + '\nFAIL the comparison stopped: ' + (c.stderr.strip().split('\n') or [''])[-1]
     text = [l.lstrip('# ') for l in (r.stdout + r.stderr + more).split('\n')]
     (d / 'out.txt').write_text('\n'.join(text))
     keep = [l for l in text if 'cycles' in l or l.startswith(('PASS', 'FAIL')) or 'rror' in l and 'Errors: 0' not in l]

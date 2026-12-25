@@ -26,6 +26,11 @@ Sources: the schematics and manual in `schematics/` and `manuals/`, and the prog
 - Memory: 0000 RAM, 2000 interrupt enable, 4000 interrupt acknowledge, 8000 6821, E000-FFFF ROM.
 - Port B: 0 jump, 1 direction, 2 jump control, 3 remote control enable, 4 remote pulse, 5 STAND BY, 6 field, 7 VREF; CB1 squelch.
 - Commands from the main CPU: 02 = restart (needed once: only then does the board acknowledge each byte), 03 + 16-bit number = search, 04 + signed 16-bit speed in hundredths (at most 4x either way), 0D-10 = move the still picture once by +1 to +4 frames, 11 and 12 = by -1 and -2. The main program corrects a search that ends a few frames off with those. All motion is jumps while the disc keeps playing.
+- In a race the main program does not use the speed command: the PIF's speed word stays 0. Once a turn it adds a step (A137, from a table at 0750, at most 4 frames) to its position (A130-A132, 8 bits after the point) and sends the PIF the whole frames to jump (0701-074C, sent through 1C1F).
+
+## Loading the film at speed
+
+At top speed the film passes at up to 120 frames a second, but only 30 are shown, and MiSTer delivers 45 to 50. `sr_ahead.sv` therefore watches the writes to A132, A137 and A138 and works out which frames come next; `ff_disc_stream` loads only those. A skipping read takes about 32 ms per frame (22 in sequence), hardly less than the 33 ms a turn lasts. So in this mode the loader leaves out a frame that is due at once, finishes half-loaded frames that are still ahead, and shows the nearest loaded frame if the right one is missing (yellow in the status bar). Logged on the MiSTer over 693 turns of a race at speed: every forecast right, also 20 turns ahead, and no picture missed. (Screenshots use the same card and processor; while many are being taken, pictures are missed.) The number of turns between the sum and the jump is found by comparing guesses with what happens.
 
 ## ROM download (index 0)
 
@@ -48,7 +53,7 @@ Sources: the schematics and manual in `schematics/` and `manuals/`, and the prog
 
 ## The film
 
-No film is included. `tools/sr/make_disc.py` converts the 760x488 capture in the MAME CHD (`chdman extractld`); disc frame = picture + 1. After disc frame 4000, 99.8 % of the pictures have a track code with a good sum.
+No film is included. `tools/sr/make_disc.py` converts the 760x488 capture in the MAME CHD (`chdman extractld`); disc frame = picture + 1. The first field is the upper one; the capture does not say so, and until 2026-12-24 the converter had the two fields swapped, which made edges jagged on a CRT. After disc frame 4000, 99.8 % of the pictures have a track code with a good sum.
 `tools/sr/make_test_disc.py` draws a road with frame numbers and valid codes. It is only for tests: the road does not match the game.
 
 ## Set up with the script
@@ -62,7 +67,7 @@ No film is included. `tools/sr/make_disc.py` converts the 760x488 capture in the
 | `starrider.zip`, still zipped | `games/mame` |
 | the film, `starrider.chd` (MAME's) | `games/LaserdiscGames` |
 
-**3. Run the script on a computer** with the card in it (or over the network). It needs [Python](https://www.python.org/downloads/) 3.7 or newer and [ffmpeg](https://ffmpeg.org/download.html) 5.1 or newer, and `chdman`, which comes with MAME. Both programs may lie next to the script. Unpacking the film takes 26 GB of temporary space; the script looks for a drive with room, or takes `--temp DIR`.
+**3. Run the script on a computer** with the card in it (or over the network). It needs [Python](https://www.python.org/downloads/) 3.7 or newer and [ffmpeg](https://ffmpeg.org/download.html) 5.1 or newer, and `chdman`, which comes with MAME. Both programs may lie next to the script. Unpacking the film takes 28 GB of temporary space; the script looks for a drive with room, or takes `--temp DIR`.
 
     python ff_starrider_setup.py                        looks for the card, or asks for it
     python ff_starrider_setup.py --sd E:\               name it yourself, also \\MiSTer\sdcard or /Volumes/MiSTer_Data
@@ -81,4 +86,6 @@ If the game starts but the screen stays black, pick the `.tar` by hand with "Loa
 
 ## Checked on a MiSTer (2026-12-24)
 
-Attract mode, coins, start, countdown and the first part of a race with the real film: opponents follow the road, the mirror, score and speed work. By screenshots only; sound has not been listened to.
+Attract mode, coins, start, countdown and the first part of a race with the real film: opponents follow the road, the mirror, score and speed work. By screenshots.
+
+**Sound.** The sound program takes commands through FIRQ and refills its FIFOs through IRQ, unlike Freedom Fighter's. All 24 commands (00-17) are read; about 15 make a sound, the rest control running sounds. A race recorded on the MiSTer has the start sounds, the countdown and the engine, whose pitch follows the speed (command 03), without clipping. The film is silent for about four fifths of its length: sound comes in 18 short passages between frames 7920 and 31680, none before. So most of what is heard in a race comes from the sound board. Not yet judged by ear.

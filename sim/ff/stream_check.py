@@ -15,8 +15,8 @@ def huff():                                     # the standard tables, from any 
 
 
 def reference(f, frame, first, dht):
-    f.seek((frame + 1) * 0xC000)
-    s = f.read(0xC000)
+    f.seek((frame + 1) * 0x18000)
+    s = f.read(0x18000)
     magic, num, nxt, o1, n1, o0, n0, ns = struct.unpack('<4sHH4HH', s[:18])
     assert magic == b'FFDV' and num == frame
     q = s[0x40:0x80] if first else s[0x80:0xC0]
@@ -43,15 +43,16 @@ def main():
         a = a.reshape(240, 720, 3).astype(float)
         missed = prev is not None and misses > prev
         prev = misses
-        want = held if missed else frame
+        near = int(l[15])                       # a neighbour stands in for a frame that is not loaded
+        want = held if missed else frame + near
         if want is None:
             continue
         e = np.abs(a - reference(f, want, first, dht))
         ok = e.mean() < 1.0 and e[32 if missed else 0:].max() < 12        # after a missed field the first rows may come late
-        print(f'  field {n} frame {frame}{" (not loaded, shows " + str(held) + ")" if missed else ""}: mean error {e.mean():.2f}, max {e.max():.0f}{"" if ok else "  WRONG"}, {l[7]} ahead')
+        print(f'  field {n} frame {frame}{" (not loaded, shows " + str(want) + ")" if missed or near else ""}: mean error {e.mean():.2f}, max {e.max():.0f}{"" if ok else "  WRONG"}, {l[7]} ahead')
         bad += not ok; seen += 1
         if not missed:
-            held = frame
+            held = want
     print('PASS' if not bad and seen >= (int(sys.argv[3]) if len(sys.argv) > 3 else 20) else 'FAIL', f'{seen} fields compared, {bad} wrong')
 
 

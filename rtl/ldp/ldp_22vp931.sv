@@ -233,3 +233,16 @@ module ldp_22vp931
         else code <= {code_field ? 4'hF : 4'hA, 1'b1, dd[35:17]};
     end
 endmodule
+
+// The switches at the player's sound outputs (service manual, diagram B, 6221-2B and 6222-2B): a muted channel's output takes
+// the other channel. Freedom Fighter needs it: its film is mono, and the program changes between the two tracks at every jump,
+// because the last frames of a run carry the sound of two different scenes.
+module ldp_22vp931_audio
+(
+    input  logic               on1, on2,        // sound 1 (left), sound 2 (right)
+    input  logic signed [15:0] in1, in2,
+    output logic signed [15:0] out_l, out_r
+);
+    assign out_l = on1 ? in1 : on2 ? in2 : 16'sd0;
+    assign out_r = on2 ? in2 : on1 ? in1 : 16'sd0;
+endmodule

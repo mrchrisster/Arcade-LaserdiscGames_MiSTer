@@ -17,13 +17,23 @@ WHERE = {'FFCPUU08.BIN': 0, 'FFCPUU52.BIN': 0x4000, 'SRPRU74.BIN': 0x6000, 'SRPR
          'FFPIFU03.BIN': 0x8000, 'FFSNDU08.BIN': 0xC000, 'at-6-1_a.bin': 0x1C000, 'FFROMU04.BIN': 0x20000, 'FFROMU05.BIN': 0x28000, 'FFROMU15.BIN': 0x58000}
 
 
-def settings():                                 # the nibbles the boot test uses, stored as A0-AF
-    sys.path.insert(0, str(ROOT / 'sim/ff'))
-    import run, tempfile
-    with tempfile.TemporaryDirectory() as d:
-        run.nvram(Path(d))
-        nib = [int(x, 16) for x in (Path(d) / 'good.hex').read_text().split()]
-    assert len(nib) == 1024
+# The operator menu's questions in its order, with the value the game stores for each answer (tables at F151-F428).
+# The ROM has no default of its own: the menu takes whatever the gun points at. Slow motion is counted in ticks, 60 = 2 seconds.
+MENU = [('slow motion only during active targets', {'YES': 0, 'NO': 255}, 'YES'),
+        ('slow motion speed', {'.50': 2, '.66': 3, '.75': 4, '.80': 5}, '.50'),
+        ('slow motion per player', {'8 SEC': 240, '6 SEC': 180, '4 SEC': 120, '2 SEC': 60, '0 SEC': 0}, '8 SEC'),
+        ('target size', {'2 X': 3, '1.5 X': 2, '1.25 X': 1, 'NORMAL': 0}, '1.5 X'),
+        ('lives', {'6': 6, '5': 5, '4': 4, '3': 3}, '5'),
+        ('coins per credit', {'1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6}, '1'),
+        ('mode', {'ARCADE': 0, 'DEMO': 255}, 'ARCADE')]
+
+
+def settings():
+    """What the setup menu writes (EE00-EE67) for these answers, with an empty score list; one digit per byte, stored as A0-AF."""
+    b = [values[answer] for _, values, answer in MENU] + [0, 0, 0x5F, 0x5F, 0x5F] * 9 + [0] * 10
+    assert len(b) == 0x3E
+    s = 0x5AA5 + sum(b)                         # checksum as at EE7A
+    nib = [n for v in b + [s >> 8, s & 255] for n in (v >> 4, v & 15)] + [0] * (1024 - 128)
     return [0xA0 | n for n in nib]
 
 
@@ -61,7 +71,7 @@ def main():
     <!-- ROMs and disc in one file: tools/ff/pack_tar.py. -->
     <file type="s" index="0" delay="1" root="games" path="FreedomFighter/Freedom Fighter (1987).tar"/>
 
-    <!-- Index 3: operator settings the game accepts as valid, one digit per byte. -->
+    <!-- Index 3: factory settings, one digit per byte: {'; '.join(f'{q} {a}' for q, _, a in MENU)}. -->
     <rom index="3">
         <part>
 {rows}

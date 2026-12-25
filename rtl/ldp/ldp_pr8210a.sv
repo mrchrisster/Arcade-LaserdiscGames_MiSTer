@@ -165,13 +165,14 @@ module ldp_pr8210a
     // the pulse it reads FIELD, which the VGG settles at line 8. A pulse that ends before line 14 is missed.
     assign vref_n    = ~(line >= 9'd1 && line < 9'd21);
 
-    // The next frame, told in the last lines before it: one further, and the jumps the other board has planned
+    // The next frame: one further, and the jumps the other board has planned. That plan stands 4 ms after the turn began, so the
+    // forecast is made in the middle of the first field, and once more in the last lines before the frame.
     wire signed [17:0] fc = $signed({1'b0, frame}) + ((mode == STILL && jump_ctl) ? 18'sd0 : 18'sd1)
                           + (plan_fwd ? $signed({15'd0, plan}) : -$signed({15'd0, plan}));
     always_ff @(posedge clk)
         if (reset) forecast <= 16'd1;
         else if (mode == SEEK) forecast <= tgt[15:0];
-        else if (line_start && line == 9'd245 && disc_field != FIRST_FIELD)
+        else if (line_start && line == ((disc_field == FIRST_FIELD) ? 9'd150 : 9'd245))
             forecast <= (fc < 18'sd1) ? 16'd1 : (fc > 18'sd54000) ? 16'(LAST) : fc[15:0];
 
     //---------------------------------------------------------------- picture number: F8 0000 + five digits, lines 17 and 18 of the field

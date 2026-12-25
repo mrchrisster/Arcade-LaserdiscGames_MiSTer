@@ -7,13 +7,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SIM, FF, SR = ROOT / 'sim/sr', ROOT / 'rtl/boards/freedomfighter', ROOT / 'rtl/boards/starrider'
 MSIM = Path('C:/intelFPGA_lite/17.0/modelsim_ase/win32aloem')
-BOARDS = [SR / f'sr_{f}.sv' for f in ('boards', 'pif', 'biphase')] + [ROOT / 'rtl/ldp/ldp_pr8210a.sv', ROOT / 'rtl/cpu/MC6809/mc6809is.v'] + \
+BOARDS = [SR / f'sr_{f}.sv' for f in ('boards', 'pif', 'ahead', 'biphase')] + [ROOT / 'rtl/ldp/ldp_pr8210a.sv', ROOT / 'rtl/cpu/MC6809/mc6809is.v'] + \
          [FF / f'{f}.sv' for f in ('ff_clocks', 'ff_cpu_board', 'ff_disc_sync', 'ff_expander', 'ff_ram', 'ff_sound', 'ff_vgg', 'ff_vgg_mem', 'ff_vgg_timing', 'fifo2812', 'pia6821', 'ptm6840')]
 ROMS = f'+roms={(ROOT / "roms/starrider/extracted").as_posix()}/'
 TESTS = {
     'tar': ('tar_tb', [FF / 'ff_tar.sv'], [f'+tar={(SIM / "build/t.tar").as_posix()}', f'+ffd={(SIM / "build/t.ffd").as_posix()}']),
     'parts': ('parts_tb', [SR / f'sr_{f}.sv' for f in ('rom', 'biphase', 'controls', 'status')] + [ROOT / 'rtl/ldp/ldp_pr8210a.sv'], []),
     **{f'pif_{n}': ('sr_pif_tb', [SR / 'sr_pif.sv', ROOT / 'rtl/ldp/ldp_pr8210a.sv', ROOT / 'rtl/cpu/MC6809/mc6809is.v'] + [FF / f'{f}.sv' for f in ('ff_clocks', 'ff_disc_sync', 'ff_ram', 'pia6821')], [ROMS, f'+part={i}']) for i, n in ((1, 'reset'), (4, 'again'), (2, 'speeds'), (3, 'search'))},
+    'ahead': ('sr_ahead_tb', [SR / 'sr_ahead.sv'], []),
+    **{f'sound_{i}': ('sr_sound_tb', [FF / f'{f}.sv' for f in ('ff_sound', 'ptm6840', 'fifo2812', 'pia6821', 'ff_ram')] + [ROOT / 'rtl/cpu/MC6809/mc6809is.v'],
+                      [ROMS, f'+first={a}', f'+last={b}', '+ms=300']) for i, (a, b) in enumerate((('0', '5'), ('6', 'b'), ('c', '11'), ('12', '17')))},
+    'sound_link': ('sr_sound_link_tb', [FF / f'{f}.sv' for f in ('ff_sound', 'ptm6840', 'fifo2812', 'pia6821', 'ff_ram')] + [ROOT / 'rtl/cpu/MC6809/mc6809is.v'], [ROMS]),
     'boot': ('sr_boards_tb', BOARDS, [ROMS, '+quick', '+fields=200', '+from=20', '+every=20']),
 }
 
@@ -22,7 +26,7 @@ def tar_files():
     b = SIM / 'build'
     b.mkdir(exist_ok=True)
     (b / 'idx0.bin').write_bytes(bytes((i * 7 + (i >> 8)) & 255 for i in range(40000)))
-    (b / 't.ffd').write_bytes(b'FFDISC01' + bytes(i & 255 for i in range(49152 * 2 - 8)))
+    (b / 't.ffd').write_bytes(b'FFDISC01' + bytes(4) + (0x18000).to_bytes(4, 'little') + bytes(i & 255 for i in range(0x18000 - 16)))
     subprocess.run([sys.executable, ROOT / 'tools/ff/pack_tar.py', b / 't.tar', b / 'idx0.bin', b / 't.ffd'], check=True, stdout=subprocess.DEVNULL)
 
 

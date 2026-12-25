@@ -1,17 +1,27 @@
 //============================================================================
 // ff_disc_stream.sv - the laserdisc's pictures and sound from a file on the card.
 //
-// The file (tools/ff/make_disc.py) has one 48 KB slot per disc frame. Slots are
-// kept in 256 MB of DDR3: frame D always goes to place D mod 4096. The loader
+// The file (tools/ff/make_disc.py) has one 96 KB slot per disc frame. Slots are
+// kept in 256 MB of DDR3: frame D always goes to place D mod 2048. The loader
 // starts at the frame the PIF will show next and follows the "usual next frame"
 // numbers in the slots, so it reads ahead across the game's jumps.
+//
+// A game that plays faster than the disc shows only some of the frames. With a step
+// above 1.0 the loader takes just those: it adds the step to the fraction and moves
+// on by the whole frames. That matters: MiSTer hands over about 5 MB/s, which is 45
+// to 60 frames a second, and Star Rider passes up to 120. It then looks only 20
+// frames ahead, because the speed is never quite steady. Skipping costs time (the
+// card reads ahead for nothing: 32 ms per frame instead of 22), so three more rules:
+// at normal speed it loads up to DEEP frames ahead; a frame that is due before it
+// could arrive is left out; and for a missing frame its loaded neighbour is shown.
 //
 // At the end of every field the next one is started from that forecast. Line 14,
 // when the player has settled, corrects it if the forecast was wrong.
 //============================================================================
 module ff_disc_stream
 #(
-    parameter int CLK_HZ = 80_000_000
+    parameter int CLK_HZ = 80_000_000,
+    parameter int DEEP   = 62               // frames loaded ahead at normal speed, up to 1900
 )
 (
     input  logic        clk,
@@ -39,6 +49,8 @@ module ff_disc_stream
 
     // player and disc timing
     input  logic [15:0] forecast,           // the PIF's next frame
+    input  logic [10:0] step,               // frames per turn, 8 bits after the point; up to 1.0: follow the slots
+    input  logic  [7:0] phase,              // the fraction when the forecast frame has been reached
     input  logic [16:0] frame,
     input  logic        field,              // 1 = first field of a frame
     input  logic        line_start,
@@ -52,20 +64,20 @@ module ff_disc_stream
     output logic        mounted,
     output logic  [5:0] ahead,              // frames in memory after the one shown
     output logic        miss,               // one clk: a field was not there in time
-    output logic        late                // one clk: the decoder was behind the picture
+    output logic        late                // one clk: the decoder was behind the picture, or a neighbour frame is shown
 );
     localparam logic [3:0]  BASE = 4'h3;    // 30000000-3FFFFFFF
     localparam logic [31:0] MAGIC = 32'h56444646;
 
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused = &{1'b0, img_size[63:41], img_size[13:0], frame[16]};
+    wire unused = &{1'b0, img_size[63:41], img_size[14:0], frame[16]};
     /* verilator lint_on UNUSEDSIGNAL */
     logic [15:0] frames;                    // in the file
     always_ff @(posedge clk)
         if (img_mounted) begin
-            // slots = size / 49152; one is the header
-            mounted <= (img_size[40:14] >= 27'd6);
-            frames  <= third(img_size[31:14]);
+            // slots = size / 98304; one is the header
+            mounted <= (img_size[40:15] >= 26'd6);
+            frames  <= third({1'b0, img_size[31:15]});
         end
     function automatic logic [15:0] third(input logic [17:0] n);        // n / 3 - 1
         logic [35:0] p;
@@ -74,31 +86,41 @@ module ff_disc_stream
     endfunction
 
     //---------------------------------------------------------------- which frames are in memory
-    // {valid, frame bits 15:12, following frame}
-    logic [11:0] ta, tb;
+    // {valid, frame bits 15:11, following frame}
+    logic [10:0] ta, tb;
     logic        twe;
-    logic [20:0] tdin, tqa, tqb;
-    ff_ram #(.AW(12), .DW(21)) tags
+    logic [21:0] tdin, tqa, tqb;
+    ff_ram #(.AW(11), .DW(22)) tags
     (
-        .clk, .a_addr(ta), .a_we(twe), .a_din(tdin), .a_q(tqa), .b_addr(tb), .b_we(1'b0), .b_din(21'd0), .b_q(tqb)
+        .clk, .a_addr(ta), .a_we(twe), .a_din(tdin), .a_q(tqa), .b_addr(tb), .b_we(1'b0), .b_din(22'd0), .b_q(tqb)
     );
 
     //---------------------------------------------------------------- loader
     typedef enum logic [3:0] {CLEAR, IDLE, LOOK, WAIT, CHECK, ASK, DATA, FLUSH, NEXT, PEEK, PEEK1, PEEK2, STORE} load_t;
     load_t       ls;
-    logic [15:0] fc, fc_seen, p, follow, tried;
-    logic [12:0] settle, endw;
-    logic  [5:0] depth;
-    logic  [1:0] chunk, last;
+    logic [15:0] fc, fc_seen, p, follow, tried, seen14;
+    logic [12:0] settle;
+    logic [13:0] endw;
+    logic [10:0] depth;
+    logic  [2:0] chunk, last;
     logic  [3:0] drain;
     logic        good, single, steady;
-    logic [11:0] clr_a;
+    logic [10:0] clr_a;
     logic [15:0] fc_q;
+    // the frame after p at this speed; settled long before p is done
+    logic [10:0] spd, sum;
+    logic  [7:0] rem;
+    wire         fast  = (spd > 11'h100);
+    wire   [2:0] adv   = sum[10:8];
+    wire   [7:0] rem_n = sum[7:0];
+    always_ff @(posedge clk) sum <= {3'd0, rem} + spd;
     logic        w_empty;
     wire         in_file = mounted && (p < frames) && (p != 16'd0);
-    wire         a_hit   = tqa[20] && (tqa[19:16] == p[15:12]);
-    wire         fc_hit  = tqa[20] && (tqa[19:16] == fc[15:12]);
-    wire         more    = (depth < 6'd62) && !single;
+    wire         a_hit   = tqa[21] && (tqa[20:16] == p[15:11]);
+    wire         fc_hit  = tqa[21] && (tqa[20:16] == fc[15:11]);
+    wire         more    = (depth < (fast ? 11'd20 : 11'(DEEP))) && !single;
+    wire   [5:0] shown   = (depth > 11'd63) ? 6'd63 : depth[5:0];
+    wire  [15:0] lead    = p - fc;                          // the frame being loaded is still to come
 
     // the PIF writes the forecast as two bytes: take it when it has been quiet for 100 us
     always_ff @(posedge clk) begin
@@ -113,46 +135,47 @@ module ff_disc_stream
     always_ff @(posedge clk) begin
         twe <= 1'b0;
         if (reset | img_mounted) begin
-            ls <= CLEAR;  clr_a <= 12'd0;  sd_rd <= 1'b0;  sd_lba <= 32'd0;  ta <= 12'd0;  tdin <= 21'd0;
-            fc_seen <= 16'd0;  p <= 16'd0;  depth <= 6'd0;  ahead <= 6'd0;  single <= 1'b0;  tried <= 16'd0;
-            chunk <= 2'd0;  last <= 2'd0;  good <= 1'b0;  follow <= 16'd0;  drain <= 4'd0;  endw <= 13'd0;
+            ls <= CLEAR;  clr_a <= 11'd0;  sd_rd <= 1'b0;  sd_lba <= 32'd0;  ta <= 11'd0;  tdin <= 22'd0;
+            fc_seen <= 16'd0;  p <= 16'd0;  depth <= 11'd0;  ahead <= 6'd0;  single <= 1'b0;  tried <= 16'd0;  spd <= 11'd0;  rem <= 8'd0;
+            chunk <= 3'd0;  last <= 3'd0;  good <= 1'b0;  follow <= 16'd0;  drain <= 4'd0;  endw <= 14'd0;
         end else case (ls)
             CLEAR: begin
-                ta <= clr_a;  tdin <= 21'd0;  twe <= 1'b1;
-                clr_a <= clr_a + 12'd1;
+                ta <= clr_a;  tdin <= 22'd0;  twe <= 1'b1;
+                clr_a <= clr_a + 11'd1;
                 if (&clr_a) ls <= IDLE;
             end
             IDLE:                           // everything ahead is loaded
                 if (fc != fc_seen) begin
-                    fc_seen <= fc;  p <= fc;  depth <= 6'd0;  single <= 1'b0;  ls <= LOOK;
-                end else if (steady && frame[15:0] != tried) begin      // where a search or a still has ended
+                    fc_seen <= fc;  p <= fc;  depth <= 6'd0;  single <= 1'b0;  spd <= step;  rem <= phase;  ls <= LOOK;
+                end else if (steady && frame[15:0] == seen14 && frame[15:0] != tried) begin   // where a search or a still has ended, not a jump under way
                     tried <= frame[15:0];  p <= frame[15:0];  single <= 1'b1;  ls <= LOOK;
                 end
             LOOK:
                 if (fc != fc_seen) begin
-                    fc_seen <= fc;  p <= fc;  depth <= 6'd0;  single <= 1'b0;
+                    fc_seen <= fc;  p <= fc;  depth <= 6'd0;  single <= 1'b0;  spd <= step;  rem <= phase;
                 end else begin
-                    ta <= p[11:0];  ls <= WAIT;
+                    ta <= p[10:0];  ls <= WAIT;
                 end
             WAIT: ls <= CHECK;
             CHECK:
                 if (!in_file) begin
                     ls <= IDLE;
-                    if (!single) ahead <= depth;
+                    if (!single) ahead <= shown;
                 end
-                else if (a_hit) begin
-                    p     <= tqa[15:0];
-                    depth <= depth + 6'd1;
+                else if (a_hit || (fast && depth == 11'd0 && !single)) begin     // too late for the frame that comes now
+                    p     <= fast ? p + 16'(adv) : tqa[15:0];
+                    if (fast) rem <= rem_n;
+                    depth <= depth + 11'd1;
                     ls    <= more ? LOOK : IDLE;
                     if (!more && !single) ahead <= 6'd63;
                 end else begin              // remove the old frame before its place is overwritten
-                    if (!single) ahead <= depth;
-                    tdin  <= 21'd0;  twe <= 1'b1;
-                    chunk <= 2'd0;  last <= 2'd0;  good <= 1'b0;  follow <= p + 16'd1;
+                    if (!single) ahead <= shown;
+                    tdin  <= 22'd0;  twe <= 1'b1;
+                    chunk <= 3'd0;  last <= 3'd0;  good <= 1'b0;  follow <= p + 16'd1;
                     ls    <= ASK;
                 end
             ASK: begin
-                sd_lba <= (32'(p) + 32'd1) * 32'd96 + {25'd0, chunk, 5'd0};
+                sd_lba <= (32'(p) + 32'd1) * 32'd192 + {24'd0, chunk, 5'd0};
                 sd_rd  <= 1'b1;
                 if (sd_rd & sd_ack) begin
                     sd_rd <= 1'b0;  ls <= DATA;
@@ -160,15 +183,15 @@ module ff_disc_stream
             end
             DATA: begin
                 drain <= 4'd15;
-                if (sd_buff_wr && chunk == 2'd0)
+                if (sd_buff_wr && chunk == 3'd0)
                     case (sd_buff_addr)
                         13'd0: good <= (sd_buff_dout == MAGIC[15:0]);
                         13'd1: if (sd_buff_dout != MAGIC[31:16]) good <= 1'b0;
                         13'd2: if (sd_buff_dout != p) good <= 1'b0;
                         13'd3: if (good) follow <= sd_buff_dout;
-                        13'd6: endw <= sd_buff_dout[12:0];
-                        13'd7: endw <= endw + sd_buff_dout[12:0] + 13'd2047;
-                        13'd8: last <= (endw[12:11] == 2'd0) ? 2'd0 : endw[12:11] - 2'd1;
+                        13'd6: endw <= sd_buff_dout[13:0];
+                        13'd7: endw <= endw + sd_buff_dout[13:0] + 14'd2047;
+                        13'd8: last <= (endw[13:11] == 3'd0) ? 3'd0 : endw[13:11] - 3'd1;
                         default: ;
                     endcase
                 if (!sd_ack) ls <= FLUSH;
@@ -179,17 +202,18 @@ module ff_disc_stream
             NEXT:
                 if (chunk == last || !good) ls <= STORE;
                 else begin
-                    chunk <= chunk + 2'd1;
+                    chunk <= chunk + 3'd1;
                     ls    <= (fc != fc_seen && fc != p) ? PEEK : ASK;
                 end
             // The game has moved on. If its next frame is not here, go for that first.
-            PEEK:  begin ta <= fc[11:0];  ls <= PEEK1; end
+            PEEK:  begin ta <= fc[10:0];  ls <= PEEK1; end
             PEEK1: ls <= PEEK2;
-            PEEK2: ls <= fc_hit ? ASK : LOOK;
+            PEEK2: ls <= (fc_hit || (fast && lead < 16'd64)) ? ASK : LOOK;
             STORE: begin
-                ta    <= p[11:0];  tdin <= {good, p[15:12], follow};  twe <= 1'b1;
-                p     <= follow;
-                depth <= depth + 6'd1;
+                ta    <= p[10:0];  tdin <= {good, p[15:11], follow};  twe <= 1'b1;
+                p     <= fast ? p + 16'(adv) : follow;
+                if (fast) rem <= rem_n;
+                depth <= depth + 11'd1;
                 ls    <= more ? LOOK : IDLE;
             end
             default: ls <= IDLE;
@@ -198,9 +222,9 @@ module ff_disc_stream
 
     //---------------------------------------------------------------- card data to DDR3
     logic [47:0] part;
-    logic [76:0] wf [0:63];                 // {word in the slot, data}
+    logic [77:0] wf [0:63];                 // {word in the slot, data}
     logic  [6:0] wwp, wrp;
-    logic [76:0] wq;
+    logic [77:0] wq;
     wire         w_take;
     assign w_empty = (wwp == wrp);
     always_ff @(posedge clk) begin
@@ -224,23 +248,26 @@ module ff_disc_stream
     //---------------------------------------------------------------- which field to decode
     typedef enum logic [2:0] {D_IDLE, D_T1, D_T2, D_T3, D_HOLD} disp_t;
     disp_t       ds;
-    logic [15:0] tgt, held, seen14;
+    logic [15:0] tgt, held;
     logic        tf, started, sure, hold, have, nf;
+    logic  [1:0] beside;                    // 1, 2: the frame after, the frame before is tried instead
+    logic [15:0] want;                      // the frame that should be shown
     logic        clr;                       // decoder in reset, tables loading
     logic  [6:0] clr_cnt;
     logic        hdr_req, hdr_got;
     logic  [5:0] hdr_n;
-    logic [11:0] vslot;
-    logic [12:0] vword, vleft;
+    logic [10:0] vslot;
+    logic [13:0] vword, vleft;
     logic        a_start, a_stop, showing;
-    wire         b_hit = tqb[20] && (tqb[19:16] == tgt[15:12]);
+    wire         b_hit = tqb[21] && (tqb[20:16] == tgt[15:11]);
 
     always_ff @(posedge clk) begin
         a_start <= 1'b0;  a_stop <= 1'b0;  miss <= 1'b0;
         if (reset | img_mounted) begin
             ds <= D_IDLE;  started <= 1'b0;  sure <= 1'b0;  hold <= 1'b0;  have <= 1'b0;  nf <= 1'b0;  tf <= 1'b0;
-            tgt <= 16'd0;  held <= 16'd0;  seen14 <= 16'd0;  steady <= 1'b0;  tb <= 12'd0;
-            clr <= 1'b1;  clr_cnt <= 7'd0;  hdr_req <= 1'b0;  vslot <= 12'd0;  showing <= 1'b0;
+            beside <= 2'd0;  want <= 16'd0;
+            tgt <= 16'd0;  held <= 16'd0;  seen14 <= 16'd0;  steady <= 1'b0;  tb <= 11'd0;
+            clr <= 1'b1;  clr_cnt <= 7'd0;  hdr_req <= 1'b0;  vslot <= 11'd0;  showing <= 1'b0;
         end else begin
             // the decoder stays in reset for at least 80 clks and until its tables are there
             if (clr && have && !(&clr_cnt)) clr_cnt <= clr_cnt + 7'd1;
@@ -255,32 +282,36 @@ module ff_disc_stream
                     if (line == 9'd14) begin
                         steady <= (seen14 == frame[15:0]);
                         seen14 <= frame[15:0];
-                        if (started && tgt == frame[15:0] && tf == field) begin
+                        if (started && want == frame[15:0] && tf == field) begin
                             held <= tgt;
                             a_start <= field;
                         end else begin
-                            tgt <= frame[15:0];  tf <= field;  sure <= 1'b1;  ds <= D_T1;
+                            tgt <= frame[15:0];  want <= frame[15:0];  beside <= 2'd0;  tf <= field;  sure <= 1'b1;  ds <= D_T1;
                         end
                     end else if (line >= 9'd261 || line < 9'd14) begin
                         if (line == 9'd261 || !started) begin
                             // the second field belongs to the same frame, a first field to the next one
                             tgt     <= ((line == 9'd261) ? ~field : nf) ? fc : frame[15:0];
+                            want    <= ((line == 9'd261) ? ~field : nf) ? fc : frame[15:0];
+                            beside  <= 2'd0;
                             tf      <= (line == 9'd261) ? ~field : nf;
                             if (line == 9'd261) nf <= ~field;
                             started <= 1'b0;  sure <= 1'b0;  ds <= D_T1;
                         end
                     end
                 end
-                D_T1: begin tb <= tgt[11:0];  ds <= D_T2; end
+                D_T1: begin tb <= tgt[10:0];  ds <= D_T2; end
                 D_T2: ds <= D_T3;
                 D_T3: begin
                     ds <= D_IDLE;
                     if (b_hit) begin
                         started <= 1'b1;  have <= 1'b1;  hold <= 1'b0;
-                        clr     <= 1'b1;  clr_cnt <= 7'd0;  hdr_req <= 1'b1;  vslot <= tgt[11:0];
+                        clr     <= 1'b1;  clr_cnt <= 7'd0;  hdr_req <= 1'b1;  vslot <= tgt[10:0];
                         if (sure && !hold) begin
                             held <= tgt;  a_start <= tf;
                         end
+                    end else if (fast && !hold && beside != 2'd2) begin
+                        beside <= beside + 2'd1;  tgt <= (beside == 2'd0) ? want + 16'd1 : want - 16'd1;  ds <= D_T1;
                     end else if (sure && !hold) begin
                         // not loaded: show the last good frame again
                         miss <= mounted;  a_stop <= 1'b1;
@@ -303,16 +334,16 @@ module ff_disc_stream
     logic  [5:0] beats;
     logic        vf_room, a_want, a_drop, w_ok;
     logic        h_old;                     // the header being read belongs to a field given up meanwhile
-    logic [11:0] aslot;
-    logic [12:0] a_addr;
-    wire   [5:0] vburst = (vleft >= 13'd32) ? 6'd32 : vleft[5:0];
+    logic [10:0] aslot;
+    logic [13:0] a_addr;
+    wire   [5:0] vburst = (vleft >= 14'd32) ? 6'd32 : vleft[5:0];
     wire         got    = (ms == M_DATA) & ddr_ready;
     wire         h_got  = got & (own == HEAD) & ~h_old & (ds != D_T3);
     assign w_take = (ms == M_WRITE) & ddr_we & ~ddr_busy;
     always_ff @(posedge clk) begin
         if (reset) begin
             ms <= M_IDLE;  own <= HEAD;  beats <= 6'd0;  ddr_rd <= 1'b0;  ddr_we <= 1'b0;  ddr_burst <= 8'd1;  ddr_addr <= 29'd0;  ddr_din <= 64'd0;
-            hdr_n <= 6'd0;  hdr_got <= 1'b0;  vword <= 13'd0;  vleft <= 13'd0;  h_old <= 1'b0;
+            hdr_n <= 6'd0;  hdr_got <= 1'b0;  vword <= 14'd0;  vleft <= 14'd0;  h_old <= 1'b0;
         end else begin
             if (ds == D_T3) begin
                 hdr_got <= 1'b0;  hdr_n <= 6'd0;
@@ -325,13 +356,13 @@ module ff_disc_stream
                         own <= SOUND;  ddr_addr <= {BASE, aslot, a_addr};  ddr_burst <= 8'd1;  beats <= 6'd1;  ddr_rd <= 1'b1;  ms <= M_ASK;
                     end else if (!w_empty) ms <= M_WGET;
                     else if (hdr_req && hdr_n == 6'd0 && ds != D_T3) begin
-                        own <= HEAD;  ddr_addr <= {BASE, vslot, 13'd0};  ddr_burst <= 8'd24;  beats <= 6'd24;  ddr_rd <= 1'b1;  ms <= M_ASK;
-                    end else if (!clr && vleft != 13'd0 && vf_room) begin
+                        own <= HEAD;  ddr_addr <= {BASE, vslot, 14'd0};  ddr_burst <= 8'd24;  beats <= 6'd24;  ddr_rd <= 1'b1;  ms <= M_ASK;
+                    end else if (!clr && vleft != 14'd0 && vf_room) begin
                         own <= VIDEO;  ddr_addr <= {BASE, vslot, vword};  ddr_burst <= {2'd0, vburst};  beats <= vburst;  ddr_rd <= 1'b1;  ms <= M_ASK;
-                        vword <= vword + 13'(vburst);  vleft <= vleft - 13'(vburst);
+                        vword <= vword + 14'(vburst);  vleft <= vleft - 14'(vburst);
                     end
                 M_WGET: begin
-                    ddr_addr <= {BASE, p[11:0], wq[76:64]};  ddr_din <= wq[63:0];  ddr_burst <= 8'd1;
+                    ddr_addr <= {BASE, p[10:0], wq[77:64]};  ddr_din <= wq[63:0];  ddr_burst <= 8'd1;
                     // the entry read last clk is right only if the pointer has been still
                     if (w_ok) begin ddr_we <= 1'b1;  ms <= M_WRITE; end
                 end
@@ -344,8 +375,8 @@ module ff_disc_stream
                         if (h_got) begin
                             hdr_n <= hdr_n + 6'd1;
                             if (hdr_n == 6'd1) begin
-                                vword <= tf ? ddr_dout[12:0]  : ddr_dout[44:32];
-                                vleft <= tf ? ddr_dout[28:16] : ddr_dout[60:48];
+                                vword <= tf ? ddr_dout[13:0]  : ddr_dout[45:32];
+                                vleft <= tf ? ddr_dout[29:16] : ddr_dout[61:48];
                             end
                             if (beats == 6'd1) hdr_got <= 1'b1;
                         end
@@ -385,7 +416,7 @@ module ff_disc_stream
     logic act_q;
     always_ff @(posedge clk) begin
         act_q <= active;
-        late  <= active & ~act_q & have & (rows_done <= py[7:4]);
+        late  <= active & ~act_q & have & ((rows_done <= py[7:4]) | (beside != 2'd0));
     end
 
     //---------------------------------------------------------------- sound: 48 kHz, two samples per word
@@ -395,11 +426,11 @@ module ff_disc_stream
     logic [31:0] a_hi;
     logic [63:0] a_next;
     localparam logic [10:0] SAMPLES = 11'd1602;
-    assign a_addr = 13'd24 + 13'(a_idx[10:1]) + 13'(a_idx[0]);
+    assign a_addr = 14'd24 + 14'(a_idx[10:1]) + 14'(a_idx[0]);
     always_ff @(posedge clk) begin
         s_tick <= 1'b0;
         if (reset) begin
-            s_acc <= 27'd0;  a_on <= 1'b0;  a_have <= 1'b0;  a_want <= 1'b0;  a_idx <= 11'd0;  aslot <= 12'd0;  a_drop <= 1'b0;
+            s_acc <= 27'd0;  a_on <= 1'b0;  a_have <= 1'b0;  a_want <= 1'b0;  a_idx <= 11'd0;  aslot <= 11'd0;  a_drop <= 1'b0;
             snd_l <= 16'sd0;  snd_r <= 16'sd0;
         end else begin
             if (s_acc >= 27'(CLK_HZ - 48000)) begin s_acc <= s_acc - 27'(CLK_HZ - 48000);  s_tick <= 1'b1; end
@@ -421,7 +452,7 @@ module ff_disc_stream
                 end
             end
             if (a_start) begin
-                a_on <= 1'b1;  a_idx <= 11'd0;  a_have <= 1'b0;  aslot <= tgt[11:0];
+                a_on <= 1'b1;  a_idx <= 11'd0;  a_have <= 1'b0;  aslot <= tgt[10:0];
                 // a word still on its way belongs to the frame before
                 if (own == SOUND && (ms == M_ASK || ms == M_DATA)) a_drop <= 1'b1; else a_want <= 1'b1;
             end

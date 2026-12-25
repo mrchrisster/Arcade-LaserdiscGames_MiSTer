@@ -4,6 +4,8 @@ usage: pack_tar.py OUT.tar IDX0.bin DISC.ffd [ROM.zip ...]
 The first two members must keep their places: rom/idx0.bin, then the disc. The original ROM zips go to rom/raw."""
 import io, os, sys, tarfile
 
+SLOT = 0x18000         # bytes per picture, as the core expects them (make_disc.py)
+
 
 class Progress:
     """A file that reports how far it has been read."""
@@ -55,8 +57,11 @@ def check(path, size=None):
         raise ValueError('unexpected layout')
     with open(path, 'rb') as f:
         f.seek(m[1].offset_data)
-        if f.read(8) != b'FFDISC01':
+        head = f.read(16)
+        if head[:8] != b'FFDISC01':
             raise ValueError('the disc is not where the core looks for it')
+        if int.from_bytes(head[12:16], 'little') != SLOT:
+            raise ValueError('its film was made for an older version of the core')
         f.seek(0, 2)
         if f.tell() < m[-1].offset_data + m[-1].size:
             raise ValueError('it is cut off')

@@ -333,6 +333,7 @@ set_global_assignment -name VHDL_FILE rtl/cpu/T48/psw.vhd
 set_global_assignment -name VHDL_FILE rtl/cpu/T48/timer.vhd
 set_global_assignment -name VHDL_FILE rtl/cpu/T48/t48_core.vhd
 set_global_assignment -name SDC_FILE rtl/boards/freedomfighter/ff_cpu.sdc
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_ahead.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_biphase.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_boards.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_controls.sv

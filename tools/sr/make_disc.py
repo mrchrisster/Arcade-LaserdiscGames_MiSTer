@@ -9,6 +9,7 @@ Needs Python 3.7+ and ffmpeg 5.1 or newer. File format: tools/ff/make_disc.py. D
 Geometry, measured on the track code strip: a bit of 2 us is 29.3 film pixels, the first one starts at pixel 17.6, and the
 strip fills field lines 228-241. The core has 27 pixels per bit and wants the strip on lines 226-239.
 So 755 film pixels become 696, and the picture moves up two lines. The code reader starts at the first bit, wherever it is.
+The first field is the upper one. The file does not say so, and ffmpeg would take the lower one first: hence setfield.
 Left edge 17: puts the middle of the film where NTSC has it. Then the rear-view mirror is centred between the game's
 panels, and they cover the text beside it.
 """
@@ -16,10 +17,11 @@ import argparse, struct, subprocess, sys, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ff'))
-from make_disc import Fields, QUALITY, ROOM, SLOT, VIDEO     # noqa: E402
+from make_disc import Fields, ROOM, SLOT, VIDEO     # noqa: E402
 
-VF = 'separatefields,crop=755:240:0:2,scale=696:240:flags=lanczos,pad=720:240:17:0:black'
+VF = 'setfield=tff,separatefields,crop=755:240:0:2,scale=696:240:flags=lanczos,pad=720:240:17:0:black'
 OFFSET = 1
+QUALITY = (2, 3, 4, 5, 7, 10, 16, 28)       # level 1 rarely fits, and its fullest rows take the decoder too long
 
 
 def main():

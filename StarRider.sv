@@ -216,6 +216,8 @@ wire  [7:0] rom_data, prg_data, led, disc_py;
 wire [16:0] frame;
 wire [15:0] next_frame;
 wire  [8:0] line;
+wire [10:0] step;
+wire  [7:0] phase;
 wire  [2:0] unmute;
 wire        line_start, disc_field, disc_active, field_start, moving, ce_pix, ce_pix2, hs, vs, hb, vb;
 wire  [9:0] disc_px;
@@ -227,7 +229,7 @@ sr_boards boards
     .clk, .reset, .dl_we(rom_we), .dl_addr(b_addr[18:0]), .dl_data(b_data), .rom_addr, .rom_data, .prg_addr, .prg_data,
     .sw_coin, .sw_x({~start2, ~start1, steer}), .sw_y({1'b1, ~turbo, brk, gas}), .mem_protect(1'b0), .wd_enable(1'b0), .led,
     .nv_addr(nv_a), .nv_we(set_we), .nv_din(b_data[3:0]), .nv_q, .nv_written,
-    .frame, .next_frame, .line_start, .line, .moving, .unmute, .disc_field, .disc_active, .field_start, .disc_px, .disc_py, .disc_rgb,
+    .frame, .next_frame, .step, .phase, .line_start, .line, .moving, .unmute, .disc_field, .disc_active, .field_start, .disc_px, .disc_py, .disc_rgb,
     .ce_pix, .ce_pix2, .rgb, .hsync(hs), .vsync(vs), .hblank(hb), .vblank(vb), .snd_left(game_l), .snd_right(game_r), .dbg
 );
 sr_rom rom (.clk, .wr(img_we), .wr_addr(img_a[18:0]), .wr_data(b_data), .a_addr(rom_addr), .a_data(rom_data), .b_addr(prg_addr), .b_data(prg_data));
@@ -243,12 +245,12 @@ ff_tar tar
 );
 wire       mounted, miss, late;
 wire [5:0] ahead;
-ff_disc_stream disc
+ff_disc_stream #(.DEEP(1500)) disc
 (
     .clk, .reset(~locked), .img_mounted(d_mounted), .img_size(d_size), .sd_lba(d_lba), .sd_rd(d_rd), .sd_ack(d_ack), .sd_buff_addr, .sd_buff_dout, .sd_buff_wr(d_wr),
     .ddr_busy(DDRAM_BUSY), .ddr_burst(DDRAM_BURSTCNT), .ddr_addr(DDRAM_ADDR), .ddr_dout(DDRAM_DOUT), .ddr_ready(DDRAM_DOUT_READY),
     .ddr_rd(DDRAM_RD), .ddr_din(DDRAM_DIN), .ddr_we(DDRAM_WE),
-    .forecast(next_frame), .frame, .field(~disc_field), .line_start, .line, .active(disc_active), .px(disc_px), .py(disc_py),
+    .forecast(next_frame), .step, .phase, .frame, .field(~disc_field), .line_start, .line, .active(disc_active), .px(disc_px), .py(disc_py),
     .rgb(disc_rgb), .snd_l(disc_l), .snd_r(disc_r), .mounted, .ahead, .miss, .late
 );
 assign DDRAM_CLK = clk;
@@ -323,19 +325,21 @@ assign VGA_F1    = v_f1 & ~doubled & ~status[10];
 assign HDMI_BOB_DEINT = 0;
 
 //---------------------------------------------------------------- sound
+// The board amplifies the disc 3.3 times and weakens its own channels (sheet 3); two pots set the disc's level. Here the
+// films' peaks, a quarter of full scale, come out as loud as the effects' peaks, and both together just fit (BLOCKERS B-07).
 function automatic signed [18:0] disc_gain(input signed [15:0] s, input [1:0] v);
     case (v)
-        2'd0:    return 19'(s);             // 1:1 with the game sound, see BLOCKERS B-07
-        2'd1:    return 19'(s) <<< 1;
-        2'd2:    return (19'(s) <<< 1) + 19'(s);
+        2'd0:    return 19'(s) <<< 1;
+        2'd1:    return 19'(s) <<< 2;
+        2'd2:    return (19'(s) <<< 2) + (19'(s) <<< 1);
         default: return 19'sd0;
     endcase
 endfunction
 function automatic signed [18:0] game_gain(input signed [15:0] s, input [1:0] v);
     case (v)
-        2'd0:    return 19'(s);
-        2'd1:    return 19'(s) >>> 1;
-        2'd2:    return 19'(s) >>> 2;
+        2'd0:    return 19'(s) >>> 1;
+        2'd1:    return 19'(s) >>> 2;
+        2'd2:    return 19'(s) >>> 3;
         default: return 19'sd0;
     endcase
 endfunction

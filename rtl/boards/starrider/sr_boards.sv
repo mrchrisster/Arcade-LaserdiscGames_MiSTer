@@ -37,6 +37,8 @@ module sr_boards
     // disc
     output logic [16:0] frame,
     output logic [15:0] next_frame,         // the frame after this one at the present speed
+    output logic [10:0] step,               // and for the frames after that: frames per turn, 8 bits after the point,
+    output logic  [7:0] phase,              // and the fraction at next_frame
     output logic        line_start,
     output logic  [8:0] line,
     output logic        moving,
@@ -126,6 +128,10 @@ module sr_boards
     (
         .clk, .reset, .field_start, .disc_field, .line_start, .line, .jump_n, .scan_c, .jump_ctl, .remote_ctl, .remote,
         .standby, .squelch_n, .vref_n, .code, .frame, .forecast(next_frame), .plan, .plan_fwd, .moving, .unmute, .state(pl_st)
+    );
+    sr_ahead ahead
+    (
+        .clk, .reset, .bus_we(bus_stb & ~bus_rnw), .bus_a, .bus_do, .tick(line_start && line == 9'd151 && !disc_field), .forecast(next_frame), .step, .phase
     );
     // The codes in the picture: brightness from the disc picture, half white as the limit
     logic [9:0] luma;

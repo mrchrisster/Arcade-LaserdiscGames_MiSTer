@@ -15,7 +15,7 @@ Running it again does only what is new. To make a game again, delete its .tar.
 
 What it looks for in games/LaserdiscGames, games/Laser, games/FreedomFighter and games/StarRider:
   Freedom Fighter   ffr.m2v and ffr.ogg (the Daphne set)
-  Star Rider        starrider.chd (MAME's film; needs chdman and 26 GB of temporary space), or the .avi made from it
+  Star Rider        starrider.chd (MAME's film; needs chdman and 28 GB of temporary space), or the .avi made from it
 Needs Python 3.7 or newer and ffmpeg 5.1 or newer. chdman comes with MAME. Both may lie next to this file.
 """
 import argparse, os, shutil, subprocess, sys, tempfile, zipfile, zlib
@@ -25,6 +25,7 @@ ON_MISTER = os.path.isdir("/media/fat") and os.path.exists("/media/fat/MiSTer")
 TOOLS = next((d for d in (os.path.join(HERE, "ff_starrider_tools"), os.path.join(HERE, "..", "..", "tools"))
               if os.path.isfile(os.path.join(d, "ff", "pack_tar.py"))), None)
 GB = 1 << 30
+SLOT = 0x18000          # bytes per picture in a converted film; films of older versions of the cores had half of it
 
 # Index 0 of each core: (file name, CRC), or (None, number of fill bytes). See ARCHITECTURE.md and docs/StarRider.md.
 PROMS = [("SRPRU74.BIN", 0x362ec0f9), (None, 0x200), ("SRPRU10.BIN", 0x917e35ca), ("SRPRU11.BIN", 0x917e35ca), ("SRPRU114.BIN", 0x27a6d555), (None, 0x13E0)]
@@ -156,7 +157,7 @@ def ffd_frames(path):
         with open(path, "rb") as f:
             h = f.read(16)
         n = int.from_bytes(h[8:12], "little")
-        return n if h[:8] == b"FFDISC01" and os.path.getsize(path) >= (n + 1) * int.from_bytes(h[12:16], "little") else 0
+        return n if h[:8] == b"FFDISC01" and int.from_bytes(h[12:16], "little") == SLOT and os.path.getsize(path) >= (n + 1) * SLOT else 0
     except OSError:
         return 0
 
@@ -168,7 +169,7 @@ def find_film(key, files):
     for p in by.get(g["ffd"].lower(), []):
         if ffd_frames(p) >= g["frames"]:
             return "ffd", p
-        say("    note: %s is not a complete film for this core" % p)
+        say("    note: %s is not a complete film for this version of the core" % p)
     if key == "ff":
         for p in by.get("ffr.m2v", []):
             if os.path.isfile(p[:-4] + ".ogg"):
@@ -310,11 +311,11 @@ def setup(key, a, sd, files, got, packer):
             state = "can be packed"
         else:
             os.makedirs(folder, exist_ok=True)
-            room(folder, g["frames"] * 0xC000 + (64 << 20), g["tar"])
+            room(folder, g["frames"] * SLOT + (64 << 20), g["tar"])
             work = None
             try:
                 if kind != "ffd":
-                    work = work_folder((26 if kind == "chd" else 3) * GB, a.temp, [os.path.dirname(path), folder])
+                    work = work_folder((28 if kind == "chd" else 5) * GB, a.temp, [os.path.dirname(path), folder])
                     path = convert(key, kind, path, got, work, a)
                 say("    packing %s ..." % g["tar"])
                 packer.pack(tar, roms, path, zips, lambda pct: say("    %3d%%" % pct))

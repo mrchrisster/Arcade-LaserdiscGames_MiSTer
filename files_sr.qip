@@ -17,6 +17,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/fifo281
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/pia6821.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ptm6840.sv
 
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_ahead.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_biphase.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_boards.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_controls.sv

@@ -7,10 +7,10 @@ On 2026-12-23 the user decided that unclear points are settled by best guess. Ea
 ### B-01 Jumps every 4 to 6 frames (works on hardware)
 
 - **Problem:** the scenes are interleaved on the disc, with 6,434 jumps between runs. The player hides a jump in the vertical blank. `ffr.m2v` has a keyframe only every 15 pictures.
-- **Choice (Phase 5):** a new file with every field compressed on its own, 48 KB per frame with its sound, read ahead through the scene table into DDR3 and decoded while it is drawn (ARCHITECTURE 7.1, 7.2). This replaces the earlier plan with all-keyframe MPEG-2.
-- **Needed from the card:** about 1.5 MB/s on average. Inside a scene the loader is many frames ahead. A new scene has at least 32 ms warning, and a frame takes up to 3 requests of 16 KB.
+- **Choice (Phase 5):** a new file with every field compressed on its own, 96 KB per frame with its sound (first 48 KB), read ahead through the scene table into DDR3 and decoded while it is drawn (ARCHITECTURE 7.1, 7.2). This replaces the earlier plan with all-keyframe MPEG-2.
+- **Needed from the card:** about 2.5 MB/s on average (1.5 with the first format). Inside a scene the loader is many frames ahead. A new scene has at least 32 ms warning, and a frame takes up to 6 requests of 16 KB.
 - **Simulated:** 3 ms per request and 2.3 MB/s is enough.
-- **Measured on the test MiSTer (2026-12-24):** the card gives 22 MB/s; attract mode and several minutes of play ran on. Missed pictures were not counted. The OSD item "Show Read-Ahead" draws a green bar for the frames in memory; it turns red when a picture came too late.
+- **Measured on the test MiSTer (2026-12-24):** the card gives 21 MB/s by itself, but MiSTer's own program hands the core only about 5.1 MB/s; attract mode and several minutes of play ran on. Missed pictures were not counted. The OSD item "Show Read-Ahead" draws a green bar for the frames in memory; it turns red when a picture came too late.
 - **If it is too slow:** smaller slots, or loading the first frames of all 532 scenes when the core starts.
 - **Quality:** the pictures are compressed a second time, from the MPEG-2 file. A better source would only need a new `.ffd`.
 
@@ -44,7 +44,8 @@ On 2026-12-23 the user decided that unclear points are settled by best guess. Ea
 
 ### B-07 Analog levels
 - **Problem:** the scan gives resistor values, not the real loudness or colour levels.
-- **Choice:** compute both from the resistor networks. Disc and game sound are mixed 1:1; the OSD can change both. The colour formula is `colour * luminance`, linear.
+- **Choice:** compute both from the resistor networks. The colour formula is `colour * luminance`, linear.
+- **Sound mix:** the sound board amplifies the disc 3.3 times (330K / 100K). The player gives 0.65 V rms at full modulation (service manual), so the disc can reach 6.1 V peak to peak against 3.8 V from a DAC: up to 1.6 times as loud. The film files peak at only 26 % of full scale, so the disc is doubled and the boards are halved, which makes their peaks about equal. The real balance depends on two level pots (VR2, VR3) and on how loud the film was captured, so this stays a guess. The OSD can change both.
 - **Attenuators:** the table in `ff_sound` comes from `tools/ff/attenuator.py` and includes a load of 5.8K for the mixer.
 
 ### B-08 Joystick direction (answered)
@@ -97,6 +98,13 @@ On 2026-12-23 the user decided that unclear points are settled by best guess. Ea
 - **Choice:** MAME's estimates for the steps and scans; code strobes at 25, 41 and 56 us, because the program is not ready before 23 us.
 - **Wrong if:** a jump ends after line 15 of the next field, or a search takes much longer or shorter than on video of the real machine.
 
+### B-17 Factory settings of the operator menu
+
+- **Problem:** the ROM has no defaults. With an empty NVRAM the setup menu takes the answer the gun points at.
+- **Mistake until 2026-12-24:** the package used the block of the boot test, with 2 for every answer. The checksum was right, but the values were not menu answers: 2 ticks of slow motion (the menu offers 60 to 240), 2 lives (3 to 6). The slow motion button did nothing.
+- **Choice:** answers from the menu's own tables (F151-F428), listed in `tools/ff/make_mra.py`.
+- **Still a guess:** which answers an arcade would have used. 1.5 times target size is generous; the menu's NORMAL is smaller.
+
 ## Settled
 
 | Point | Result | Basis |
@@ -104,7 +112,8 @@ On 2026-12-23 the user decided that unclear points are settled by best guess. Ea
 | U102 type | 74x244 | a 74x240 would make E equal its own complement |
 | VA11 / VA12 | 4MS / 8MS | periods 4.07 and 8.13 ms |
 | Joystick code | 6-bit Gray code | all 64 values checked against the ROM |
-| Expander factor | 2x, pan = {CA2, PA} | write 12 MHz, read 6 MHz; fixed point at mid-screen |
+| Expander factor | 2x, pan = {CA2, PA} | write 24 MHz, read 12 MHz, 1024 points; fixed point at mid-screen |
 | PIF ROM version | FFPIFU03.BIN | base frame 1801 matches the video |
 | Video offset | disc frame D = lower field of picture D + 15, upper field of D + 16 | cuts in the video (B-14) |
+| Disc stop in target practice | none | the PIF only sends "go to frame and play", jumps and mute; rounds are scenes 5+4, 7+6 or 9+8 (script at 02A5), 10 to 11.5 s |
 | Phase 2 self-test | replaced | these ROMs have none; the manual with a self-test is for the later 68000 board |

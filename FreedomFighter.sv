@@ -245,7 +245,7 @@ ff_disc_stream disc
     .clk, .reset(~locked), .img_mounted(d_mounted), .img_size(d_size), .sd_lba(d_lba), .sd_rd(d_rd), .sd_ack(d_ack), .sd_buff_addr, .sd_buff_dout, .sd_buff_wr(d_wr),
     .ddr_busy(DDRAM_BUSY), .ddr_burst(DDRAM_BURSTCNT), .ddr_addr(DDRAM_ADDR), .ddr_dout(DDRAM_DOUT), .ddr_ready(DDRAM_DOUT_READY),
     .ddr_rd(DDRAM_RD), .ddr_din(DDRAM_DIN), .ddr_we(DDRAM_WE),
-    .forecast(next_frame), .frame, .field(disc_field), .line_start, .line, .active(disc_active), .px(disc_px), .py(disc_py),
+    .forecast(next_frame), .step(11'd0), .phase(8'd0), .frame, .field(disc_field), .line_start, .line, .active(disc_active), .px(disc_px), .py(disc_py),
     .rgb(disc_rgb), .snd_l(disc_l), .snd_r(disc_r), .mounted, .ahead, .miss, .late
 );
 assign DDRAM_CLK = clk;
@@ -316,34 +316,37 @@ assign VGA_F1    = v_f1 & ~doubled & ~status[10];
 assign HDMI_BOB_DEINT = 0;
 
 //---------------------------------------------------------------- sound
+// The board amplifies the disc 3.3 times and weakens its own channels (sheet 3); two pots set the disc's level. Here the
+// films' peaks, a quarter of full scale, come out as loud as the effects' peaks, and both together just fit (BLOCKERS B-07).
 function automatic signed [18:0] disc_gain(input signed [15:0] s, input [1:0] v);
     case (v)
-        2'd0:    return 19'(s);             // 1:1 with the game sound, see BLOCKERS B-07
-        2'd1:    return 19'(s) <<< 1;
-        2'd2:    return (19'(s) <<< 1) + 19'(s);
+        2'd0:    return 19'(s) <<< 1;
+        2'd1:    return 19'(s) <<< 2;
+        2'd2:    return (19'(s) <<< 2) + (19'(s) <<< 1);
         default: return 19'sd0;
     endcase
 endfunction
 function automatic signed [18:0] game_gain(input signed [15:0] s, input [1:0] v);
     case (v)
-        2'd0:    return 19'(s);
-        2'd1:    return 19'(s) >>> 1;
-        2'd2:    return 19'(s) >>> 2;
+        2'd0:    return 19'(s) >>> 1;
+        2'd1:    return 19'(s) >>> 2;
+        2'd2:    return 19'(s) >>> 3;
         default: return 19'sd0;
     endcase
 endfunction
 function automatic [15:0] sat(input signed [18:0] s);
     return (s > 19'sd32767) ? 16'h7FFF : (s < -19'sd32768) ? 16'h8000 : s[15:0];
 endfunction
+wire signed [15:0] pl_l, pl_r;
+ldp_22vp931_audio player_audio(.on1(unmute[1]), .on2(unmute[2]), .in1(disc_l), .in2(disc_r), .out_l(pl_l), .out_r(pl_r));
 reg signed [15:0] dl, dr;
 reg signed [18:0] dl2, dr2, gl2, gr2, ml, mr;
 wire signed [16:0] both = 17'(dl) + 17'(dr);
 always @(posedge clk) begin
-    dl  <= unmute[1] ? disc_l : 16'sd0;
-    dr  <= unmute[2] ? disc_r : 16'sd0;
-    // one channel alone goes to both speakers at full level, two are averaged
-    dl2 <= disc_gain(status[15] ? ((unmute[1] & unmute[2]) ? both[16:1] : 16'(both)) : dl, status[12:11]);
-    dr2 <= disc_gain(status[15] ? ((unmute[1] & unmute[2]) ? both[16:1] : 16'(both)) : dr, status[12:11]);
+    dl  <= pl_l;
+    dr  <= pl_r;
+    dl2 <= disc_gain(status[15] ? both[16:1] : dl, status[12:11]);
+    dr2 <= disc_gain(status[15] ? both[16:1] : dr, status[12:11]);
     gl2 <= game_gain(game_l, status[14:13]);
     gr2 <= game_gain(game_r, status[14:13]);
     ml  <= dl2 + gl2;

@@ -196,10 +196,12 @@ PA and CA2 go to the expander. PB, CB1 and CB2 go to the PIF. CA1 is HALT_n. IRQ
 
 A horizontal 2x zoom of the disc picture with a pan position. (S, traced on both sheets and the VGG connector)
 
-- Disc RGB is digitised to 6 bits per colour and stored as 5 in two line buffers of 512 samples. One is written while the other is read, so the picture is one line late.
+- Disc RGB is digitised at 24 MHz and stored with 5 bits per colour (the converters' lowest bit is not connected). Two memories of 1024 x 15 take the samples in turn: IC 48 pins 3 and 6 clock their input latches in opposite phases, IC 47 pins 8 and 9 switch their outputs. Address bit 9 (WSEL, RDSEL) picks the line, so each line has **1024 samples**. One line is written while the other is read, so the picture is one line late.
 - `pan[8:0] = {CA2, PA[7:0]}`. It is latched once per field, when the expander switches on.
-- At line load the write counter starts at `C00 + 2*pan` and counts at 24 MHz to 1000. Then 512 samples are written at **12 MHz**.
-- The read counter starts at 0 at line load and runs at **6 MHz**. That gives the factor of 2.
+- At line load the write counter starts at `C00 + 2*pan` and counts at 24 MHz to 1000. Then 512 addresses are written at 12 MHz in both memories: 1024 samples at **24 MHz**.
+- The read counter starts at 0 at line load and runs at 6 MHz; the memories' outputs alternate, which gives **12 MHz**. That gives the factor of 2.
+- Corrected on 2026-12-24: the two memories were first read as one line each, which gave 512 samples and half the detail.
+- Not modelled: 100 pF at each colour output, across a 1K trimmer. It rounds the steps by at most 100 ns; the trimmer's setting is not known.
 - Input time shown at output time t: `(1024 - 2*pan) / 24 + t / 2` us.
 
 The game's centred value is pan = 144 hex. Sampling then starts 15.67 us after line load and the point that does not move is at 31.33 us. The visible part of the line is centred on 31 us, which confirms the bit order.
@@ -287,9 +289,11 @@ The first code byte, masked with F8, must be F8 or A8, and its low 3 bits are th
 
 ### 7.1 The disc file
 
-`tools/ff/make_disc.py` turns `ffr.m2v` and `ffr.ogg` into one `.ffd` file. Disc frame D is the lower field of video picture D + 15 followed by the upper field of picture D + 16 (B-14). Each field becomes a JPEG-type picture of its own (720x240, 4:2:0, standard Huffman tables, stuffing bytes removed), so any field can follow any other. Quality is chosen per frame, as high as fits.
+`tools/ff/make_disc.py` turns `ffr.m2v` and `ffr.ogg` into one `.ffd` file. Disc frame D is the lower field of video picture D + 15 followed by the upper field of picture D + 16 (B-14). Each field becomes a JPEG-type picture of its own (720x240, 4:2:0, standard Huffman tables, stuffing bytes removed), so any field can follow any other. Quality is chosen per frame, as high as fits. `tools/ff/check_disc.py` checks a finished file: every slot, the field order, and the decoder's time for the fullest rows.
 
-48 KB per disc frame. Slot 0 is the header (`FFDISC01`, frame count, slot size); frame D is slot D + 1. Little endian.
+**Why not MPEG-2 with keyframes only?** Measured on 30 frames of each film at equal size, with MPEG-2's interlace tools on: MPEG-2 is about 1 dB better, or 10 % (Star Rider) to 16 % (Freedom Fighter) smaller at the same quality. That does not pay for a decoder with whole-picture buffers. For the picture on a CRT there is no difference: both formats keep the two fields apart, and what counts is that each one is shown on its own lines.
+
+96 KB per disc frame (48 KB until 2026-12-24; the header's slot size tells them apart). Slot 0 is the header (`FFDISC01`, frame count, slot size); frame D is slot D + 1. Little endian.
 
 | Offset | Content |
 |---|---|
@@ -303,9 +307,13 @@ The first code byte, masked with F8, must be F8 or A8, and its low 3 bits are th
 ### 7.2 `ff_disc_stream`: making the jumps invisible
 
 1. `ff_pif` brings out a copy of RAM 000C/000D, the frame its program wants next, two fields before it is shown.
-2. The loader starts there and follows the "usual next frame" numbers, up to 63 frames ahead, across the jumps. It keeps 4096 frames in 256 MB of DDR3 (30000000-3FFFFFFF).
+2. The loader starts there and follows the "usual next frame" numbers, up to 63 frames ahead, across the jumps. It keeps 2048 frames in 256 MB of DDR3 (30000000-3FFFFFFF).
+   A still picture or the end of a search has no forecast: when the reader is idle and the player has stood on one frame for two checks (line 14), it loads that frame. A jump under way does not count, since Star Rider's player passes through the frames between.
 3. At line 261 the next field is started from the forecast. At line 14 the player has settled: if it stands somewhere else, the right field is started again.
 4. A field that is not in memory in time is replaced by the last good frame.
+5. A game that shows only some of the frames gives a `step` (frames per turn, 8 bits after the point) and a `phase` (the fraction at the forecast frame). With a step above 1.0 the loader fetches just the frames that will be shown, up to 20 ahead; it leaves out one that is due at once, and a missing one is replaced by the nearest loaded frame. `DEEP` limits the read-ahead in normal play (62; Star Rider 1500). Freedom Fighter passes 0.
+
+MiSTer's own program hands the core about 5.1 MB/s (measured 2026-12-24), which is 45 to 50 frames a second in practice. Normal play needs 30.
 
 `ff_field_decoder` decodes while the picture is drawn, with a buffer of 32 lines. There is no frame buffer and no MPEG-2 decoder. The player's own program still decides every jump, still and mute; the file only supplies the picture and sound of the frame it stands on.
 
@@ -315,13 +323,14 @@ The first code byte, masked with F8, must be F8 or A8, and its low 3 bits are th
 
 - Pictures go out at 12 MHz (624 per line), twice the overlay's pixel rate, for the finer disc picture.
 - The displays get one sync pulse per line. Vertical sync keeps its half-line shift, so a CRT shows real 480i. The scaler gets the field on `VGA_F1`.
-- Sound: disc and boards 1:1 (B-07).
+- Sound: disc x2, boards x1/2 (B-07).
+- **The player joins the sound tracks.** Each output has a switch: if its own track is muted, it takes the other one (service manual, diagram B, 6221-2B and 6222-2B; `ldp_22vp931_audio`). So one track alone comes from both speakers. The game relies on it. Its film is mono: both tracks are equal (correlation 0.9 and more), except in the last two frames of every run, where they belong to different scenes. The PIF plays track 1 in the last three frames of a run and track 2 in the rest. Heard on the MiSTer at exactly those frames. (S M)
 - Settings: 1024 bytes `A0`-`AF`, one NVRAM digit each. Index 3 has valid factory settings, index 4 the saved ones. Bytes with another upper half are ignored.
 - "Operator Menu" resets the game with both coin switches held for 3 seconds.
 
 ## 8. Sound board
 
-68B09E at 2 MHz. All vectors point to EFFF; the program polls. (R)
+68B09E at 2 MHz. In Freedom Fighter all vectors point to EFFF; the program polls. Star Rider's program needs both interrupts: FIRQ takes a command (E34E), IRQ refills the FIFOs (E2D5). PIA U34 drives FIRQ, U15 drives IRQ. (R)
 
 | Range | Use |
 |---|---|
@@ -343,6 +352,7 @@ The first code byte, masked with F8, must be F8 or A8, and its low 3 bits are th
 - Valid commands are 00-1A: the program adds 1 and ignores results of 1C or more. (R)
 - Attenuators have 6 active-low bits. Each 0 bit loads the node with its resistor (20K, 10K, 4.7K, 2.2K, 1K, 470) to +5 V and the same value to ground. So 3F, the value at start-up, is loudest: effect 0D fades out by counting from 37 down to 1F. (S R)
 - Disc audio is added after the attenuators. Absolute levels are B-07.
+- Capacitors C22 and C25 keep DC out of the mix. `ff_dc_block` does the same (19 Hz); without it a silent Star Rider channel rests at the lowest level and clips half of the disc's sound. (S)
 
 ## 9. ROM files
 
@@ -400,7 +410,7 @@ The PIF ROM is `FFPIFU03.BIN` (base frame 1801), which matches the video. The 8/
 | Work RAM A000, D000 | 10K | M10K | 10 |
 | Palette, NVRAM, PROMs | 5K | M10K | 7 |
 | PIF RAM, sound RAM | 4K | M10K | 4 |
-| Expander line buffers | 2 x 512 x 18 | M10K | 2 |
+| Expander line buffers | 2 x 1024 x 15 | M10K | 4 |
 | Sound ROMs | 56K | M10K | 56 |
 | Player ROM and RAM | 2K | M10K | 3 |
 | Image ROMs | 240K | M10K, five bytes per word | 192 |
@@ -485,6 +495,8 @@ Limits of these tests:
 | `vgg_timing` | 1,158 comparisons with the sheet 3 netlist: line, blanking and FIELD all equal; 61 lines in 4 ms without a disc |
 | `vgg_mem` | 4,000 CPU accesses on all pages, 400 random blits, 2,000 video reads: 0 wrong |
 | `disc_video` | 1,028 checks of field length, picture position and the expander's formula: 0 wrong |
+| `stream_jump`, `_miss`, `_slow`, `_fast`, `_over`, `_idle` | the film reader and decoder against an independent decoder: forecast and unforecast jumps, a slow card, top speed, a card that is too slow, a fast card (no frame may be read for nothing) |
+| `player_audio` | the player's output switches: 4,000 cases, 0 wrong |
 | `sound_a`, `sound_b` | the FIFOs receive exactly the samples decoded from the ROMs in Python, no underruns |
 | `attract_mock`, `attract_real` | repeated with the corrected field order (B-14): 28 of 28 |
 | `boards_menu` (`--slow`) | setup menu, first question drawn correctly |

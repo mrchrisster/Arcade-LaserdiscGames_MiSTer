@@ -4,9 +4,9 @@
 usage: make_disc.py ffr.m2v ffr.ogg ROMS OUT.ffd [--frames FIRST LAST]
   ROMS   the ROM zip (ffr_conv.zip) or a folder with FFPIFU03.BIN: its scene table tells the core what to read ahead
 
-Needs Python 3.7+ and ffmpeg 5.1 or newer. The whole disc takes a few minutes and about 2 GB.
+Needs Python 3.7+ and ffmpeg 5.1 or newer. The whole disc takes a few minutes and about 4 GB.
 
-File: slots of 48 KB. Slot 0 is a header; disc frame D is slot D + 1. All numbers are little endian.
+File: slots of 96 KB. Slot 0 is a header; disc frame D is slot D + 1. All numbers are little endian.
   slot 0   "FFDISC01", u32 number of frames, u32 slot size
   00  u32 "FFDV", u16 frame, u16 frame that usually follows
   08  u16 start and u16 length of the first field, then of the second (in 8-byte words)
@@ -18,9 +18,9 @@ The first field is the lower one of picture D + 15 of ffr.m2v, the second the up
 """
 import argparse, os, struct, subprocess, sys, threading, time, zipfile
 
-SLOT, AUDIO, VIDEO, OFFSET = 0xC000, 0xC0, 0x1A00, 15
+SLOT, AUDIO, VIDEO, OFFSET = 0x18000, 0xC0, 0x1A00, 15
 ROOM = (SLOT - VIDEO) // 8
-QUALITY = (2, 3, 4, 5, 7, 10, 16, 28)
+QUALITY = (1, 2, 3, 4, 5, 7, 10, 16, 28)
 
 
 def pif_rom(path):
@@ -67,7 +67,7 @@ class Fields:
     """All fields of the video as JPEG at one quality, in display order: 2n = upper field of picture n, 2n+1 = lower."""
     def __init__(self, video, q, vf='separatefields'):
         self.p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', video, '-an', '-vf', vf, '-c:v', 'mjpeg', '-huffman', 'default',
-                                   '-pix_fmt', 'yuvj420p', '-q:v', str(q), '-fps_mode', 'passthrough', '-f', 'mjpeg', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                   '-pix_fmt', 'yuvj420p', '-qmin', '1', '-q:v', str(q), '-fps_mode', 'passthrough', '-f', 'mjpeg', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.buf, self.pos = b'', 0
 
     def __next__(self):

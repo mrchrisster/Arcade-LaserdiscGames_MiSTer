@@ -4,7 +4,9 @@
 // 68B09E at 2 MHz that feeds samples into two FIFOs; timer outputs clock them to
 // the DACs. The third channel and the speech chip are not fitted, and the program
 // does not use them. The rear attenuators always get the front values, so only the
-// front pair is mixed. Channel 1 plays on the right, channel 2 on the left (sheet 3).
+// front pair is mixed. A command (U34) drives FIRQ and an empty FIFO (U15) IRQ: Star
+// Rider's program has its handlers there (E34E, E2D5), Freedom Fighter's only polls.
+// Channel 1 plays on the right, channel 2 on the left (sheet 3).
 //============================================================================
 module ff_sound
 #(
@@ -35,7 +37,7 @@ module ff_sound
     (
         .CLK(clk), .fallE_en(ce_e), .fallQ_en(ce_q),
         .D(cpu_di), .DOut(cpu_do), .ADDR(cpu_a), .RnW(cpu_rnw),
-        .BS(), .BA(), .nIRQ(irqa_n & irqb_n & irq2a_n & irq2b_n), .nFIRQ(1'b1), .nNMI(1'b1),
+        .BS(), .BA(), .nIRQ(irq2a_n & irq2b_n), .nFIRQ(irqa_n & irqb_n), .nNMI(1'b1),
         .AVMA(), .BUSY(), .LIC(),
         .nHALT(1'b1), .nRESET(~reset), .nDMABREQ(1'b1), .RegData()
     );
@@ -216,6 +218,7 @@ module ff_sound
         endcase
     endfunction
     logic [8:0] m1, m2;                     // front + rear
+    logic signed [15:0] raw_l, raw_r;
     always_ff @(posedge clk) begin
         g1    <= gain(att1);
         g2    <= gain(att2);
@@ -223,7 +226,29 @@ module ff_sound
         g2r   <= STAR_RIDER ? gain(att2r) : g2;
         m1    <= 9'(g1) + 9'(g1r);
         m2    <= 9'(g2) + 9'(g2r);
-        right <= $signed({~dac1[7], dac1[6:0]}) * $signed({1'b0, STAR_RIDER ? m1[8:1] : g1});
-        left  <= $signed({~dac2[7], dac2[6:0]}) * $signed({1'b0, STAR_RIDER ? m2[8:1] : g2});
+        raw_r <= $signed({~dac1[7], dac1[6:0]}) * $signed({1'b0, STAR_RIDER ? m1[8:1] : g1});
+        raw_l <= $signed({~dac2[7], dac2[6:0]}) * $signed({1'b0, STAR_RIDER ? m2[8:1] : g2});
     end
+
+    // The amplifier is coupled through capacitors: a DAC that rests at 0 is silence, not full negative level, which would
+    // clip the disc's sound in the mixer. High-pass at 19 Hz (2 MHz / 2^14 / 2 pi).
+    ff_dc_block dc_l (.clk, .reset, .ce(ce_e), .x(raw_l), .y(left));
+    ff_dc_block dc_r (.clk, .reset, .ce(ce_e), .x(raw_r), .y(right));
+endmodule
+
+module ff_dc_block
+(
+    input  logic               clk, reset, ce,
+    input  logic signed [15:0] x,
+    output logic signed [15:0] y
+);
+    logic signed [29:0] mean;               // 14 bits after the point
+    wire  signed [16:0] d = 17'(x) - 17'(mean >>> 14);
+    always_ff @(posedge clk)
+        if (reset) begin
+            mean <= -(30'sd32640 <<< 14);  y <= 16'sd0;     // the DACs start at 0
+        end else if (ce) begin
+            mean <= mean + 30'(d);
+            y    <= (d > 17'sd32767) ? 16'sd32767 : (d < -17'sd32768) ? -16'sd32768 : d[15:0];
+        end
 endmodule
