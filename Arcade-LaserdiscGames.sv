@@ -114,7 +114,8 @@ wire is_bega     = (game_mod == 8'd16);  // Bega's Battle (Data East): Road Blas
 wire is_rblast   = (game_mod == 8'd13) | is_bega;  // Road Blaster (Data East): see rtl/boards/roadblaster/
 wire is_badl     = (game_mod == 8'd14);  // Badlands (Konami): 6809 + LD-V1000, see rtl/boards/badlands/
 wire is_esh      = (game_mod == 8'd15);  // Esh's Aurunmilla (Funai): Z80 + LD-V1000, see rtl/boards/esh/
-wire is_istel    = (game_mod == 8'd17);  // Interstellar (Funai): three Z80s + LD-V1000, see rtl/boards/interstellar/
+wire is_zang     = (game_mod == 8'd18);  // Inter Stellar: Zangus (Funai): Interstellar's board, more disc ROM
+wire is_istel    = (game_mod == 8'd17) | is_zang;  // Interstellar (Funai): three Z80s + LD-V1000, see rtl/boards/interstellar/
 // One Gottlieb/Mylstar rev-2 board runs all three; MAME's cobram3 config differs
 // from g2laser only in sound-board mods.  Us vs Them reads a third button.
 wire mach3_board = is_mach3 | is_cobram3 | is_usvs;
@@ -1636,6 +1637,8 @@ wire signed [15:0] audio_l_is, audio_r_is;
 wire        [16:0] ld_frame_is;
 wire               seek_pulse_is, play_end_is, ld_playing_is, dbg_led_is;
 wire        [15:0] is_gfx_a;
+wire        [14:0] is_tbl_a;
+wire         [7:0] gfx_spr_qb;
 
 Interstellar #(.CLK_HZ(CORE_CLK_HZ)) interstellar_inst
 (
@@ -1646,6 +1649,7 @@ Interstellar #(.CLK_HZ(CORE_CLK_HZ)) interstellar_inst
 	.sound_l(audio_l_is), .sound_r(audio_r_is),
 	.rom_addr(is_rom_a), .rom_data(prog_q),
 	.gfx_addr(is_gfx_a), .gfx_data(gfx_spr_q),
+	.zangus(is_zang), .tbl_addr(is_tbl_a), .tbl_data(gfx_spr_qb),
 	.pause(pause_cpu), .disc_hold(fb_seek_hold), .post_seek_frames(post_seek_eff),
 	.disc_2997(disc_2997_w), .disc_leader(ld_leader_w),
 	.ld_search_cmd_o(seek_pulse_is), .ld_play_end_o(play_end_is), .ld_frame_o(ld_frame_is), .ld_playing_o(ld_playing_is),
@@ -1970,8 +1974,8 @@ dpram_dc #(.widthad_a(13)) u_gfx_chr (
 dpram_dc #(.widthad_a(16)) u_gfx_spr (
     .clock_a(CLK_CORE), .address_a(brd[BRD_IST] ? is_gfx_a : brd[BRD_ESH] ? es_gfx_a : brd[BRD_BL] ? bl_gfx_a : brd[BRD_RB] ? rb_gfx_a : m3_spr_a), .q_a(gfx_spr_q),
     .wren_a(1'b0), .data_a(8'd0),
-    .clock_b(CLK_CORE), .address_b(gfx_spr_off[15:0]), .data_b(ioctl_dout),
-    .wren_b(gfx_spr_we), .q_b()
+    .clock_b(CLK_CORE), .address_b(ioctl_download ? gfx_spr_off[15:0] : {1'b1, is_tbl_a}), .data_b(ioctl_dout),
+    .wren_b(gfx_spr_we), .q_b(gfx_spr_qb)
 );
 
 localparam [15:0] TXT_XM = 16'd422, TXT_XSUB = 16'd19;

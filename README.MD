@@ -6,7 +6,7 @@
 <h1 align="center">Laserdisc Games FPGA Core</h1>
 
 <p align="center">
-  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Bega's Battle, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Galaxy Ranger, Interstellar, Us vs Them and Cobra Command.
+  Laserdisc arcade games on MiSTer FPGA: Dragon's Lair, Space Ace, Dragon's Lair II, Thayer's Quest, Cliff Hanger, Super Don Quix-ote, GP World, Road Blaster, Bega's Battle, Badlands, Esh's Aurunmilla, M.A.C.H. 3, Astron Belt, Galaxy Ranger, Interstellar, Inter Stellar: Zangus, Us vs Them and Cobra Command.
 </p>
 
 <p align="center">
@@ -124,6 +124,7 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 | Galaxy Ranger | 1983 | Sega | original arcade program on Astron Belt's boards; new; one sound effect missing; see [`docs/galaxy_ranger.md`](docs/galaxy_ranger.md) |
 | Bega's Battle | 1983 | Data East | original arcade program on Road Blaster's board; new, see [`docs/begas_battle.md`](docs/begas_battle.md) |
 | Interstellar | 1983 | Funai / Gakken | original arcade program with its sound effects; new, see [`docs/interstellar_board.md`](docs/interstellar_board.md) |
+| Inter Stellar - Zangus | 1984 | Funai / Gakken | original arcade program with its sound effects; new, see [`docs/interstellar_board.md`](docs/interstellar_board.md#inter-stellar-zangus) |
 | Super Don Quix-ote | 1984 | Universal | tested on hardware; short black frames before some scenes |
 | GP World | 1984 | Sega | tested on hardware; variable-speed road, analog steering and pedals; race sounds included (Hypseus samples, see below) |
 | Road Blaster | 1985 | Data East | original arcade program; new, see [`docs/road_blaster_board.md`](docs/road_blaster_board.md) |
@@ -268,6 +269,7 @@ For each game: **the ROM zip(s)** and **a Daphne video set**.
 | Badlands | `konblands.zip` (or Daphne's `badlands.zip`), `ldv1000.zip`. MAME's own `badlands.zip` is a different game, Atari's 1989 racer |
 | Esh's Aurunmilla | `esh.zip`, `ldv1000.zip` |
 | Interstellar | `istellar.zip` (MAME) or `interstellar.zip` (Daphne) |
+| Inter Stellar - Zangus | `istellar2.zip` |
 | M.A.C.H. 3 | `mach3.zip`, and `m3target.bin` ([why](#missing-files)) |
 | Astron Belt | `astron.zip`, `ldv1000.zip` |
 | Galaxy Ranger | `galaxyrp.zip` or `galaxyp.zip`, `ldv1000.zip` |
@@ -358,6 +360,7 @@ Default MiSTer gamepad mapping. **Select** is always Insert Coin.
 | Badlands | Shoot | Shoot | | Service | Start | Start, skipping the opening dialogue | Pause |
 | Esh's Aurunmilla | Action | Action | | Test menu | 1 Player Start | 2 Player Start | Pause |
 | Interstellar | Fire | Button 2 | | Test switch | 1 Player Start | 2 Player Start | Pause |
+| Inter Stellar - Zangus | Fire | Button 2 | | Test switch | 1 Player Start | 2 Player Start | Pause |
 | Cobra Command | Gun | Missile | | | 1 Player Start | 2 Player Start | Pause |
 | M.A.C.H. 3 | Fire | Bomb | | | 1 Player Start | 2 Player Start | Pause |
 | Astron Belt | Fire | Continue | | | 1 Player Start | 2 Player Start | Pause |

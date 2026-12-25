@@ -7,6 +7,8 @@
 //           OUT 0 sound command   2 lamps, sound gates  3 re-arm the coin NMI  4 background colour  5 latch to the disc CPU
 //   sound   0000-1FFF program  4000-47FF RAM   IN 0 command, 1 re-arm the NMI   OUT 1, 2 the SN76489s (bits reversed)
 //   disc    0000-17FF program  1800-1FFF RAM   0 player  1 latches  2 IN re-arms the NMI  3 OUT not 0 = hide the disc
+// Inter Stellar: Zangus (zangus = 1) differs in the disc CPU's memory only: 0000-1BFF program, 1C00-1FFF RAM, 2000-7FFF the film's
+// hit boxes, which lie in the graphics ROM at A000-FFFF.
 //============================================================================
 module Interstellar
 #(
@@ -29,6 +31,9 @@ module Interstellar
     input          [7:0] rom_data,
     output reg    [15:0] gfx_addr,     // shared graphics ROM: planes 2, 1, 0 at 0000, 2000, 4000, PROMs R, G, B at 6000
     input          [7:0] gfx_data,
+    input                zangus,
+    output        [14:0] tbl_addr,     // Zangus: hit boxes, second port of the graphics ROM
+    input          [7:0] tbl_data,
 
     input                pause,
     input                disc_hold,
@@ -121,7 +126,9 @@ module Interstellar
         endcase
     end
     wire s_cs = s_mem & (sa[15:13] == 3'b010);
-    wire d_cs = d_mem & (da[15:13] == 3'b000) & (da[12:11] == 2'b11);
+    wire d_ramsel = (da[12:11] == 2'b11) & (~zangus | da[10]);
+    wire d_cs = d_mem & (da[15:13] == 3'b000) & d_ramsel;
+    assign tbl_addr = da[14:0];
     assign ram1_i.a_addr = (tn == 2'd1) ? {3'd0, sa[10:0]} : {3'd1, da[10:0]};
     assign ram1_i.a_din  = (tn == 2'd1) ? sq : dq;
     assign ram1_i.a_we   = (tc == 2'd1) & ((tn == 2'd1) ? s_cs & ~z80s_o.wr_n : (tn == 2'd2) & d_cs & ~z80d_o.wr_n);
@@ -147,7 +154,7 @@ module Interstellar
         else m_di <= m_cs ? ram0_o.a_q : m_rom;
         s_di <= s_io ? (sa[1:0] == 2'd0 ? snd_lat : 8'hFF) : (sa[15:13] == 3'b010) ? s_ram : s_rom;
         d_di <= d_io ? (da[1:0] == 2'd0 ? ld_in : da[1:0] == 2'd1 ? m2d : 8'hFF) :
-                da[15] ? 8'h00 : (da[12:11] == 2'b11) ? d_ram : d_rom;
+                da[15] ? 8'h00 : (zangus & |da[14:13]) ? tbl_data : d_ramsel ? d_ram : d_rom;
     end
 
     wire sstb = ldp_0_o.status_strobe, cstb = ldp_0_o.command_strobe;     // idle high

@@ -21,8 +21,14 @@ module interstellar_tb;
 `endif
     reg clk = 0;  always #81 clk = ~clk;
     reg reset = 0;  reg [5:0] in0 = 0;  reg [4:0] cab = 0;  reg [15:0] dsw = 16'h0001;
-    wire [15:0] ra, ga;  reg [7:0] rq, gq;  reg [7:0] prog [0:65535], gfx [0:32767];
-    always @(posedge clk) begin rq <= prog[ra]; gq <= gfx[ga[14:0]]; end
+    wire [15:0] ra, ga;  reg [7:0] rq, gq;  reg [7:0] prog [0:65535], gfx [0:65535];
+    wire [14:0] ta;  reg [7:0] tr;  reg zangus = 0;
+    always @(posedge clk) begin rq <= prog[ra]; gq <= gfx[ga]; tr <= gfx[{1'b1, ta}]; end
+`ifdef REAL
+    wire [7:0] tq = tr;
+`else
+    wire [7:0] tq = gfx[{1'b1, ta}];
+`endif
     z80w_i_t mi; z80w_o_t mo; z80_i_t di, si; z80_o_t d_o, so; ldp_i_t li; ldp_o_t lo; sn76489_i_t n0, n1;
     ram_i_t r0i, r1i, r2i, r3i, r4i; ram_o_t r0o, r1o;
     reg [7:0] m0 [0:8191], m1 [0:4095];
@@ -38,7 +44,7 @@ module interstellar_tb;
     end
     wire signed [15:0] snd;
     Interstellar #(.CLK_HZ(HZ), .CPU_HZ(HZ == 80_000_000 ? 3_072_000 : HZ / 2), .SN_HZ(HZ == 80_000_000 ? 3_072_000 : HZ / 2)) dut (.reset(reset), .clk_sys(clk), .in0(in0), .cab(cab), .dsw(dsw), .sound_l(snd), .sound_r(),
-        .rom_addr(ra), .rom_data(rq), .gfx_addr(ga), .gfx_data(gq), .pause(1'b0), .disc_hold(1'b0), .post_seek_frames(4'd0), .disc_2997(1'b1), .disc_leader(17'd0),
+        .rom_addr(ra), .rom_data(rq), .gfx_addr(ga), .gfx_data(gq), .zangus(zangus), .tbl_addr(ta), .tbl_data(tq), .pause(1'b0), .disc_hold(1'b0), .post_seek_frames(4'd0), .disc_2997(1'b1), .disc_leader(17'd0),
         .ld_search_cmd_o(), .ld_play_end_o(), .ld_frame_o(), .ld_playing_o(), .ovl_hraw(16'd600), .ovl_vpos(16'd0), .ovl_vnext(16'd0),
         .ovl_rgb(), .ovl_opaque(), .dbg_led(), .z80m_i(mi), .z80m_o(mo), .z80d_i(di), .z80d_o(d_o), .z80s_i(si), .z80s_o(so),
         .sn0_i(n0), .sn1_i(n1), .sn0_o('0), .sn1_o('0), .ldp_0_i(li), .ldp_0_o(lo), .ram0_i(r0i), .ram0_o(r0o), .ram1_i(r1i), .ram1_o(r1o),
@@ -90,7 +96,7 @@ module interstellar_tb;
     task press(input integer b, input integer n); integer t; begin
         t = fld; if (b < 8) cab[b] = 1; else in0[b-8] = 1; wait (fld >= t + n); cab = 0; in0 = 0; wait (fld >= t + n + 4); end endtask
     initial begin
-        $readmemh("prog.hex", prog); $readmemh("gfx.hex", gfx); vf = $fopen("vram.bin", "wb"); sf = $fopen("sn.txt", "w");
+        zangus = $test$plusargs("ZANGUS"); $readmemh("prog.hex", prog); $readmemh("gfx.hex", gfx); vf = $fopen("vram.bin", "wb"); sf = $fopen("sn.txt", "w");
         for (i = 0; i < 8192; i = i + 1) m0[i] = 8'hA5;  for (i = 0; i < 4096; i = i + 1) m1[i] = 8'h5A;
         void'($value$plusargs("FIELDS=%d", ends)); void'($value$plusargs("COIN=%d", coin));
         repeat (20) @(posedge clk); reset = 1;

@@ -44,6 +44,7 @@ GAMES = [
     ("firefox",      "Firefox",                      R2997,  GAME_UNKNOWN, ("firefox",)),
     ("galaxy",       "Galaxy Ranger",                R2997,  GAME_UNKNOWN, ("galaxy",)),
     ("interstellar", "Interstellar",                 R2997,  0x11, ("interstellar",)),
+    ("zangus",       "Inter Stellar: Zangus",        R2997,  0x12, ("zangus",)),
     ("roadblaster",  "Road Blaster",                 R2997,  0x0D, ("rb", "roadblaster")),
     ("blazer",       "Star Blazers",                 R2997,  GAME_UNKNOWN, ("starblazers", "blazer")),
     # PAL. --game only, never auto-detected, and the core cannot play it yet.

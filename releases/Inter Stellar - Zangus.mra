@@ -1,0 +1,70 @@
+<misterromdescription>
+    <name>Inter Stellar - Zangus</name>
+    <region>World</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version></version>
+    <alternative></alternative>
+    <platform></platform>
+    <series></series>
+    <year>1984</year>
+    <manufacturer>Funai</manufacturer>
+    <category>LaserDisc</category>
+
+    <setname same_dir="1">istellar2</setname>
+    <parent>istellar2</parent>
+    <mameversion></mameversion>
+    <rbf>LaserdiscGames</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>1</players>
+    <joystick>8-way</joystick>
+    <special_controls></special_controls>
+    <num_buttons>2</num_buttons>
+    <buttons names="Fire,Button 2,-,-,Coin,Start 1P,Start 2P,Pause" default="A,B,X,Y,Select,Start,R,L"/>
+
+    <!-- Read from the program: port 02 and bits 0-2 of port 03, active high. -->
+    <switches default="90,02">
+        <dip bits="0,1"   name="Coin 1"        ids="1C/1C,1C/2C,2C/1C,3C/1C"/>
+        <dip bits="2,3"   name="Coin 2"        ids="1C/1C,1C/2C,2C/1C,3C/1C"/>
+        <dip bits="4,5"   name="Lives"         ids="2,3,4,5"/>
+        <dip bits="7"     name="Demo Sounds"   ids="Off,On"/>
+        <dip bits="9,10"  name="Bonus"         ids="None,20000,10000,5000"/>
+    </switches>
+
+    <!-- GAME-ID byte 0: 12 = Zangus on the Interstellar board. Byte 1: post-seek film ticks. Byte 2: player from the board.
+         Bytes 3-4: disc frame the .m2v starts at when it is mounted without a framefile. -->
+    <rom index="1">
+        <part>12 00 00 00 00</part>
+    </rom>
+
+    <!-- Index 0, packed to match rtl/boards/interstellar/Interstellar.sv:
+         0x0000 main Z80 40K, 0xA000 sound Z80 8K, 0xC000 disc Z80 8K, 0xE000 graphics (3 planes of 8K), 0x14000 colour PROMs (R, G, B),
+         0x18000 the disc Z80's 2000-7FFF (where the film's targets are, frame by frame). -->
+    <rom index="0" md5="none" zip="istellar2.zip">
+        <part crc="4dbe81aa" name="rom2.g1"/>
+        <part crc="9ce08198" name="rom3.f1"/>
+        <part crc="a294bf7f" name="rom4.e1"/>
+        <part crc="0803a4ba" name="rom5.d1"/>
+        <part crc="16abbf32" name="rom6.b1"/>
+        <part crc="0c25a2ba" name="rom1.j1"/>
+        <part crc="ff97c588" name="rom10.f1"/>
+        <part crc="9d91f15e" name="rom9.g5"/>
+        <part crc="addec265" name="rom8.h5"/>
+        <part crc="bef6e10f" name="rom7.j5"/>
+        <part crc="560fbcc1" name="red.b6"/>
+        <part crc="9c1326c9" name="green.c6"/>
+        <part crc="fd8b98d8" name="blue.d6"/>
+        <part repeat="15616">FF</part>
+        <part crc="2396bc70" name="rom11.o1"/>
+        <part crc="9f2b0fc0" name="rom12.o2"/>
+        <part crc="2db6188b" name="rom13.m1"/>
+    </rom>
+
+    <remark>Inter Stellar: Zangus (Funai) - Pioneer LD-V1000 - three Z80, two SN76489</remark>
+    <mratimestamp>20261224000000</mratimestamp>
+</misterromdescription>
