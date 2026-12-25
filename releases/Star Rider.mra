@@ -1,0 +1,36 @@
+<misterromdescription>
+    <name>Star Rider</name>
+    <region>World</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version></version>
+    <alternative></alternative>
+    <platform>Williams Star Rider</platform>
+    <series></series>
+    <year>1984</year>
+    <manufacturer>Williams</manufacturer>
+    <category>LaserDisc</category>
+
+    <setname>starrider</setname>
+    <rbf>StarRider</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>1</players>
+    <joystick></joystick>
+    <special_controls>handlebar</special_controls>
+    <num_buttons>3</num_buttons>
+    <buttons names="Turbo,Throttle,Brake,1P Start,2P Start,Coin" default="A,R,L,Start,X,Select"/>
+
+    <!-- ROMs and disc in one file: tools/ff/pack_tar.py. -->
+    <file type="s" index="0" delay="1" root="games" path="StarRider/Star Rider.tar"/>
+
+    <!-- Index 4: saved settings and scores. -->
+    <nvram index="4" size="1024"/>
+
+    <remark>Star Rider - Pioneer PR-8210-A - 6809E x3</remark>
+    <mratimestamp>20261224000000</mratimestamp>
+</misterromdescription>

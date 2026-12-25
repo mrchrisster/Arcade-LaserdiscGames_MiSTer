@@ -1,0 +1,32 @@
+# Star Rider core (revision StarRider)
+set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008
+set_global_assignment -name SYSTEMVERILOG_FILE StarRider.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_clocks.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_cpu_board.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_disc_stream.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_disc_sync.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_expander.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_field_decoder.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_ram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_sound.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_vgg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_tar.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_vgg_mem.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ff_vgg_timing.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/fifo2812.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/pia6821.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/freedomfighter/ptm6840.sv
+
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_biphase.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_boards.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_controls.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_pif.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_rom.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/starrider/sr_status.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ldp/ldp_pr8210a.sv
+
+# processors
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/cpu/MC6809/mc6809is.v
+
+set_global_assignment -name QIP_FILE rtl/pll.qip
+set_global_assignment -name SDC_FILE rtl/boards/freedomfighter/ff_cpu.sdc

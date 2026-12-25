@@ -1,0 +1,110 @@
+# Open points and best guesses
+
+On 2026-12-23 the user decided that unclear points are settled by best guess. Each entry gives the choice made, its basis, and what would show that it is wrong. None of them stops Phase 2.
+
+## Open
+
+### B-01 Jumps every 4 to 6 frames (works on hardware)
+
+- **Problem:** the scenes are interleaved on the disc, with 6,434 jumps between runs. The player hides a jump in the vertical blank. `ffr.m2v` has a keyframe only every 15 pictures.
+- **Choice (Phase 5):** a new file with every field compressed on its own, 48 KB per frame with its sound, read ahead through the scene table into DDR3 and decoded while it is drawn (ARCHITECTURE 7.1, 7.2). This replaces the earlier plan with all-keyframe MPEG-2.
+- **Needed from the card:** about 1.5 MB/s on average. Inside a scene the loader is many frames ahead. A new scene has at least 32 ms warning, and a frame takes up to 3 requests of 16 KB.
+- **Simulated:** 3 ms per request and 2.3 MB/s is enough.
+- **Measured on the test MiSTer (2026-12-24):** the card gives 22 MB/s; attract mode and several minutes of play ran on. Missed pictures were not counted. The OSD item "Show Read-Ahead" draws a green bar for the frames in memory; it turns red when a picture came too late.
+- **If it is too slow:** smaller slots, or loading the first frames of all 532 scenes when the core starts.
+- **Quality:** the pictures are compressed a second time, from the MPEG-2 file. A better source would only need a new `.ffd`.
+
+### B-02 Player commands `01 00 FF` and `03 FF 03` (answered)
+
+- The player's own firmware (`roms/at-6-1_a.bin`, CRC E11B3C8D, disassembled with `tools/ff/dis8049.py`) decodes them. `01 00 FF` pulses port line P17 and restarts the main program (014D, 0161). `03 FF 03` is not a known command and only sets an error flag (011E).
+
+### B-03 Audio commands, group `02` (answered)
+
+- `02 mask value` (0170): the mask picks bits of output port 0, the value sets them. Bit 0 = video on, bit 1 = audio 1 on, bit 2 = audio 2 on.
+- `02 07 00` mutes picture and sound, `02 06 00` mutes both sound channels, `02 07 03` is picture and channel 1, `02 07 05` is picture and channel 2.
+
+### B-04 Main CPU cycles per line
+- **Problem:** 61, 62 or 63 cycles, depending on the width of the disc's sync pulse after the VGG input filter.
+- **Choice:** 4.7 us, the NTSC standard, which gives 61. It is a parameter.
+- **Basis:** both filter capacitors as drawn (2 nF with 2.4K) pass a full 4.7 us pulse. With only one fitted the pulse would be about 3.2 us, giving 62.
+- **Effect:** at most 3% in CPU speed. The game is paced by PIF messages, not by cycle counts.
+
+### B-05 SC2 blitter speed (answered)
+- 1 us per byte, 2 us with the slow bit, as sheets 1 and 2 require (ARCHITECTURE 4.5).
+- **Still a guess:** the start adds 1 to 2 us, and a width or height of 0 counts as 1, as in MAME.
+
+### B-06 Disc picture while the expander is off
+- **Problem:** the output latch path with the counters stopped was not traced gate by gate.
+- **Choice:** the disc passes through at normal size without the one-line delay.
+- **Basis:** the write counter's enable is off, and the hardware switches the expander off for the bottom of every screen, where the picture must still be shown.
+- **Seen on hardware (2026-12-24):** in the steering scenes the picture is zoomed above line 180 and normal below, so figures are cut in two. The limit is on the Star Rider schematic (U61, U77: line > B4h, S), where the dashboard began.
+- **Choice (2026-12-24):** the zoom covers the full height; the OSD item "Zoomed Scenes" brings back the limit at B4.
+- **Basis:** the film of these scenes is squeezed to half width over its full height (seen in the screenshots: the hero's legs below the line are half as wide as the body above). The program also moves its graphics with the stretched picture at any height while the zoom is on (E6FA-E726), without a test for line B4. One of the makers says the Star Rider boards were modified (http://my-cool-projects.blogspot.com/2021/09/freedom-fighter-information-from-david.html), but not how.
+- **Still a guess:** the new limit, F4, just below the picture. Some limit must remain, because the pan position is latched when the zoom switches on (section 5 of ARCHITECTURE).
+
+### B-07 Analog levels
+- **Problem:** the scan gives resistor values, not the real loudness or colour levels.
+- **Choice:** compute both from the resistor networks. Disc and game sound are mixed 1:1; the OSD can change both. The colour formula is `colour * luminance`, linear.
+- **Attenuators:** the table in `ff_sound` comes from `tools/ff/attenuator.py` and includes a load of 5.8K for the mixer.
+
+### B-08 Joystick direction (answered)
+- **Y axis (Phase 2):** 0 is the top. The setup menu lists its answers from top to bottom and picks the upper one for low values.
+- **X axis (Phase 4):** 0 is the left. The program puts the sight at column `7 + X * 92h / 100h` and line `20h + Y * C0h / 100h` (E29A-E2AA). The expander's pan falls as X grows (E2C1-E2D4), which moves the window to the right, so both agree.
+- **Seen running:** with X = DC (`boards_play` with `+sx=2c`), the sight stands on the right side of the level menu. Each axis still gets an "invert" option.
+
+### B-09 No watchdog write found
+- **Problem:** neither the traced code nor a byte scan of U8 and U52 shows an access to C900. The real board would reset.
+- **Choice:** the watchdog is built, but off by default, like the "watch dog disable" jumper on the CPU board.
+- **Not excluded:** a write through an index register.
+
+### B-10 ROMs the dumper could not verify
+- ROM board U30 (font), sound U9 and U11, PIF U3. The second set could not be read or was blank.
+- **Choice:** use them. The PIF code and its scene table decode cleanly and match the disc.
+- **Checked in Phase 4 (2026-12-24):** all four fonts drawn from U15/U30 have clean letters and digits. Only `>` of the third font is garbage: its entry in the CPU ROM (FA53) points at 15E0, outside that font, and the CPU ROM is verified, so this looks like the original. All sound effects, those in U9 and U11 included, plot as plausible waveforms without stray spikes. Nobody has listened to them yet.
+- The dumper's text gives U21 as `6DE98F5E`; the file is `6de09f5e`. Taken as a typing error.
+
+### B-11 PIF frame codes on the second field (answered)
+
+- F form on the first field, A form on the second, both with the correct ten-thousands digit. With codes on the first field only, the PIF finds no code in every other field, reports a player fault and never starts a scene. With both, attract mode runs.
+
+### B-12 Schematics not proofread
+- The netlist check found every planted wrong pin but only 108 of 197 planted wrong connections. Only VGG sheet 3 and the PIF exist as netlists.
+- **Choice:** go on without proofreading. Every module is tested by running the original ROMs, and sheet 3 also passed a timing simulation.
+
+### B-13 No Verilator lint yet
+
+- **Problem:** the brief asks for `verilator --lint-only -Wall`, and Verilator is not installed on this PC.
+- **Checked instead:** Icarus and ModelSim compile the new modules, and Quartus 17 synthesises them without inferred latches.
+- **Needed:** a Verilator installation, for example inside WSL.
+
+### B-14 A disc frame starts on the lower field
+
+- **Finding (2026-12-24):** the scene table's 322 run boundaries in video pictures 1801-4800 were compared with the changes between fields. Disc frame D begins on the lower field of video picture D + 15 (cut in 87% of cases; every other position 22% or less) and ends with the upper field of picture D + 16.
+- **So:** the lower field carries the F code and starts the frame, the upper field carries the A code. With that, the real player ROM shows exactly the runs of the scene table: 1811-1822, then 1833.
+- **Correction:** the benches of Phase 3 gave the player the wrong field label at the moment the frame advances. That made jumps appear to fall inside a frame ("1811-1823, then 1833"). The benches are fixed.
+- **To do:** the video conversion must build a picture from the lower field of n and the upper field of n + 1.
+
+### B-15 Clean video source
+
+- **Checked:** the fan version (`Freedom Fighter.tar`, Singe). It shows the disc's pictures, but zoomed, with about 2% cut off left and right and 8% at the bottom (partly black border). It is encoded at 5 Mbit/s against 10, holds about 60% of the disc's fields in a different order, and looks softer, with faint ghosts of neighbouring pictures.
+- **Not settled:** whether both files come from the same capture. No real dropout was found to compare.
+- **Choice:** keep `ffr.m2v`.
+- **Better source:** a capture of the raw disc signal (CHD or ld-decode). None found so far.
+
+### B-16 Player mechanics
+
+- **Problem:** track step times (60 and 10 us per half track), scan speeds (67 and 133 tracks per field) and the time of the code strobes in a line are not in the documents.
+- **Choice:** MAME's estimates for the steps and scans; code strobes at 25, 41 and 56 us, because the program is not ready before 23 us.
+- **Wrong if:** a jump ends after line 15 of the next field, or a search takes much longer or shorter than on video of the real machine.
+
+## Settled
+
+| Point | Result | Basis |
+|---|---|---|
+| U102 type | 74x244 | a 74x240 would make E equal its own complement |
+| VA11 / VA12 | 4MS / 8MS | periods 4.07 and 8.13 ms |
+| Joystick code | 6-bit Gray code | all 64 values checked against the ROM |
+| Expander factor | 2x, pan = {CA2, PA} | write 12 MHz, read 6 MHz; fixed point at mid-screen |
+| PIF ROM version | FFPIFU03.BIN | base frame 1801 matches the video |
+| Video offset | disc frame D = lower field of picture D + 15, upper field of D + 16 | cuts in the video (B-14) |
+| Phase 2 self-test | replaced | these ROMs have none; the manual with a self-test is for the later 68000 board |
