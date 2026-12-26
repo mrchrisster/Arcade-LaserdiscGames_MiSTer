@@ -40,7 +40,8 @@ On 2026-12-23 the user decided that unclear points are settled by best guess. Ea
 - **Seen on hardware (2026-12-24):** in the steering scenes the picture is zoomed above line 180 and normal below, so figures are cut in two. The limit is on the Star Rider schematic (U61, U77: line > B4h, S), where the dashboard began.
 - **Choice (2026-12-24):** the zoom covers the full height; the OSD item "Zoomed Scenes" brings back the limit at B4.
 - **Basis:** the film of these scenes is squeezed to half width over its full height (seen in the screenshots: the hero's legs below the line are half as wide as the body above). The program also moves its graphics with the stretched picture at any height while the zoom is on (E6FA-E726), without a test for line B4. One of the makers says the Star Rider boards were modified (http://my-cool-projects.blogspot.com/2021/09/freedom-fighter-information-from-david.html), but not how.
-- **Still a guess:** the new limit, F4, just below the picture. Some limit must remain, because the pan position is latched when the zoom switches on (section 5 of ARCHITECTURE).
+- **Confirmed (2026-12-25):** a video of the real prototype (California Extreme 2007, https://www.youtube.com/watch?v=PMUfE1RkXio) shows picture 5873 of `ffr.m2v` at 40.0 s. The hero's legs cross line B4 whole and at double width, and the ground below fits the zoomed film, not the normal one. Landmarks in the same street at 37.8 s give 1.56 across and 0.75 down against the film, a ratio of 2.1.
+- **Still a guess:** the exact limit, F4, just below the picture. Some limit must remain, because the pan position is latched when the zoom switches on (section 5 of ARCHITECTURE).
 
 ### B-07 Analog levels
 - **Problem:** the scan gives resistor values, not the real loudness or colour levels.
@@ -103,7 +104,13 @@ On 2026-12-23 the user decided that unclear points are settled by best guess. Ea
 - **Problem:** the ROM has no defaults. With an empty NVRAM the setup menu takes the answer the gun points at.
 - **Mistake until 2026-12-24:** the package used the block of the boot test, with 2 for every answer. The checksum was right, but the values were not menu answers: 2 ticks of slow motion (the menu offers 60 to 240), 2 lives (3 to 6). The slow motion button did nothing.
 - **Choice:** answers from the menu's own tables (F151-F428), listed in `tools/ff/make_mra.py`.
-- **Still a guess:** which answers an arcade would have used. 1.5 times target size is generous; the menu's NORMAL is smaller.
+- **Still a guess:** which answers an arcade would have used. Since 2026-12-25 the defaults are the easiest answers, at the owner's wish: targets 2 X, 6 lives. DEMO mode sets 127 lives itself (script at 0051), whatever the lives answer is; ARCADE keeps it.
+
+### B-18 Searches that never arrived (fixed 2026-12-25)
+
+- **Seen on the test MiSTer:** the highway scene sometimes ended in about 4 seconds of full-screen orange, blue and purple flashing before the crash film. The flashing itself is the original program's search effect; it should last a fraction of a second.
+- **Cause:** a bug in the T48 core. `DA A` ignored a carry that was already set, so 169 - 100 gave 9 instead of 69. The player's program jumped the wrong way and gave up, and the PIF started the search again after its timeout. It needs a scan that stops just right (14100 on the way to 14169, 15313 to 15399), so most searches were fine.
+- **Fix:** one local change in `rtl/cpu/T48/decoder.vhd`: the high nibble is also corrected when C is set, and C stays set. MAME's 8049 follows the same rule. Star Rider uses the same player. Test: `player_search_carry`.
 
 ## Settled
 
@@ -116,4 +123,5 @@ On 2026-12-23 the user decided that unclear points are settled by best guess. Ea
 | PIF ROM version | FFPIFU03.BIN | base frame 1801 matches the video |
 | Video offset | disc frame D = lower field of picture D + 15, upper field of D + 16 | cuts in the video (B-14) |
 | Disc stop in target practice | none | the PIF only sends "go to frame and play", jumps and mute; rounds are scenes 5+4, 7+6 or 9+8 (script at 02A5), 10 to 11.5 s |
+| High score page | empty after the operator setup, plain blue background | the setup writes 0 points and `___` to every place (EE54-EE65), and the ROM holds no names; the routine that draws the page first sets palette entry 0 to 00FF, blue (F007) |
 | Phase 2 self-test | replaced | these ROMs have none; the manual with a self-test is for the later 68000 board |

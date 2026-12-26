@@ -980,8 +980,10 @@ begin
           when MSTATE5 =>
             alu_da_high_o        <= true;
 
-            if alu_da_overflow_i then
-              psw_special_data_o <= alu_carry_i;
+            -- Local change: the high nibble is also corrected when C is already set (99+69+1 = 103 must
+            -- give 69 with C=1, not 09 with C=0). The 22VP931 player's search needs it.
+            if alu_da_overflow_i or psw_carry_i = '1' then
+              psw_special_data_o <= alu_carry_i or psw_carry_i;
             else
               alu_op_o           <= ALU_NOP;
               psw_special_data_o <= '0';

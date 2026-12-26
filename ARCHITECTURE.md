@@ -260,7 +260,7 @@ So in play the player jumps about **every 4 to 6 frames**, and each jump has to 
 
 ## 7. 22VP931 interface
 
-The core runs the player's own control program (8049, `at-6-1_a.bin`) in `rtl/ldp/ldp_22vp931.sv`. The 8049 is the T48 core (`rtl/cpu/T48`, https://github.com/devsaurus/t48, commit 837bd24f). The hardware around it follows MAME's `ldvp931.cpp`. The facts below come from the disassembly (`tools/ff/dis8049.py`; addresses in brackets) and the tests.
+The core runs the player's own control program (8049, `at-6-1_a.bin`) in `rtl/ldp/ldp_22vp931.sv`. The 8049 is the T48 core (`rtl/cpu/T48`, https://github.com/devsaurus/t48, commit 837bd24f, with one fix to `DA A`: B-18). The hardware around it follows MAME's `ldvp931.cpp`. The facts below come from the disassembly (`tools/ff/dis8049.py`; addresses in brackets) and the tests.
 
 Order in every field [0DE]:
 
@@ -471,6 +471,7 @@ Limits of these tests:
 | `player_jumps`, `player_long_jumps` | real player ROM: +50, -50, +1, +199, -120, +4 all land on the exact frame |
 | `player_mute_still` | mute, unmute, still, play |
 | `player_search` | search from 875 to 2500 lands on 2500 |
+| `player_search_carry` | search from 13230 to 14169, whose last distance needs a decimal carry: lands after 8 fields |
 | `attract_mock` | attract mode with the behavioural player: 28 of 28 fields right |
 | `video_jumps_a`, `video_jumps_b` (`--slow`) | base core's decoder shows disc keyframes in jump order, whole and in order |
 | `attract_real` (`--slow`) | the same with the real player ROM: 28 of 28 fields right |

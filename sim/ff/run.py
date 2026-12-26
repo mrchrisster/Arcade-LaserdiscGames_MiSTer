@@ -45,6 +45,7 @@ TESTS = {  # name: (top, sources, plusargs, use ModelSim)
     'boot_badsum': ('cpu_boot_tb', CPU, [ROMS, '+fast', '+nvram=bad.hex', '+expect=7'], True),
     **{f'player_{n}': ('vp931_tb', LDP + [RTL / 'ff_ram.sv'], [f'+rom={LDROM}', f'+part={i}'], True)
        for i, n in ((1, 'jumps'), (4, 'long_jumps'), (2, 'mute_still'), (3, 'search'))},
+    'player_search_carry': ('vp931_tb', LDP + [RTL / 'ff_ram.sv'], [f'+rom={LDROM}', '+part=5', '-g/vp931_tb/dut/FIRST_FRAME=13357'], True),
     'attract_mock': ('cpu_boot_tb', PIF, [ROMS, '+fast', '+nvram=good.hex', '+fields=54', '+attract'], True),
 }
 SLOW = {'player_full_clock': ('vp931_tb', LDP + [RTL / 'ff_ram.sv'], [f'+rom={LDROM}', '+part=1'], True),      # 12 MHz and the 8049's divide by 3

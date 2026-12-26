@@ -60,9 +60,14 @@ module vp931_tb;
         cq.push_back(24'h000000); code(f); code(last); code(f); if (f != last + 1) begin bad = bad + 1; $display("FAIL play again: %0d %0d", last, f); end
         end
         if (part == 0 || part == 3) begin
-        cq.push_back(24'hF02500); code(f); w = field; f = 0; n = 0;
+        cq.push_back(24'hF02500); code(f); last = field; f = 0; n = 0;
         for (int k = 0; k < 90 && !(f >= 2500 && f < 2504); k = k + 1) code(f);
-        $display("  search 2500: at %0d after %0d fields", f, field - w); if (f < 2500 || f > 2503) begin bad = bad + 1; $display("FAIL search"); end
+        $display("  search 2500: at %0d after %0d fields", f, field - last); if (f < 2500 || f > 2503) begin bad = bad + 1; $display("FAIL search"); end
+        end
+        if (part == 5) begin                                  // a search whose last distance needs a decimal carry (DA A with C set): 14100 to 14169
+        cq.push_back(24'hF14169); code(f); last = field; f = 0; n = 0;
+        for (int k = 0; k < 40 && !(f >= 14169 && f < 14173); k = k + 1) code(f);
+        $display("  search 14169: at %0d after %0d fields", f, field - last); if (f < 14169 || f > 14172 || field - last > 12) begin bad = bad + 1; $display("FAIL search"); end
         end
         if (bad == 0) $display("PASS 22VP931 firmware"); else $display("FAIL %0d", bad); $finish;
     end
