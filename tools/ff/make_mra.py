@@ -18,12 +18,12 @@ WHERE = {'FFCPUU08.BIN': 0, 'FFCPUU52.BIN': 0x4000, 'SRPRU74.BIN': 0x6000, 'SRPR
 
 
 # The operator menu's questions in its order, with the value the game stores for each answer (tables at F151-F428).
-# The ROM has no default of its own: the menu takes whatever the gun points at. Slow motion is counted in ticks, 60 = 2 seconds.
+# The ROM has no default of its own: the easiest answers are preset here. The menu takes whatever the gun points at. Slow motion is counted in ticks, 60 = 2 seconds.
 MENU = [('slow motion only during active targets', {'YES': 0, 'NO': 255}, 'YES'),
         ('slow motion speed', {'.50': 2, '.66': 3, '.75': 4, '.80': 5}, '.50'),
         ('slow motion per player', {'8 SEC': 240, '6 SEC': 180, '4 SEC': 120, '2 SEC': 60, '0 SEC': 0}, '8 SEC'),
-        ('target size', {'2 X': 3, '1.5 X': 2, '1.25 X': 1, 'NORMAL': 0}, '1.5 X'),
-        ('lives', {'6': 6, '5': 5, '4': 4, '3': 3}, '5'),
+        ('target size', {'2 X': 3, '1.5 X': 2, '1.25 X': 1, 'NORMAL': 0}, '2 X'),
+        ('lives', {'6': 6, '5': 5, '4': 4, '3': 3}, '6'),
         ('coins per credit', {'1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6}, '1'),
         ('mode', {'ARCADE': 0, 'DEMO': 255}, 'ARCADE')]
 

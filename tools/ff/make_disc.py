@@ -65,7 +65,7 @@ def followers(rom):
 
 class Fields:
     """All fields of the video as JPEG at one quality, in display order: 2n = upper field of picture n, 2n+1 = lower."""
-    def __init__(self, video, q, vf='separatefields'):
+    def __init__(self, video, q, vf='setfield=tff,separatefields'):
         self.p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', video, '-an', '-vf', vf, '-c:v', 'mjpeg', '-huffman', 'default',
                                    '-pix_fmt', 'yuvj420p', '-qmin', '1', '-q:v', str(q), '-fps_mode', 'passthrough', '-f', 'mjpeg', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.buf, self.pos = b'', 0

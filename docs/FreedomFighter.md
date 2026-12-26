@@ -43,9 +43,9 @@ Target practice is short by design: one of three rounds of 10 to 12 seconds, pic
 
 - Aiming: mouse speed, swap left/right or up/down.
 - Video: "Deinterlacing" only affects HDMI: Weave shows both fields together, Bob one at a time. "Scandoubler Fx: None" gives a CRT the original 480i.
-- Video: "Zoomed Scenes" sets how far the 2x zoom of the steering scenes reaches. "Full Height" shows them whole. "Star Rider Board" stops at line 180, as on the unmodified board, and cuts the picture in two.
+- Video: "Zoomed Scenes" sets how far the 2x zoom of the steering scenes reaches. "Full Height" shows them whole, as a video of the real cabinet does. "Star Rider Board" stops at line 180, as on the unmodified board, and cuts the picture in two.
 - Audio: "Original" plays the disc at twice and the game at half its file level (BLOCKERS B-07). The film is mono on two tracks; as in the real player, the track that is on comes from both speakers.
 - Operator Menu: the game's own setup: slow motion (when, how slow, how long), target size, lives, coins, arcade or demo. Settings are saved when you open the menu.
 
-Factory settings: slow motion only while targets are up, at half speed, 8 seconds; targets 1.5 times normal size; 5 lives; 1 coin; arcade. Settings saved before 2026-12-25 hold wrong values (no slow motion, 2 lives, 2 coins). Set them once in the Operator Menu.
+Factory settings: slow motion only while targets are up, at half speed, 8 seconds; targets twice normal size; 6 lives; 1 coin; arcade. These are the easiest answers. In demo mode the game gives 127 lives, whatever number you choose. Settings saved before 2026-12-25 hold wrong values (no slow motion, 2 lives, 2 coins). Set them once in the Operator Menu.
 - Show Read-Ahead: a bar at the bottom. Green = frames loaded ahead, red = a picture came too late, yellow = the decoder was late, blue = no disc file.
