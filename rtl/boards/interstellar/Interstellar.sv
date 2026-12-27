@@ -14,6 +14,7 @@ module Interstellar
 #(
     parameter [31:0] CLK_HZ = 32'd80_000_000,
     parameter [31:0] CPU_HZ = 32'd3_072_000,     // as on Esh's Aurunmilla, 18.432 MHz / 6
+    parameter [31:0] CPU_HZ_ZANGUS = 32'd4_000_000,     // at 3.072 MHz its main loop misses every other vertical interrupt during play
     parameter [31:0] SN_HZ  = 32'd3_072_000      // the boards have one crystal; the program's notes are in tune at 3.579545 MHz
 )
 (
@@ -80,6 +81,7 @@ module Interstellar
     //--------------------------------------------------------- clocking ------
     wire       frozen = pause;
     reg        run;                               // colour tables copied
+    wire [31:0] cpu_hz = zangus ? CPU_HZ_ZANGUS : CPU_HZ;
     reg [31:0] acc, acc_sn;
     reg        ce, ce_sn;
     always @(posedge clk_sys) begin
@@ -88,8 +90,8 @@ module Interstellar
         else if (!frozen && run) begin
             if (acc_sn + SN_HZ >= CLK_HZ) begin acc_sn <= acc_sn + SN_HZ - CLK_HZ; ce_sn <= 1'b1; end
             else acc_sn <= acc_sn + SN_HZ;
-            if (acc + CPU_HZ >= CLK_HZ) begin acc <= acc + CPU_HZ - CLK_HZ; ce <= 1'b1; end
-            else acc <= acc + CPU_HZ;
+            if (acc + cpu_hz >= CLK_HZ) begin acc <= acc + cpu_hz - CLK_HZ; ce <= 1'b1; end
+            else acc <= acc + cpu_hz;
         end
     end
 
@@ -111,7 +113,7 @@ module Interstellar
         d_wq <= d_io & ~z80d_o.wr_n;  d_rq <= d_io & ~z80d_o.rd_n;
     end
 
-    // One ROM port and one small RAM port, shared by turns of 4 clocks: a CPU has 26 clocks to a cycle.
+    // One ROM port and one small RAM port, shared by turns of 4 clocks: a CPU has 26 clocks to a cycle (Zangus 20).
     reg  [1:0] tn, tc;                            // whose turn, clock in the turn
     reg  [7:0] m_rom, s_rom, d_rom, s_ram, d_ram;
     always @(posedge clk_sys) begin

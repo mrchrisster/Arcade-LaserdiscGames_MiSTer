@@ -38,6 +38,9 @@ here was read from the programs of the archive.org set `istellar2`. GAME-ID 0x12
   1800-1812 are settings and checksums in ROM.
 - **The disc CPU decides the hits on film objects.** The tables list, for disc pictures in BCD, the boxes of the targets on the film; the main CPU
   sends the shots and the ship over the latch and reads back flags. So the film must be exact to the picture.
+- **Its CPUs run at 4 MHz in the core, Interstellar's at 3.072 MHz.** The main loop waits for the vertical interrupt (1B9E). In a PC model of the
+  programs it misses every other one during play at 3.072 MHz (half speed, slow controls), up to 29% in places at 3.58 MHz, almost none at
+  4 MHz. Interstellar serves every interrupt at 3.072 MHz. The real clock is still not known.
 - Before each pass of its main loop it sets port 2 to 1 and reads 2000, 4000 ... E000 without using the values. The core ignores this.
 - It switches the disc's two sound channels with LD-V1000 commands F4 and FC, so the attract mode is silent with Demo Sounds off.
 - The 24K of tables lie in the graphics ROM (image 18000, graphics ROM A000), read through its second port: no memory was added.
@@ -61,7 +64,7 @@ own targets score (the score rose, but not checked for them alone), the red and 
 
 ## Open
 
-- **Clocks.** The boards have one crystal; its frequency is not noted anywhere. The CPUs and the sound chips run at 3.072 MHz as on Esh. The
+- **Clocks.** The boards have one crystal; its frequency is not noted anywhere. The CPUs (Zangus: see above) and the sound chips run at 3.072 MHz as on Esh. The
   sound program's note table is exactly in tune (A = 440 Hz) at 3.579545 MHz, so effects may be about two thirds of a semitone low.
 - **Picture width.** The tile picture is as wide as on Esh (80% of the line, film on both sides). Not compared with a cabinet.
 - The best score is not saved.

@@ -43,7 +43,7 @@ module interstellar_tb;
 `endif
     end
     wire signed [15:0] snd;
-    Interstellar #(.CLK_HZ(HZ), .CPU_HZ(HZ == 80_000_000 ? 3_072_000 : HZ / 2), .SN_HZ(HZ == 80_000_000 ? 3_072_000 : HZ / 2)) dut (.reset(reset), .clk_sys(clk), .in0(in0), .cab(cab), .dsw(dsw), .sound_l(snd), .sound_r(),
+    Interstellar #(.CLK_HZ(HZ), .CPU_HZ(HZ == 80_000_000 ? 3_072_000 : HZ / 2), .CPU_HZ_ZANGUS(HZ == 80_000_000 ? 4_000_000 : HZ / 2), .SN_HZ(HZ == 80_000_000 ? 3_072_000 : HZ / 2)) dut (.reset(reset), .clk_sys(clk), .in0(in0), .cab(cab), .dsw(dsw), .sound_l(snd), .sound_r(),
         .rom_addr(ra), .rom_data(rq), .gfx_addr(ga), .gfx_data(gq), .zangus(zangus), .tbl_addr(ta), .tbl_data(tq), .pause(1'b0), .disc_hold(1'b0), .post_seek_frames(4'd0), .disc_2997(1'b1), .disc_leader(17'd0),
         .ld_search_cmd_o(), .ld_play_end_o(), .ld_frame_o(), .ld_playing_o(), .ovl_hraw(16'd600), .ovl_vpos(16'd0), .ovl_vnext(16'd0),
         .ovl_rgb(), .ovl_opaque(), .dbg_led(), .z80m_i(mi), .z80m_o(mo), .z80d_i(di), .z80d_o(d_o), .z80s_i(si), .z80s_o(so),
