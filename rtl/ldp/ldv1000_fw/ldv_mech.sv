@@ -13,6 +13,8 @@
 //   MULTI JUMP  PPI0 PC0 rising edge loads the 8-bit down counter from PPI0 PA;
 //               PPI0 PC1 falling edge starts it: one track per 50 us until the
 //               counter reaches 0 (counter 0 => 256 tracks).  Counter on PPI0 PB.
+//               A real slider needs far longer, and the disc turns on meanwhile: every
+//               MJ_SPIRAL tracks jumped gain one track outward (see docs/ldv1000_multi_jump.md).
 //   SCAN        PPI1 PB3 low: slider moves at 66 (PB4=1) or 133 (PB4=0)
 //               tracks per field (MAME's integer 2000/30 and 4000/30), dir PB5.
 //   field       field_tick = start of field (MAME vblank).  VSYNC flag for 4
@@ -61,6 +63,7 @@ module ldv_mech
     parameter  [0:0] VSYNC_GATE  = 1'b0,      // 1: no field timing (VSYNC / fetch / VBI) unless the spindle
                                               // runs -- a stopped disc has no video (park cycle 21 ms vs
                                               // 16.6 ms playing, interface manual fig. 6).  0 = MAME.
+    parameter  [5:0] MJ_SPIRAL   = 6'd42,     // tracks jumped per revolution gained, about 0.8 ms a track; 0 = none
     parameter  [9:0] SEEK_FAST   = 10'd133    // fast-scan tracks/field (PB4=0).  MAME 4000/30 per vsync = 133;
                                               // a full-disc search then takes ~7 s, manual says max ~3 s
 )
@@ -174,6 +177,7 @@ module ldv_mech
     reg        follow_pending;
     reg  [1:0] mj_settle;
     reg [31:0] mj_cnt;
+    reg  [5:0] mj_spiral;          // tracks jumped since the last gained revolution
     reg [31:0] scan_acc;
 
     // ---- VBI latch ----
@@ -198,6 +202,7 @@ module ldv_mech
     reg        fetch_now;
     reg        adv_now;
     reg        mj_step;
+    reg        mj_gain;
     reg        scan_step;
     reg signed [3:0] delta;
     reg signed [18:0] nt;
@@ -206,11 +211,13 @@ module ldv_mech
         fetch_now = run && fpos_run && (fpos == FETCH_AT);
         adv_now   = fetch_now && fieldnum;
         mj_step   = run && mj_active && (mj_cnt == MJ_CLKS - 32'd1);
+        mj_gain   = mj_step && (MJ_SPIRAL != 6'd0) && (mj_spiral == MJ_SPIRAL - 6'd1);
         scan_step = run && scanning && (scan_acc + {22'd0, scan_spd} >= FIELD_CLKS);
         delta = 4'sd0;
         if (adv_now)                 delta = delta + 4'sd1;
         if (run && jump_trig)        delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
         if (mj_step)                 delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
+        if (mj_gain)                 delta = delta + 4'sd1;
         if (scan_step)               delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
         nt = $signed({2'b00, track}) + {{15{delta[3]}}, delta};
         if (nt < 19'sd1)                              nt = 19'sd1;
@@ -229,7 +236,7 @@ module ldv_mech
             track <= 17'd1; fieldnum <= 1'b0;
             fpos <= 32'd0; fpos_run <= 1'b0;
             vsync <= 1'b0; vbiready <= 1'b0;
-            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; scan_acc <= 32'd0;
+            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_spiral <= 6'd0; scan_acc <= 32'd0;
             pb1_q2 <= 1'b1; pc0_q <= 2'b11;
             trg_min <= 1'b0; trg_max <= 1'b0;
             code_kind <= 2'd2; vbi_valid <= 1'b0; vbi_kind <= 2'd0; vbi_dig <= 20'd0;
@@ -298,11 +305,12 @@ module ldv_mech
             // multi-jump
             if (preload) counter <= ppi0_pa;
             if (mj_start) begin
-                mj_active <= 1'b1; mj_cnt <= 32'd0;
+                mj_active <= 1'b1; mj_cnt <= 32'd0; mj_spiral <= 6'd0;
             end else if (mj_active) begin
                 if (mj_cnt == MJ_CLKS - 32'd1) begin
                     mj_cnt  <= 32'd0;
                     counter <= counter - 8'd1;
+                    mj_spiral <= mj_gain ? 6'd0 : mj_spiral + 6'd1;
                     if (counter == 8'd1) mj_active <= 1'b0;
                 end else
                     mj_cnt <= mj_cnt + 32'd1;

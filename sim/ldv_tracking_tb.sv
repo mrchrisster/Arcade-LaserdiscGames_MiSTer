@@ -67,7 +67,7 @@ module ldv_tracking_tb;
                 repeat(246) @(negedge clk);
             end
             verify_pc6(0); rd(16'hc001,left);
-            if(left!==0 || track!==(forward ? origin+n : origin-n))
+            if(left!==0 || track!==(forward ? origin+n : origin-n)+n/42)   // n/42: MJ_SPIRAL, the disc turns on
                 $fatal(1,"jump %d from %d landed at %d, count %d",n,origin,track,left);
         end
     endtask

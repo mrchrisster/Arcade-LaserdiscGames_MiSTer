@@ -50,8 +50,9 @@ endtask
 // one track naturally. Vary the start of an N-track outward jump relative
 // to that fetch. Model the transport at the pre-advance frame.
 task check_jump(input integer n,input integer before_fetch);
- integer delay_to_tick;
+ integer delay_to_tick,g;
  begin
+ g=n/42;   // revolutions the disc gains during the jump (ldv_mech MJ_SPIRAL)
  rst=0; pc=2; pos=1; pa=n; cycles(5); rst=1;
  count=0; first=0; reads=0; vbi_events=0;
  field_pulse(); cycles(WARMUP); pos=2;
@@ -70,17 +71,17 @@ task check_jump(input integer n,input integer before_fetch);
  end
  cycles(n*STEP+WARMUP);
  cases=cases+1;
- if(count!==1 || first!==n+1 || reads!==4 || frame!==n+3 || vbi_events!==4) begin
+ if(count!==1 || first!==n+1+g || reads!==4 || frame!==n+3+g || vbi_events!==4) begin
    errors=errors+1;
    if(errors<=4 || (n==80 && before_fetch==1105*MHZ) || (n==90 && before_fetch==555*MHZ))
-     $display("jump=%0d lead=%0d clocks expected=%0d first=%0d actions=%0d reads=%0d final=%0d",n,before_fetch,n+1,first,count,reads,frame);
+     $display("jump=%0d lead=%0d clocks expected=%0d first=%0d actions=%0d reads=%0d final=%0d",n,before_fetch,n+1+g,first,count,reads,frame);
  end
  // Accept the landing and check for a spurious follow-up seek, step or stop.
- pos=n+3;
+ pos=n+3+g;
  field_pulse(); cycles(WARMUP);
- pos=n+4;
+ pos=n+4+g;
  field_pulse(); cycles(WARMUP);
- if((first==n+1 && count!==1) || reads!==6 || frame!==n+4 || vbi_events!==6)
+ if((first==n+1+g && count!==1) || reads!==6 || frame!==n+4+g || vbi_events!==6)
    $fatal(1,"playback did not stay synchronized after jump=%0d lead=%0d",n,before_fetch);
  end
 endtask

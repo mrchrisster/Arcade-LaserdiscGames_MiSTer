@@ -52,7 +52,7 @@ def main():
         (tmp / "seq.log").write_text(r.stdout)
         L = [l[2:] for l in r.stdout.splitlines() if " ms " in l or "SEQ" in l]
         print("\n".join(L[-90:]))
-        sys.exit(0 if L and L[-1].startswith("SEQ DONE") else 1)
+        sys.exit(0 if L and L[-1].split()[:2] == ["SEQ", "DONE"] else 1)
     runs = {}
     for ack in WANT:
         with open(tmp / f"ack{ack}.log", "w") as log:
