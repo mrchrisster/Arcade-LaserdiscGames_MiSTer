@@ -34,12 +34,40 @@ Two jumps landed short and showed the end of the failure scene for a moment:
 | B7, 70 tracks | 11076 | 11147 | 11148 | 11148 |
 | B9, 90 tracks | 10823 | 10915 | 10917 | 10917 |
 
-The other jumps in the trace land inside the right scene with or without the gain.
+A second trace the same day, with the gain in place, still showed one picture of a
+failure scene: B3, 30 tracks, sent at 17026, landed at 17057; the new scene starts at
+17058. A jump under 42 tracks gained nothing. A real player also needs time to settle
+after the slider stops, whatever the distance. `MJ_SETTLE` adds this as the time of 36
+tracks (about 29 ms), so the gain is (tracks + 36) / 42, rounded down: none for up to
+5 tracks, 1 up to 47, 2 up to 89, 3 from 90.
+
+| Command | Sent at | New scene starts | Without gain | With 1 per 42 | With settling |
+|---|---|---|---|---|---|
+| B9, 90 | 10823 | 10917 | 10915 | 10917 | 10918 |
+| B7, 70 | 11076 | 11148 | 11147 | 11148 | 11149 |
+| B3, 30 | 17026 | 17058 | 17057 | 17057 | 17058 |
+| B3, 30 | 16937 | 16968 | 16969 | 16969 | 16970 |
+| B4, 40 | 6300 | 6340 | 6341 | 6341 | 6342 |
+| B8, 80 | 6532 | 6612 | 6613 | 6614 | 6615 |
+| B7, 70 | 6738 | 6808 | 6810 | 6811 | 6812 |
+| B2, 20 | 12980 | 12998 | 13002 | 13002 | 13003 |
+
+The settling time is chosen to fit this game; at least 12 tracks are needed for B3.
+When comparing with a film, mind its first picture: this one starts at disc picture 3600.
+
+The other jumps in the first trace land inside the right scene with or without the gain.
 With the real VYW-053 program in simulation the game's own command sequence
 (CD, FD, A3, C2 repeated, then B9, B7, B5, B8) gains 2, 1, 1 and 1 pictures.
 Without CD and A3 before it the program ignored B5 to B9 in that bench.
 0.8 ms is deduced from this game, not taken from Pioneer's documents. The two
 places allow one gained picture per 36 to 45 tracks.
+
+## Stopping the disc
+
+The game's stop command makes the player jump back one track every revolution. `ldv_follow` turns that into a stop of the picture.
+If the picture was one off at that moment, it used to send a search at once. A search during play lets the picture run on for the
+seek tail (three pictures), so Badlands could show 2848 to 2850 after the stop at 2847 before its jump back. Now the picture stops
+first, and an off-by-one is corrected afterwards.
 
 ## Regression checks
 

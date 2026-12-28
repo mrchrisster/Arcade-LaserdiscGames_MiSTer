@@ -24,7 +24,7 @@
    - Quartus 17.0 `SMART_RECOMPILE ON` does **not** track `$readmemh` files as synthesis dependencies! If you rebuild `fw/build_fw.py` without modifying any `.v`/`.sv` file, Quartus may skip `quartus_map` and reuse the stale ROM image.
    - **Rule:** When rebuilding firmware-only changes for hardware, either touch `rtl/rv32/rv32_subsys.sv`, run `quartus_map` explicitly, or delete `db/` before `quartus_sh --flow compile`.
 6. **Single True-Dual-Port M10K Inference on `fw_rom`:**
-   - In `rtl/rv32/rv32_subsys.sv`, both Port A (`i_hrdata <= fw_rom[i_haddr[15:2]]`) and Port B (`d_rom_q <= fw_rom[d_rom_addr]`) **must read unconditionally** (matching clock enables). Wrapping Port B in `if (d_hready)` causes Quartus 17.0 to duplicate `fw_rom` into two 64-M10K ROMs (+64 M10K waste, which would blow the 7-board M10K budget!).
+   - In `rtl/rv32/rv32_subsys.sv`, both Port A (`i_hrdata <= fw_rom[i_haddr[15:2]]`) and Port B (`d_rom_q <= fw_rom[d_rom_addr]`) **must read unconditionally** (matching clock enables). Wrapping Port B in `if (d_hready)` causes Quartus 17.0 to duplicate `fw_rom` into two 64-M10K ROMs (+64 M10K waste, which would blow the M10K budget!).
 
 ---
 
@@ -35,7 +35,7 @@
 | `clk_dec` | 81.0 MHz | `sys_pll.outclk_3` | `mpeg2video` compute | ≥ 81.0 MHz (target ≥ 86 MHz; actual ~95.4 MHz) |
 | `clk_mem` | 90.0 MHz | `sys_pll.outclk_1` | `DDRAM_CLK`, `mem_shim_burst`, `mpeg2video.mem_clk` | ≥ 90.0 MHz (actual ~103.5 MHz) |
 | `dot_clk` | 27.0 MHz | `sys_pll.outclk_0` | `mpeg2video` pixel/sync, `led_band`, `gamma_fast`, `ovl_line_cdc` read | ≥ 27.0 MHz (actual ~35.8 MHz) |
-| `CLK_CORE` | 80.0 MHz | `pll.outclk_0` | All 7 arcade boards, `hps_io`, `m2v_es_streamer`, `sd_arb`, `u_audio_fifo`, `ovl_line_cdc` write | ≥ 80.0 MHz (actual ~84.0 MHz) |
+| `CLK_CORE` | 80.0 MHz | `pll.outclk_0` | All arcade boards, `hps_io`, `m2v_es_streamer`, `sd_arb`, `u_audio_fifo`, `ovl_line_cdc` write | ≥ 80.0 MHz (actual ~84.0 MHz) |
 | `CLK_SDRAM` | 80.0 MHz | `pll.outclk_1` | Phase-steppable DL2 SDRAM (`dl2_sdram`) | ≥ 80.0 MHz |
 | `CLK_RV` | 40.0 MHz | `pll.outclk_2` | `Hazard3` RV32IMC, `fw_rom`, `tcm_ram`, `u_dcache`, `ram2_arbiter`, `DDRAM2_CLK` | ≥ 40.0 MHz (+11.4 ns slack, ~73 MHz actual) |
 
@@ -146,7 +146,7 @@ The firmware logs every mount, seek, play start/stop and unexplained frame jump 
 - **Exact NTSC Sample Timestamp:** `29.97 fps` = `frame * 147147 / 100`; `23.976 fps` = `frame * 147147 / 80` (using 64-bit integer math, zero floating point).
 - **A/V Lockstep Release:** On `vldp_search()`, firmware launches MPEG-2 DMA + preroll **first**, runs `vorbis_seek_and_prime()` (flushes `AUDIO_PCM_FIFO`, seeks, primes ≥ 3072 samples) in parallel, waits for `MPEG_STAT_PREROLL_DONE`, and only then asserts `LD_CTRL_SET_VRDY` to release `fb_seek_hold`.
 
-### G. Timing Closure Fixes (All 7 Arcade Boards Enabled)
+### G. Timing Closure Fixes (All Arcade Boards Enabled)
 - `rtl/ldp/ldv1000_fw/ldv_follow.sv`: Added 1-cycle `eval_s1` pipeline stage + 2-cycle multicycle on `ht* -> cls_r*` (evaluated once per 16.68 ms field).
 - `rtl/sound/sc02/sc02_filter.v`: Split state `3'd6` into `3'd6` (`res_r <= acc - mul_p`) + `3'd7` (saturate & write back) to break the DSP → 48-bit sub → saturate cone.
 - `Arcade-LaserdiscGames.sv`: Registered `d2_org_x` and `d2_org_y` (9600-baud LDP-1450 text origin multiply) to break a 16.5 ns path into `dl2_text`.
@@ -163,6 +163,17 @@ With Interstellar the design needed 4,196 to 4,201 LABs; the chip has 4,191. Wha
 - **Super Don Quix-ote's score table** (`sdq_hiscore.sv`) in MLAB memory instead of 960 registers.
 - `OPTIMIZATION_TECHNIQUE BALANCED` instead of `SPEED` saves about 300 ALMs more. An `AREA` assignment on single instances had no effect.
 
+### I. Picture Timing Follows MiSTer.ini (Dec 2026)
+- "Video Timing" starts as Auto: `CRT 480i` if `MiSTer.ini` describes a CRT, else `HDMI 480p`. `rtl/video/vid_timing_pick.sv` decides, from the
+  `cfg` word MiSTer sends. That word arrives after the core has started; until then the picture is 480i, so that a 15 kHz CRT never gets 31 kHz.
+- `sys/hps_io.sv` is changed for this (`vga_scaler`, `ini_ok`, `ini_csync`, `ini_ypbpr`, `ini_sog`). Carry the outputs over when updating `sys`.
+- Menu bits that change their meaning get a new place, and the module moves saved settings there. See `docs/crt_picture_settings.md`.
+
+### J. LD-V1000 Jumps Take Time (Dec 2026)
+- The model steps one track every 50 us, far faster than a real slider. `ldv_mech.sv` adds the pictures the disc gains meanwhile:
+  (tracks + 36) / 42, rounded down. Without it Super Don Quix-ote shows the last picture of a wrong scene after some jumps.
+- Check a landing only against a film with the disc's own picture numbers. See `docs/ldv1000_multi_jump.md` and `docs/disc_captures.md`.
+
 ---
 
 ## 5. Verification & Build Commands
@@ -175,6 +186,9 @@ With Interstellar the design needed 4,196 to 4,201 LABs; the chip has 4,191. Wha
 | M3 RV32IMC + `ram2` + Daphne `mpegscan` Seek Sim | `C:\Python314\python.exe -u sim\run_m3_sim.py` |
 | M4 Tremor Real-Time Stereo Ogg Vorbis & Seek Sim | `C:\Python314\python.exe -u sim\run_m4_sim.py` |
 | M5 POSIX `.tar` + Daphne `.txt` Multi-Segment Sim | `C:\Python314\python.exe -u sim\run_m5_sim.py` |
+| LD-V1000 jumps and tracking (Icarus) | `python sim/run_ldv_skip_sim.py --full` |
+| LD-V1000 with the player's real program (ModelSim) | `python sim/run_ldv_f2_sim.py` |
+| Picture timing choice (Icarus) | `sh sim/run_vid_timing_pick_sim.sh` |
 | Quartus 17.0 Two-Corner Gate + Compressed `.rbf` | `C:\Python314\python.exe -u sim\check_quartus_gate.py` |
 | Full Clean Release Build & Zip (`releases/`) | `C:\Python314\python.exe -u build_release.py` |
 

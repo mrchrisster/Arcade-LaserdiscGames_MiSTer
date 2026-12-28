@@ -14,6 +14,8 @@
 // step once per revolution, the track does.  (29.97: frame = track - lead-in.)
 //   PLAY   t0 - t2 == 1 (one track per frame)        -> transport 1x PLAY at h0
 //   STILL  t0 - t2 == 0, spread <= 1                 -> transport STOP at min(h0,h1)
+//                                                       (a SEARCH out of PLAY would let the
+//                                                       picture run on for the seek tail)
 //   MOVE   anything else (multi-jump, scan, settle)  -> follow h0 with a SEARCH,
 //                                                       at most every COOLDOWN fields
 // Only while video is NOT squelched and all three samples are program frames.
@@ -221,7 +223,9 @@ module ldv_follow
                                 end
                             end
                             C_STILL: begin
-                                if (seek_ok && t_frame != hmin_r) begin
+                                if (t_mode == M_PLAY && !diff_gt_tol_r) begin   // stop at once; an off-by-one is corrected next field
+                                    cmd_action <= 1'b1; cmd_op <= OP_STOP;
+                                end else if (seek_ok && t_frame != hmin_r) begin
                                     cmd_action <= 1'b1; cmd_op <= OP_SEARCH; cmd_arg <= hmin_r;
                                     st <= S_LAND; land_tgt <= hmin_r;
                                     land_cnt <= LAND_TIMEOUT;

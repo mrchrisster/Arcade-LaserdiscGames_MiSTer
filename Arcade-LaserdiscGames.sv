@@ -202,15 +202,13 @@ wire  [7:0] prog_qb;
 // tile+sprite overlay genlocked onto the disc picture, so the band would only
 // duplicate it and steal rows from the game's own display.
 wire band_off = status[20] | cliff_board | is_dl2 | is_sdq | mach3_board | is_gpw | is_astron | is_singe | is_rblast | is_badl | is_esh | is_istel;
-// Video Timing (menu entry status[55:54], see rtl/video/vid_timing_pick.sv):
+// Video Timing (menu entry status[58:57], see rtl/video/vid_timing_pick.sv):
 //   2'd0 = HDMI 480p (59.94 Hz progressive, 27 MHz)
 //   2'd1 = CRT 480i  (15.734 kHz interlaced fields w/ N64 half-line, pixrep)
 //   2'd2 = CRT 240p  (15.734 kHz progressive 240p60 scanlines, pixrep)
-//   2'd3 = Film 24Hz (23.976024 Hz exact 875x1287 progressive film raster)
 wire [1:0] vid_timing_sel;
 wire       crt_480i_mode  = (vid_timing_sel == 2'd1);
 wire       crt_240p_mode  = (vid_timing_sel == 2'd2);
-wire       film_24p_mode  = (vid_timing_sel == 2'd3);
 wire       crt_15k_mode   = crt_480i_mode | crt_240p_mode;
 wire       crt_mode       = crt_240p_mode;
 wire       flip           = status[11];   // 180 deg rotation for an inverted monitor, not a mirror
@@ -231,7 +229,7 @@ localparam CONF_STR = {
 	"H4O[42],Autosave Scores,On,Off;",
 	"-;",
 	"P1,Video;",
-	"P1O[55:54],Video Timing,CRT 480i,HDMI 480p,CRT 240p,Film 24Hz;",
+	"P1O[58:57],Video Timing,Auto,HDMI 480p,CRT 480i,CRT 240p;",
 	"H5P1O[49:46],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[53:50],CRT V offset,0,+1,+2,+3,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[45:43],CRT scale,100%,98%,97%,95%,93%,92%,90%,88%;",
@@ -264,6 +262,7 @@ localparam CONF_STR = {
 };
 
 wire        forced_scandoubler, vga_scaler;
+wire        ini_ok, ini_csync, ini_ypbpr, ini_sog;   // MiSTer.ini, for Video Timing "Auto"
 wire [63:0] status_new;
 wire        status_migrate;
 wire  [1:0] buttons;
@@ -339,6 +338,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 
 	.forced_scandoubler(forced_scandoubler),
 	.vga_scaler(vga_scaler),
+	.ini_ok(ini_ok), .ini_csync(ini_csync), .ini_ypbpr(ini_ypbpr), .ini_sog(ini_sog),
 
 	.buttons(buttons),
 	.status(status),
@@ -385,6 +385,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 vid_timing_pick vid_timing_pick
 (
 	.clk(CLK_CORE), .status(status),
+	.ini_ok(ini_ok), .composite_sync(ini_csync), .ypbpr(ini_ypbpr), .vga_sog(ini_sog),
 	.forced_scandoubler(forced_scandoubler), .vga_scaler(vga_scaler), .direct_video(direct_video),
 	.timing(vid_timing_sel), .status_new(status_new), .migrate(status_migrate)
 );
@@ -2458,11 +2459,10 @@ vidfeed_cdc u_vidfeed_cdc (
 );
 
 // ---- Runtime Modeline Sequencer (clk_dec_81 domain) ----
-// Supports all 4 OSD Video Timing modes:
+// The three picture timings:
 //   0: HDMI 480p (720x480p @ 59.94 Hz, 858x525 @ 27 MHz)
 //   1: CRT 480i  (720x480i @ 59.94 Hz, 15.734 kHz interlaced fields w/ halfline=429, pixrep)
 //   2: CRT 240p  (720x240p @ 60.05 Hz, 15.734 kHz progressive 262-line scanlines, pixrep)
-//   3: Film 24Hz (720x480p @ 23.976024 Hz exact, 875x1287 @ 27 MHz)
 localparam [3:0] REG_WR_HOR      = 4'h1;
 localparam [3:0] REG_WR_HOR_SYNC = 4'h2;
 localparam [3:0] REG_WR_VER      = 4'h3;
@@ -2520,7 +2520,6 @@ end
 
 wire       ml_il    = (vt_prev == 2'd1);
 wire       ml_p240  = (vt_prev == 2'd2);
-wire       ml_film  = (vt_prev == 2'd3);
 wire       ml_15k   = ml_il | ml_p240;
 wire [10:0] ml_trick = { ml_il ? 1'b0 : 1'b1, // [10] deinterlace=0 on 480i fields, 1 on progressive
                          5'b00000,            // [9:5] repeat_frame = 0
@@ -2536,8 +2535,7 @@ always @* begin
     case (seq_step)
         3'd0: begin
             ml_addr = REG_WR_HOR;
-            ml_data = ml_film ? {4'b0, 12'd720, 4'b0, 12'd874}
-                              : {4'b0, 12'd720, 4'b0, 12'd857};
+            ml_data = {4'b0, 12'd720, 4'b0, 12'd857};
         end
         3'd1: begin
             ml_addr = REG_WR_HOR_SYNC;
@@ -2547,7 +2545,6 @@ always @* begin
             ml_addr = REG_WR_VER;
             ml_data = ml_p240 ? {4'b0, 12'd240, 4'b0, 12'd261}
                     : ml_il   ? {4'b0, 12'd480, 4'b0, 12'd261}
-                    : ml_film ? {4'b0, 12'd480, 4'b0, 12'd1286}
                               : {4'b0, 12'd480, 4'b0, 12'd524};
         end
         3'd3: begin

@@ -36,7 +36,7 @@
 **4. Play.** Go to **Arcade → _Laserdisc Games** and pick a game. **Select** inserts a coin, **Start** begins.
 
 > [!CAUTION]
-> **On a Mac**, don't drag the folders onto the card and choose *Replace*: Finder would delete what is already in them. Unpack the zip, then run this in Terminal (use your file and card names); it merges the folders: `ditto ~/Downloads/LaserdiscGames_20261224c /Volumes/MiSTer_Data`
+> **On a Mac**, don't drag the folders onto the card and choose *Replace*: Finder would delete what is already in them. Unpack the zip, then run this in Terminal (use your file and card names); it merges the folders: `ditto ~/Downloads/LaserdiscGames_20261227c /Volumes/MiSTer_Data`
 
 ### Later
 
@@ -44,7 +44,7 @@
 - **Update:** unpack the new zip over the old files and run the script again. Your games and high scores are kept.
 - **Goal To Go and the light gun games** (Mad Dog McCree and others): also copy their `.mra` from the zip's **Launchers in progress** folder to `_Arcade` before step 3. The light gun games are described under [Singe games](#singe-games-american-laser-games).
 - **A game is skipped or a file is missing:** see [If the script skips a game](#if-the-script-skips-a-game) and [Missing files](#missing-files).
-- **Picture:** the core starts in `CRT 480i`, for a 15 kHz CRT; HDMI screens show it too. For HDMI only, `HDMI 480p` on the OSD Video page (**Video Timing**, then "Save settings") gives a steadier picture. With `forced_scandoubler=1` or `vga_scaler=1` in `MiSTer.ini`, `CRT 480i` is replaced by 480p by itself.
+- **Picture:** **Video Timing** on the OSD Video page is `Auto`. If a CRT is set up in `MiSTer.ini` (`composite_sync=1`, `ypbpr`, `vga_sog=1` or `direct_video=1`), the core starts in `CRT 480i`, otherwise in `HDMI 480p`. With `forced_scandoubler=1` or `vga_scaler=1` it is `HDMI 480p`. If your 15 kHz CRT shows no stable picture, choose `CRT 480i` there and then "Save settings".
 - **A game started from the main Arcade list has no picture:** start it from **_Laserdisc Games** instead.
 
 ### What the script does for you
@@ -411,15 +411,16 @@ This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (
   - Integer **Tremor** (`libvorbisidec` + `libogg`) feeding a 4096-word 44.1 kHz stereo hardware PCM ring buffer mixed with the arcade board audio
   - Uncompressed POSIX `.tar` (`ustar`) + Daphne `.txt` multi-file framefile parser
   - Hardware `m2v_es_streamer` DMA with Sequence Header replay (`hdr_ram`)
-- **All 11 Arcade Boards Enabled**: Dragon's Lair / Space Ace / Thayer's Quest, Cliff Hanger / Goal To Go (TMS9928A overlay), Super Don Quix-ote, Dragon's Lair II (8088 + SDRAM + LDP-1450 text overlay), M.A.C.H. 3 / Cobra Command / Us vs Them, GP World (sprite ROM arbitrated onto `ram2`), Astron Belt, Road Blaster (two 6502, two AY-3-8910, LDP-1000), Badlands (6809, SN76489, LD-V1000), Esh's Aurunmilla (Z80, battery RAM, LD-V1000), and Interstellar (three Z80, two SN76489, LD-V1000).
+- **All 11 Arcade Boards Enabled**: Dragon's Lair / Space Ace / Thayer's Quest, Cliff Hanger / Goal To Go (TMS9928A overlay), Super Don Quix-ote, Dragon's Lair II (8088 + SDRAM + LDP-1450 text overlay), M.A.C.H. 3 / Cobra Command / Us vs Them, GP World (sprite ROM arbitrated onto `ram2`), Astron Belt, Road Blaster (two 6502, two AY-3-8910, LDP-1000), Badlands (6809, SN76489, LD-V1000), Esh's Aurunmilla (Z80, battery RAM, LD-V1000), Interstellar / Zangus (three Z80, two SN76489, LD-V1000). Galaxy Ranger uses Astron Belt's boards, Bega's Battle Road Blaster's.
 - **CRT H offset / CRT V offset** (Video page, `CRT 480i` and `CRT 240p` only): move the picture, as in other arcade cores. + is right and down; down ends at +3.
 - **CRT scale** (same page, same modes): shrinks film and game graphics together, 100% to 88%, so that a TV set up for consoles does not cut off the edges. The launcher remembers all three with "Save settings".
-- **OSD Video Timing**: `CRT 480i` (15.734 kHz interlaced, the default), `HDMI 480p` (59.94 Hz), `CRT 240p` (15.734 kHz progressive), and `Film 24Hz` (23.976 Hz exact).
-- LaserDisc is simulated, but not fully accurate.
+- **OSD Video Timing**: `Auto` (the default: `CRT 480i` for a CRT set up in `MiSTer.ini`, else `HDMI 480p`), `HDMI 480p` (59.94 Hz), `CRT 480i` (15.734 kHz interlaced) and `CRT 240p` (15.734 kHz progressive).
+- **Disc player:** with `ldv1000.zip` the Pioneer LD-V1000's own program runs on a model of its mechanics, including the time a long jump takes ([details](docs/ldv1000_multi_jump.md)). The other players are simulated without their own program. Not everything is fully accurate.
+- **Films made from raw disc captures:** [how it is done](docs/disc_captures.md).
 
 ### Building from Source
 
-Run `python build_release.py` to rebuild the RV32IMC firmware (`fw/build_fw.py` -> `rtl/rv32/fw_rom.hex`), compile the full 7-board Quartus 17.0 project, verify the two-corner (`100C` / `-40C`) TimeQuest Fmax gate (`sim/check_quartus_gate.py`), and generate the compressed `.rbf` and release zip under `releases/`.
+Run `python build_release.py` to rebuild the RV32IMC firmware (`fw/build_fw.py` -> `rtl/rv32/fw_rom.hex`), compile the Quartus 17.0 project with all boards, verify the two-corner (`100C` / `-40C`) TimeQuest Fmax gate (`sim/check_quartus_gate.py`), and generate the compressed `.rbf` and release zip under `releases/`.
 
 ---
 
@@ -440,4 +441,5 @@ Do not request ROM files in issues or discussions.
 - Hazard3 RV32IMC soft-core: Luke Wren (Apache-2.0 license, see `rtl/rv32/hazard3/LICENSE`)
 - Tremor (`libvorbisidec`) & `libogg`: Xiph.Org Foundation (BSD license, see `fw/tremor/COPYING`, `fw/ogg/COPYING`)
 - GP World race sound samples: [Hypseus Singe](https://github.com/DirtBagXon/hypseus-singe) by DirtBagXon (GPL-3.0, see `releases/gpworld/NOTICE.txt`)
+- Raw laserdisc captures used for development and testing: ArcadeHacker
 - Original arcade games © Cinematronics and the other respective rights holders

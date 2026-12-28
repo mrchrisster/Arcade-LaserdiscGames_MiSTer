@@ -14,7 +14,8 @@
 //               PPI0 PC1 falling edge starts it: one track per 50 us until the
 //               counter reaches 0 (counter 0 => 256 tracks).  Counter on PPI0 PB.
 //               A real slider needs far longer, and the disc turns on meanwhile: every
-//               MJ_SPIRAL tracks jumped gain one track outward (see docs/ldv1000_multi_jump.md).
+//               MJ_SPIRAL tracks jumped gain one track outward, and settling counts
+//               like MJ_SETTLE tracks more (see docs/ldv1000_multi_jump.md).
 //   SCAN        PPI1 PB3 low: slider moves at 66 (PB4=1) or 133 (PB4=0)
 //               tracks per field (MAME's integer 2000/30 and 4000/30), dir PB5.
 //   field       field_tick = start of field (MAME vblank).  VSYNC flag for 4
@@ -64,6 +65,7 @@ module ldv_mech
                                               // runs -- a stopped disc has no video (park cycle 21 ms vs
                                               // 16.6 ms playing, interface manual fig. 6).  0 = MAME.
     parameter  [5:0] MJ_SPIRAL   = 6'd42,     // tracks jumped per revolution gained, about 0.8 ms a track; 0 = none
+    parameter  [5:0] MJ_SETTLE   = 6'd36,     // settling after a jump, in tracks' time (about 29 ms); under MJ_SPIRAL
     parameter  [9:0] SEEK_FAST   = 10'd133    // fast-scan tracks/field (PB4=0).  MAME 4000/30 per vsync = 133;
                                               // a full-disc search then takes ~7 s, manual says max ~3 s
 )
@@ -305,7 +307,7 @@ module ldv_mech
             // multi-jump
             if (preload) counter <= ppi0_pa;
             if (mj_start) begin
-                mj_active <= 1'b1; mj_cnt <= 32'd0; mj_spiral <= 6'd0;
+                mj_active <= 1'b1; mj_cnt <= 32'd0; mj_spiral <= MJ_SETTLE;
             end else if (mj_active) begin
                 if (mj_cnt == MJ_CLKS - 32'd1) begin
                     mj_cnt  <= 32'd0;

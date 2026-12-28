@@ -17,13 +17,16 @@ overlay together) and `sim/run_crt_offset_sim.sh`. They also found that every ov
 
 ## Which picture the core starts with
 
-`rtl/video/vid_timing_pick.sv`. Menu entry "Video Timing", status bits 55:54: 0 CRT 480i (default), 1 HDMI 480p, 2 CRT 240p, 3 Film 24Hz.
+`rtl/video/vid_timing_pick.sv`. Menu entry "Video Timing", status bits 58:57: 0 Auto (default), 1 HDMI 480p, 2 CRT 480i, 3 CRT 240p.
 
-- Cores up to 20261224b used bits 22:21 with HDMI 480p as 0. A saved CRT 480i, CRT 240p or Film 24Hz keeps working; for the last two
-  the core asks MiSTer to move the setting to the new bits. A saved HDMI 480p looks the same as "never changed" and becomes CRT 480i:
-  choose it once more and save.
-- A setting saved by the new core is not understood by an older core, which then starts in HDMI 480p.
-- With `forced_scandoubler=1`, or `vga_scaler=1` without `direct_video=1`, CRT 480i runs as 480p. The menu still says CRT 480i.
-- `sys/hps_io.sv` has one extra output for this, `vga_scaler`. Keep it when updating `sys`.
+- **Auto** goes by `MiSTer.ini`, as in the MiSTer DVD core: CRT 480i with `composite_sync`, `ypbpr` or `vga_sog` (without `vga_scaler`
+  and `forced_scandoubler`) or with `direct_video`; HDMI 480p otherwise. Until these settings have arrived it is CRT 480i.
+- Not recognised: a 15 kHz CRT on separate syncs with none of these lines. It needs CRT 480i chosen and saved.
+- An entry other than Auto is used as chosen, whatever `MiSTer.ini` says.
+- Settings saved by older cores are used, and the core asks MiSTer to move them to the new bits. 20261224c to 20261227b had bits
+  55:54 with CRT 480i as 0, cores before that bits 22:21 with HDMI 480p as 0. Those defaults look like "never changed" and become Auto.
+- Film 24Hz was removed on 2026-12-27: no CRT shows it and many HDMI screens refuse it. A saved Film 24Hz becomes Auto.
+- A setting saved by the new core is not understood by an older core.
+- `sys/hps_io.sv` has extra outputs for this: `vga_scaler`, `ini_ok`, `ini_csync`, `ini_ypbpr`, `ini_sog`. Keep them when updating `sys`.
 
 Test: `sim/run_vid_timing_pick_sim.sh`.

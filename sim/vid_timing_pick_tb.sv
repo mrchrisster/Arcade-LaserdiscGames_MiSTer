@@ -9,11 +9,12 @@ module vid_timing_pick_tb;
 	assign bus[35] = 0; assign bus[34] = en; assign bus[33] = strobe; assign bus[31:16] = din;
 	wire [15:0] dout = bus[15:0];
 	wire [35:0] ext; assign ext[32] = 0;   // not connected in the core, reads as 0
-	wire [127:0] status; wire fsd, vgs, dv, mig; wire [63:0] snew; wire [1:0] timing;
+	wire [127:0] status; wire fsd, vgs, dv, mig, iok, ics, iyp, isg; wire [63:0] snew; wire [1:0] timing;
 	hps_io #(.CONF_STR("T;;"), .VDNUM(1)) io (.clk_sys(clk), .HPS_BUS(bus), .EXT_BUS(ext), .status(status), .status_in({64'd0, snew}), .status_set(mig),
-		.forced_scandoubler(fsd), .vga_scaler(vgs), .direct_video(dv), .status_menumask(16'd0), .ioctl_wait(1'b0), .ioctl_upload_req(1'b0),
+		.forced_scandoubler(fsd), .vga_scaler(vgs), .direct_video(dv), .ini_ok(iok), .ini_csync(ics), .ini_ypbpr(iyp), .ini_sog(isg), .status_menumask(16'd0), .ioctl_wait(1'b0), .ioctl_upload_req(1'b0),
 		.info_req(1'b0), .new_vmode(1'b0), .video_rotated(1'b0));
 	vid_timing_pick #(.ASK_BITS(8)) dut (.clk(clk), .status(status[63:0]), .forced_scandoubler(fsd), .vga_scaler(vgs), .direct_video(dv),
+		.ini_ok(iok), .composite_sync(ics), .ypbpr(iyp), .vga_sog(isg),
 		.timing(timing), .status_new(snew), .migrate(mig));
 	integer errors = 0, checks = 0, asks = 0;
 	always @(posedge clk) if (mig) asks = asks + 1;
@@ -35,36 +36,39 @@ module vid_timing_pick_tb;
 		repeat (4) @(posedge clk); checks = checks + 1;
 		if (timing !== t || status !== s) begin errors = errors + 1; $display("ERROR %0s: timing %0d want %0d, status %h want %h", what, timing, t, status, s); end end endtask
 
-	function [127:0] oldv(input [1:0] v, input [63:0] o); oldv = {64'd0, o & ~64'h00C0_0000_0060_0000} | ({126'd0, v} << 21); endfunction
-	function [127:0] newv(input [1:0] v, input [63:0] o); newv = {64'd0, o & ~64'h00C0_0000_0060_0000} | ({126'd0, v} << 54); endfunction
-	integer v, k; reg [63:0] o;
+	localparam [63:0] PLACES = 64'h06C0_0000_0060_0000;   // oldest [22:21], older [55:54], new [58:57]
+	function [127:0] val(input [1:0] a, input [1:0] b, input [1:0] c, input [63:0] o);
+		val = {64'd0, o & ~PLACES} | ({126'd0, a} << 21) | ({126'd0, b} << 54) | ({126'd0, c} << 57); endfunction
+	function [1:0] tim(input [1:0] v, input crt); tim = v == 0 ? {1'b0, crt} : v - 2'd1; endfunction
+	// what an older choice is in the new menu (0 Auto, 1 480p, 2 480i, 3 240p); b, the later place, counts if it says something
+	function [1:0] place(input [1:0] a, input [1:0] b);
+		case ({b, a}) 4'b00_01: place = 2; 4'b00_10: place = 3; 4'b01_00, 4'b01_01, 4'b01_10, 4'b01_11: place = 1;
+			4'b10_00, 4'b10_01, 4'b10_10, 4'b10_11: place = 3; default: place = 0; endcase endfunction
+	integer v, k, c, a, b; reg [63:0] o; reg crt; reg [1:0] p;
 	initial begin
-		repeat (5) @(posedge clk); ini(0); send(0); want(1, 0, "nothing saved");
+		// before MiSTer.ini has arrived: never 31 kHz by itself
+		repeat (5) @(posedge clk); send(0); want(1, 0, "before the ini, settings there");
+		ini(0); want(0, 0, "nothing saved, HDMI"); ini(1 << 3); want(1, 0, "nothing saved, CRT");
 		for (k = 0; k < 40; k = k + 1) begin
-			o = k == 0 ? 64'd0 : {$random, $random}; o[0] = 0;
-			for (v = 0; v < 4; v = v + 1) begin
-				// saved by this core
-				asks = 0; send(newv(v, o)); want(v == 0 ? 1 : v == 1 ? 0 : v, newv(v, o), "new setting");
-				repeat (600) @(posedge clk); poll; want(v == 0 ? 1 : v == 1 ? 0 : v, newv(v, o), "new setting later");
-				if (asks) begin errors = errors + 1; $display("ERROR asked without need"); end
-				// saved by an older core, reset first held as MiSTer does
-				send(oldv(v, o) | 1); repeat (600) @(posedge clk);
+			o = k == 0 ? 64'd0 : {$random, $random}; o[0] = 0; crt = k[0]; ini(crt ? 1 << 5 : 0);
+			for (v = 0; v < 4; v = v + 1) begin      // saved by this core
+				asks = 0; send(val(0, 0, v, o)); want(tim(v, crt), val(0, 0, v, o), "new setting");
+				repeat (600) @(posedge clk); poll; want(tim(v, crt), val(0, 0, v, o), "new setting later");
+				if (asks) begin errors = errors + 1; $display("ERROR asked without need"); end end
+			for (a = 0; a < 4; a = a + 1) for (b = 0; b < 4; b = b + 1) if (a + b > 0) begin   // older cores, reset first held as MiSTer does
+				p = place(a, b); asks = 0; send(val(a, b, 0, o) | 1); repeat (600) @(posedge clk);
 				if (asks) begin errors = errors + 1; $display("ERROR asked during reset"); end
-				want(v < 2 ? 1 : v, oldv(v, o) | 1, "old setting in reset");
-				send(oldv(v, o)); want(v < 2 ? 1 : v, oldv(v, o), "old setting");
-				repeat (600) @(posedge clk); poll;
-				want(v < 2 ? 1 : v, v < 2 ? oldv(v, o) : newv(v, o), "old setting moved");
-				if (v >= 2 && !asks) begin errors = errors + 1; $display("ERROR never asked"); end
-				// afterwards the menu can choose 480i and 480p again
-				if (v >= 2) begin asks = 0; send(newv(0, o)); want(1, newv(0, o), "then 480i"); send(newv(1, o)); want(0, newv(1, o), "then 480p"); end
-			end
+				want(tim(p, crt), val(a, b, 0, o) | 1, "old setting in reset");
+				send(val(a, b, 0, o)); want(tim(p, crt), val(a, b, 0, o), "old setting");
+				repeat (600) @(posedge clk); poll; want(tim(p, crt), val(0, 0, p, o), "old setting moved");
+				if (!asks) begin errors = errors + 1; $display("ERROR never asked"); end
+				asks = 0; for (c = 0; c < 4; c = c + 1) begin send(val(0, 0, c, o)); want(tim(c, crt), val(0, 0, c, o), "then the menu"); end end
 		end
-		// MiSTer.ini: bit 2 vga_scaler, 4 forced_scandoubler, 10 direct_video
-		for (k = 0; k < 8; k = k + 1) begin
-			ini((k[0] << 2) | (k[1] << 4) | (k[2] << 10));
-			for (v = 0; v < 4; v = v + 1) begin
-				send(newv(v, 0)); want(v > 1 ? v : (v == 1 || k[1] || (k[0] && !k[2])) ? 0 : 1, newv(v, 0), "ini"); end
-		end
+		// MiSTer.ini: bit 2 vga_scaler, 3 composite_sync, 4 forced_scandoubler, 5 ypbpr, 9 vga_sog, 10 direct_video
+		for (k = 0; k < 64; k = k + 1) begin
+			ini((k[0] << 2) | (k[1] << 3) | (k[2] << 4) | (k[3] << 5) | (k[4] << 9) | (k[5] << 10));
+			crt = k[5] || ((k[1] || k[3] || k[4]) && !k[0] && !k[2]);
+			for (v = 0; v < 4; v = v + 1) begin send(val(0, 0, v, 0)); want(tim(v, crt), val(0, 0, v, 0), "ini"); end end
 		$display("%0d checks, %0d errors: %0s", checks, errors, errors ? "FAIL" : "PASS"); $finish;
 	end
 endmodule

@@ -52,7 +52,7 @@ endtask
 task check_jump(input integer n,input integer before_fetch);
  integer delay_to_tick,g;
  begin
- g=n/42;   // revolutions the disc gains during the jump (ldv_mech MJ_SPIRAL)
+ g=(n+36)/42;   // revolutions the disc gains during the jump (ldv_mech MJ_SPIRAL, MJ_SETTLE)
  rst=0; pc=2; pos=1; pa=n; cycles(5); rst=1;
  count=0; first=0; reads=0; vbi_events=0;
  field_pulse(); cycles(WARMUP); pos=2;

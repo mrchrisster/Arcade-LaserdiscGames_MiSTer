@@ -109,6 +109,8 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 	output      [1:0] buttons,
 	output            forced_scandoubler,
 	output            vga_scaler,
+	output reg        ini_ok = 0,                      // MiSTer.ini bits (cfg) have arrived
+	output            ini_csync, ini_ypbpr, ini_sog,   // composite_sync, ypbpr, vga_sog
 	output            direct_video,
 	input             video_rotated,
 
@@ -197,9 +199,10 @@ assign HPS_BUS[15:0] = EXT_BUS[32] ? EXT_BUS[15:0] : fp_enable ? fp_dout : io_do
 reg [15:0] cfg;
 assign buttons = cfg[1:0];
 assign vga_scaler = cfg[2];   // also handled in sys_top
-//cfg[3] - csync handled in sys_top
+assign ini_csync = cfg[3];    // csync handled in sys_top
 assign forced_scandoubler = cfg[4];
-//cfg[5] - ypbpr handled in sys_top
+assign ini_ypbpr = cfg[5];    // ypbpr handled in sys_top
+assign ini_sog = cfg[9];      // sog handled in sys_top
 assign direct_video = cfg[10];
 
 reg [3:0] sdn;
@@ -349,7 +352,7 @@ always@(posedge clk_sys) begin : uio_block
 
 			casex(cmd)
 				// buttons and switches
-				'h01: cfg <= io_din;
+				'h01: begin cfg <= io_din; ini_ok <= 1; end
 				'h02: if(byte_cnt==1) joystick_0[15:0] <= io_din; else joystick_0[31:16] <= io_din;
 				'h03: if(byte_cnt==1) joystick_1[15:0] <= io_din; else joystick_1[31:16] <= io_din;
 				'h10: if(byte_cnt==1) joystick_2[15:0] <= io_din; else joystick_2[31:16] <= io_din;
