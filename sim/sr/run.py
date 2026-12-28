@@ -20,6 +20,11 @@ TESTS = {
     'sound_link': ('sr_sound_link_tb', [FF / f'{f}.sv' for f in ('ff_sound', 'ptm6840', 'fifo2812', 'pia6821', 'ff_ram')] + [ROOT / 'rtl/cpu/MC6809/mc6809is.v'], [ROMS]),
     'boot': ('sr_boards_tb', BOARDS, [ROMS, '+quick', '+fields=200', '+from=20', '+every=20']),
 }
+LD = ROOT / 'rtl/boards/laserdisc'
+T48 = [ROOT / 'rtl/cpu/T48' / f'{f}.vhd' for f in '''t48_pack-p t48_tb_pack-p alu_pack-p cond_branch_pack-p decoder_pack-p dmem_ctrl_pack-p
+    pmem_ctrl_pack-p alu bus_mux clock_ctrl cond_branch db_bus int decoder dmem_ctrl p1 p2 pmem_ctrl psw timer t48_core'''.split()]
+# the same bench for both games' shared boards, ld_boards
+TESTS['ld_boot'] = ('sr_boards_tb', [f for f in BOARDS if f.name not in ('sr_boards.sv', 'sr_pif.sv')] + [LD / 'ld_boards.sv', LD / 'ld_pif.sv', ROOT / 'rtl/ldp/ldp_22vp931.sv'], TESTS['boot'][2])
 
 
 def tar_files():
@@ -42,7 +47,10 @@ def run(name):
     call = lambda *c: subprocess.run([str(x) for x in c], cwd=d, capture_output=True, text=True, timeout=5400)
     t = time.time()
     call(MSIM / 'vlib', 'work')
-    r = call(MSIM / 'vlog', '-sv', '-quiet', SIM / f'{top}.sv', *src)
+    ld = name.startswith('ld_')
+    if ld:
+        call(MSIM / 'vcom', '-2008', '-quiet', *T48)
+    r = call(MSIM / 'vlog', '-sv', '-quiet', *(['+define+MERGED'] if ld else []), SIM / f'{top}.sv', *src)
     if not r.returncode:
         r = call(MSIM / 'vsim', '-c', '-quiet', top, *args, '-do', 'run -all; quit -f')
     text = [l.lstrip('# ') for l in (r.stdout + r.stderr).split('\n')]

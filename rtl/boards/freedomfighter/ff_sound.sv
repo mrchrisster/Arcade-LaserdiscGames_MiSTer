@@ -10,16 +10,20 @@
 //============================================================================
 module ff_sound
 #(
-    parameter bit STAR_RIDER = 1'b0         // only U11 fitted; the rear speakers have their own level
+    parameter bit EXT_ROM = 1'b0            // U8, U9 and U10 are outside, on rom_addr
 )
 (
     input  logic        clk,
     input  logic        reset,
+    input  logic        star_rider,         // the rear speakers have their own level
     input  logic        ce_e, ce_q, ce_a,
 
     input  logic        dl_we,              // MRA offsets 0C000-1BFFF: U8, U9, U10, U11
     input  logic [18:0] dl_addr,
     input  logic  [7:0] dl_data,
+
+    output logic [15:0] rom_addr,           // EXT_ROM: {U8/U9/U10, A13:0}, data within 300 ns
+    input  logic  [7:0] rom_data,
 
     input  logic  [7:0] cmd,
     input  logic        strobe,
@@ -66,12 +70,13 @@ module ff_sound
     logic [7:0] rom_q [0:2];
     logic [7:0] u11_q, ram_q;
     wire [18:0] dl_o = dl_addr - 19'h0C000;
+    assign rom_addr = bus_a;
     genvar i;
     generate
-        if (STAR_RIDER) begin : u11_only
-            assign rom_q[0] = 8'hFF;
-            assign rom_q[1] = 8'hFF;
-            assign rom_q[2] = 8'hFF;
+        if (EXT_ROM) begin : u11_only
+            assign rom_q[0] = rom_data;
+            assign rom_q[1] = rom_data;
+            assign rom_q[2] = rom_data;
         end else begin : all_roms
             for (i = 0; i < 3; i = i + 1) begin : rom
                 ff_ram #(.AW(14)) u8_u9_u10
@@ -222,12 +227,12 @@ module ff_sound
     always_ff @(posedge clk) begin
         g1    <= gain(att1);
         g2    <= gain(att2);
-        g1r   <= STAR_RIDER ? gain(att1r) : g1;
-        g2r   <= STAR_RIDER ? gain(att2r) : g2;
+        g1r   <= gain(star_rider ? att1r : att1);
+        g2r   <= gain(star_rider ? att2r : att2);
         m1    <= 9'(g1) + 9'(g1r);
         m2    <= 9'(g2) + 9'(g2r);
-        raw_r <= $signed({~dac1[7], dac1[6:0]}) * $signed({1'b0, STAR_RIDER ? m1[8:1] : g1});
-        raw_l <= $signed({~dac2[7], dac2[6:0]}) * $signed({1'b0, STAR_RIDER ? m2[8:1] : g2});
+        raw_r <= $signed({~dac1[7], dac1[6:0]}) * $signed({1'b0, m1[8:1]});
+        raw_l <= $signed({~dac2[7], dac2[6:0]}) * $signed({1'b0, m2[8:1]});
     end
 
     // The amplifier is coupled through capacitors: a DAC that rests at 0 is silence, not full negative level, which would

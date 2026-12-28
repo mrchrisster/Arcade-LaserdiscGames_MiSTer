@@ -196,6 +196,7 @@ architecture rtl of t48_decoder is
   signal assert_psen_s     : boolean;
 
   -- branch taken handshake
+  signal da_carry_q         : std_logic;    -- local change, see MN_DA
   signal branch_taken_s,
          branch_taken_q        : boolean;
   signal pm_inc_pc_s           : boolean;
@@ -499,6 +500,7 @@ begin
   decode: process (alu_carry_i,
                    psw_aux_carry_i,
                    alu_da_overflow_i,
+                   da_carry_q,
                    clk_mstate_i,
                    clk_second_cycle_i,
                    cnd_take_branch_i,
@@ -981,9 +983,10 @@ begin
             alu_da_high_o        <= true;
 
             -- Local change: the high nibble is also corrected when C is already set (99+69+1 = 103 must
-            -- give 69 with C=1, not 09 with C=0). The 22VP931 player's search needs it.
-            if alu_da_overflow_i or psw_carry_i = '1' then
-              psw_special_data_o <= alu_carry_i or psw_carry_i;
+            -- give 69 with C=1, not 09 with C=0) or when adding 0x06 in step 2 gave a carry (99+61 = FA
+            -- must give 60 with C=1, not 00 with C=0). The 22VP931 player's search needs both.
+            if alu_da_overflow_i or psw_carry_i = '1' or da_carry_q = '1' then
+              psw_special_data_o <= '1';
             else
               alu_op_o           <= ALU_NOP;
               psw_special_data_o <= '0';
@@ -2088,6 +2091,7 @@ begin
   begin
     if res_i = res_active_c then
       branch_taken_q <= false;
+      da_carry_q     <= '0';
       f1_q           <= '0';
       mb_q           <= '0';
       t0_dir_q       <= '0';
@@ -2106,6 +2110,15 @@ begin
       end if;
 
       if en_clk_i then
+
+        -- carry of step 2 in DA A
+        if clk_mstate_i = MSTATE4 then
+          if psw_aux_carry_i = '1' or alu_da_overflow_i then
+            da_carry_q <= alu_carry_i;
+          else
+            da_carry_q <= '0';
+          end if;
+        end if;
 
         -- branch taken flag
         if branch_taken_s then

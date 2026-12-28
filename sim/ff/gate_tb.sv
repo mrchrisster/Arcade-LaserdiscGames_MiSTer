@@ -7,7 +7,13 @@ module gate_tb;
     logic dl_we = 0; logic [18:0] dl_addr = 0; logic [7:0] dl_data = 0, rd = 0; logic nvwe = 0; logic [9:0] nva = 0; logic [3:0] nvd = 0;
     wire [17:0] ra; wire [16:0] frame; wire [15:0] nf; wire [2:0] unmute; wire df, da, fs, ls, ce_pix, ce2, hs, vs, hb, vb, moving; wire [8:0] line; wire [9:0] px; wire [7:0] py;
     logic [23:0] disc = 0; wire [23:0] rgb; wire [15:0] l, r; wire [7:0] led; wire [3:0] nvq; wire nvw;
-    ff_boards `ifndef GATE #(.FAST(1)) `endif dut (.clk, .reset, .zoom_b4(1'b0), .dl_we, .dl_addr, .dl_data, .rom_addr(ra), .rom_data(rd), .sw_coin(8'd0), .sw_x(8'hF0), .sw_y(8'hF0),
+`ifdef MERGED
+    wire [18:0] ra19, pga, pfa, sna; logic [7:0] pgd = 0, pfd = 0, snd = 0; assign ra = ra19[17:0];
+    ld_boards #(.FAST(1)) dut (.star_rider(1'b0), .prg_addr(pga), .prg_data(pgd), .pif_addr(pfa), .pif_data(pfd), .snd_addr(sna), .snd_rom(snd), .rom_addr(ra19),
+`else
+    ff_boards `ifndef GATE #(.FAST(1)) `endif dut (.rom_addr(ra),
+`endif
+        .clk, .reset, .zoom_b4(1'b0), .dl_we, .dl_addr, .dl_data, .rom_data(rd), .sw_coin(8'd0), .sw_x(8'hF0), .sw_y(8'hF0),
         .mem_protect(1'b0), .wd_enable(1'b0), .led, .nv_addr(nva), .nv_we(nvwe), .nv_din(nvd), .nv_q(nvq), .nv_written(nvw), .frame, .next_frame(nf), .line_start(ls), .line, .moving, .unmute,
         .disc_field(df), .disc_active(da), .field_start(fs), .disc_px(px), .disc_py(py), .disc_rgb(disc), .ce_pix, .ce_pix2(ce2), .rgb, .hsync(hs), .vsync(vs), .hblank(hb), .vblank(vb),
         .snd_left(l), .snd_right(r));
@@ -17,6 +23,9 @@ module gate_tb;
     wire zoom = ~dut.vgg.exp_off;      // on from power-up until the main program switches it off
 `endif
     logic [7:0] img [0:'h7FFFF]; logic [3:0] nv [0:1023]; integer n, i, f, log, fields = 0, limit = 45, text = 0, nvws = 0; string s; logic [31:0] h = 0; logic vbq = 1;
+`ifdef MERGED
+    always @(posedge clk) begin pgd <= img[pga - 'h40001]; pfd <= img[pfa - 'h44002 + 'h8000]; snd <= img[sna - 'h48003 + 'hC000]; end
+`endif
     always @(posedge clk) begin
         rd <= img['h20000 + ra]; disc <= da ? {8'd0, 8'(px >> 3), 8'd0} : 24'd0; vbq <= vb;
         if (nvw === 1) nvws = nvws + 1;

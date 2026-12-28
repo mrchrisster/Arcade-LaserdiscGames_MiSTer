@@ -12,7 +12,7 @@
 // to 60 frames a second, and Star Rider passes up to 120. It then looks only 20
 // frames ahead, because the speed is never quite steady. Skipping costs time (the
 // card reads ahead for nothing: 32 ms per frame instead of 22), so three more rules:
-// at normal speed it loads up to DEEP frames ahead; a frame that is due before it
+// at normal speed it loads up to deep frames ahead; a frame that is due before it
 // could arrive is left out; and for a missing frame its loaded neighbour is shown.
 //
 // At the end of every field the next one is started from that forecast. Line 14,
@@ -20,12 +20,12 @@
 //============================================================================
 module ff_disc_stream
 #(
-    parameter int CLK_HZ = 80_000_000,
-    parameter int DEEP   = 62               // frames loaded ahead at normal speed, up to 1900
+    parameter int CLK_HZ = 80_000_000
 )
 (
     input  logic        clk,
     input  logic        reset,
+    input  logic [10:0] deep,               // frames loaded ahead at normal speed, up to 1900; constant
 
     // card, through hps_io with 16-bit data and 512-byte blocks
     input  logic        img_mounted,
@@ -77,7 +77,7 @@ module ff_disc_stream
         if (img_mounted) begin
             // slots = size / 98304; one is the header
             mounted <= (img_size[40:15] >= 26'd6);
-            frames  <= third({1'b0, img_size[31:15]});
+            frames  <= third(img_size[32:15]);                      // up to 65535 slots, 6 GB
         end
     function automatic logic [15:0] third(input logic [17:0] n);        // n / 3 - 1
         logic [35:0] p;
@@ -118,7 +118,7 @@ module ff_disc_stream
     wire         in_file = mounted && (p < frames) && (p != 16'd0);
     wire         a_hit   = tqa[21] && (tqa[20:16] == p[15:11]);
     wire         fc_hit  = tqa[21] && (tqa[20:16] == fc[15:11]);
-    wire         more    = (depth < (fast ? 11'd20 : 11'(DEEP))) && !single;
+    wire         more    = (depth < (fast ? 11'd20 : deep)) && !single;
     wire   [5:0] shown   = (depth > 11'd63) ? 6'd63 : depth[5:0];
     wire  [15:0] lead    = p - fc;                          // the frame being loaded is still to come
 

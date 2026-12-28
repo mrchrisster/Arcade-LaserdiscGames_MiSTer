@@ -1,6 +1,6 @@
 # Star Rider (Williams, 1984)
 
-Core `StarRider.sv`, revision StarRider. It uses the Freedom Fighter boards (`rtl/boards/freedomfighter`, see ARCHITECTURE.md) with `STAR_RIDER` / `EXT_ROM` set, and its own parts in `rtl/boards/starrider`.
+Core `StarRider.sv`, revision StarRider. It uses the Freedom Fighter boards (`rtl/boards/freedomfighter`, see ARCHITECTURE.md) with `star_rider` / `EXT_ROM` set, and its own parts in `rtl/boards/starrider`.
 Sources: the schematics and manual in `schematics/` and `manuals/`, and the program ROMs. No address or connection comes from an emulator.
 
 ## What differs from Freedom Fighter

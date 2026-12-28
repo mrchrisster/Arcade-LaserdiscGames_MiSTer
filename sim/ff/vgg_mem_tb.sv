@@ -10,7 +10,7 @@ module vgg_mem_tb;
     wire [7:0] mq; wire halt_n; wire [17:0] ra; logic [7:0] rd; logic [7:0] vv = 0; logic [5:0] vh = 0; wire [23:0] vq;
     logic [7:0] rom [0:'h3FFFF], u74 [0:511], u10 [0:1023], u11 [0:1023], ref_m [0:'hFFFF];
     always @(posedge clk) rd <= rom[ra];
-    ff_vgg_mem dut (.clk, .reset, .ce_e, .ce_q, .dl_we, .dl_addr, .dl_data, .bus_a(a), .bus_do(d), .bus_rnw(rnw), .bus_stb(stb), .page,
+    ff_vgg_mem dut (.clk, .star_rider(1'b0), .reset, .ce_e, .ce_q, .dl_we, .dl_addr, .dl_data, .bus_a(a), .bus_do(d), .bus_rnw(rnw), .bus_stb(stb), .page,
         .sel_blit(a[15:3] == 13'h1977), .ipage, .xlate, .mem_q(mq), .halt_n, .rom_addr(ra), .rom_data(rd), .vid_v(vv), .vid_h(vh), .vid_q(vq));
 
     task cycle(input [15:0] ad, input wr, input [7:0] dd, output [7:0] q);

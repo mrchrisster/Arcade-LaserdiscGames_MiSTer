@@ -12,7 +12,7 @@ module stream_tb;
     logic busy = 0, rdy = 0; wire [7:0] bc; wire [28:0] da; logic [63:0] dq = 0; wire dr, dw; wire [63:0] dd;
     logic [10:0] sp = 0; logic [7:0] ph = 0; integer fast = 0, sum, k;
     logic [15:0] fc = 0; logic [16:0] frame = 0; wire [23:0] rgb; wire signed [15:0] l, r; wire mnt, miss, late; wire [5:0] ahead;
-    ff_disc_stream dut (.clk, .reset, .img_mounted(im), .img_size(isz), .sd_lba(lba), .sd_rd(rd), .sd_ack(ack), .sd_buff_addr(ba), .sd_buff_dout(bd), .sd_buff_wr(bw),
+    ff_disc_stream dut (.clk, .deep(11'd62), .reset, .img_mounted(im), .img_size(isz), .sd_lba(lba), .sd_rd(rd), .sd_ack(ack), .sd_buff_addr(ba), .sd_buff_dout(bd), .sd_buff_wr(bw),
         .ddr_busy(busy), .ddr_burst(bc), .ddr_addr(da), .ddr_dout(dq), .ddr_ready(rdy), .ddr_rd(dr), .ddr_din(dd), .ddr_we(dw),
         .forecast(fc), .step(sp), .phase(ph), .frame, .field, .line_start(ls), .line, .active(act), .px, .py, .rgb, .snd_l(l), .snd_r(r), .mounted(mnt), .ahead, .miss, .late);
 

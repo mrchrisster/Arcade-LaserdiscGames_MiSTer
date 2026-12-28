@@ -533,3 +533,28 @@ Limits of these tests:
 **Third build on a MiSTer (2026-12-24, `FreedomFighter_20261224c`, seed 7).** The zoom covers the full height; the steering scenes are whole in the screenshots. All clocks meet timing, worst slack 0.102 ns. `vgg_timing`, `disc_video`, `reset_again` and `emu` pass again; `boards_play` and `boards_real` last ran before this change.
 
 Verilator is not installed, so its lint has not been run.
+
+## 12. Both games in one core (`LaserdiscArcade.sv`)
+
+Star Rider and Freedom Fighter share the CPU, VGG, sound and PIF boards, so one bitstream holds both. `rtl/boards/laserdisc`:
+
+| Module | Contents |
+|---|---|
+| `ld_boards` | the boards of both games; `star_rider` selects. Each game keeps its own player (PR-8210A or 22VP931); the other one is held in reset |
+| `ld_pif` | both PIF boards around one 6809 |
+| `ld_rom` | one ROM store for whichever game is loaded: 37 banks of 2048 x 40, four readers in turn |
+
+- **Which game:** a byte written to ROM address 0 selects Star Rider; a byte other than FF in 1C000-1C7FF, the 22VP931's program, selects Freedom Fighter. The files of the separate cores work unchanged.
+- **ROM store:** Star Rider as in `sr_rom`. Freedom Fighter: image ROMs at 00000, CPU U8 at 40001, PIF U3 at 44002, sound U8-U10 at 48003. A ROM must start at a multiple of five.
+- **Menu:** lines for one game only are hidden in the other. A status bit keeps the meaning it had in each separate core.
+
+**Results (2026-12-26, seed 1).** 19,264 ALMs (46%), 532 of 553 M10K, 56 DSP; no inferred latches; all clocks meet timing, worst slack 0.108 ns. Seeds 2 and 3 also pass, the seed of the Freedom Fighter project misses by 0.09 ns on the HDMI clock.
+`sim/ff/compare.py` compares each game's own boards with `ld_boards`: `boards_menu`, `boards_attract`, `boards_play`, `reset_again` and Star Rider's `boot` give identical logs, pictures and sound.
+`ld_rom`: 480,000 reads through four ports at once, 0 wrong, also after one game is loaded over the other.
+`ld_emu_1`, `_2`, `_3` (the whole top level, each game loaded over the other, controls, save file, video): 163,600 checks, 0 wrong.
+On a MiSTer both games start from their existing files and play: level choice and target practice in Freedom Fighter, a race with steering in Star Rider.
+
+## 13. Firefox (`Firefox.sv`)
+
+A core of its own, revision Firefox; boards, memory maps, checks and best guesses are in [docs/Firefox.md](docs/Firefox.md). It shares the player (`ldp_22vp931`), `ff_disc_stream`, `ff_field_decoder`, `ff_disc_sync` and `ff_tar` with Freedom Fighter, unchanged.
+Size: 16,756 ALMs (40%), 443 M10K (80%), 51 DSP blocks (46%).

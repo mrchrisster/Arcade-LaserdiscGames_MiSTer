@@ -110,7 +110,18 @@ On 2026-12-23 the user decided that unclear points are settled by best guess. Ea
 
 - **Seen on the test MiSTer:** the highway scene sometimes ended in about 4 seconds of full-screen orange, blue and purple flashing before the crash film. The flashing itself is the original program's search effect; it should last a fraction of a second.
 - **Cause:** a bug in the T48 core. `DA A` ignored a carry that was already set, so 169 - 100 gave 9 instead of 69. The player's program jumped the wrong way and gave up, and the PIF started the search again after its timeout. It needs a scan that stops just right (14100 on the way to 14169, 15313 to 15399), so most searches were fine.
-- **Fix:** one local change in `rtl/cpu/T48/decoder.vhd`: the high nibble is also corrected when C is set, and C stays set. MAME's 8049 follows the same rule. Star Rider uses the same player. Test: `player_search_carry`.
+- **Fix:** one local change in `rtl/cpu/T48/decoder.vhd`: the high nibble is also corrected when C is set, and C stays set. MAME's 8049 follows the same rule. Star Rider is not affected: its PR-8210-A is a model without a T48. Test: `player_search_carry`.
+
+### B-19 A second fault in the same instruction (fixed 2026-12-27)
+
+- **Seen on the test MiSTer:** in Firefox a search from frame 11,885 to 19,141 hung near frame 13,000 for several seconds and slipped 67 frames to and fro. The player's program in ModelSim does the same (`sim/fx/run.py search`).
+- **Cause:** B-18 repaired only half of `DA A`. When adding 06 to the low digit gives a carry (99 + 61 = FAh, + 06 = 100h), the T48 core lost that carry: 00 with C = 0 instead of 60 with C = 1. 12 of the 1024 combinations of value, C and AC were still wrong.
+- **Fix:** `rtl/cpu/T48/decoder.vhd` keeps the carry of the first step for the second. Test: `sim/ff/run.py t48_da`, all 1024 combinations. Freedom Fighter uses the same player; Star Rider has no T48.
+- **Freedom Fighter on the test MiSTer:** `FreedomFighter_20261227a` = commit 2fb7cbf plus this one file, seed 2, all clocks meet timing (worst slack 0.078 ns; seeds 1, 3-8 and 11 miss on the HDMI clock by 0.03 to 0.48 ns). Two games of about two minutes by script: picture right, no search hung. The film reader changing between frames 3313 and 3996 for half a second is the same in the version before the fix.
+
+### Firefox (FX-01 to FX-10)
+
+- Best guesses for the Firefox boards are listed at the end of [docs/Firefox.md](docs/Firefox.md). None of them stops the core.
 
 ## Settled
 

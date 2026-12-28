@@ -5,7 +5,7 @@ module sound_tb;
     logic clk = 0, reset = 1; always #41.667 clk = ~clk;                       // 12 MHz: 6 clks per E cycle
     logic [2:0] ph = 0; always @(posedge clk) ph <= ph == 5 ? 3'd0 : ph + 3'd1;
     logic dl_we = 0; logic [18:0] dl_addr = 0; logic [7:0] dl_data = 0, cmd = 8'hFF; logic strobe = 1; wire ack; wire signed [15:0] l, r;
-    ff_sound dut (.clk, .reset, .ce_e(ph == 0), .ce_a(ph == 2), .ce_q(ph == 4), .dl_we, .dl_addr, .dl_data, .cmd, .strobe, .ack, .left(l), .right(r));
+    ff_sound dut (.clk, .star_rider(1'b0), .rom_addr(), .rom_data(8'hFF), .reset, .ce_e(ph == 0), .ce_a(ph == 2), .ce_q(ph == 4), .dl_we, .dl_addr, .dl_data, .cmd, .strobe, .ack, .left(l), .right(r));
     logic [7:0] rom [0:'hFFFF]; logic [127:0] list; integer f, i, n, ncmd, gap = 100, over = 0, under = 0, a, w; string dir; logic [1:0] pq = 0; logic run = 0; logic [1:0] live = 0, armed = 0;
     always @(posedge clk) begin
         if (dut.wr && dut.sel_io && dut.io == 4'hF) begin $fdisplay(f, "1 %02x", dut.bus_do); if (!dut.ready1) over = over + 1; end

@@ -14,11 +14,20 @@ module boards_tb;
     wire [17:0] ra; wire [16:0] frame; wire [2:0] unmute; wire df, da, fs, ce_pix, hs, vs, hb, vb, moving; wire [9:0] px; wire [7:0] py;
     logic [23:0] disc = 0; wire [23:0] rgb; wire signed [15:0] l, r; wire [7:0] led; wire [3:0] nvq; wire nvw;
     assign sw_x = {1'b1, ~trig, gx}; assign sw_y = {2'b11, gy};
-    ff_boards #(.FAST(1)) dut (.clk, .reset, .zoom_b4(1'b0), .dl_we, .dl_addr, .dl_data, .rom_addr(ra), .rom_data(rd), .sw_coin(coin), .sw_x, .sw_y, .mem_protect(1'b0),
+`ifdef MERGED                                                           // the same bench for ld_boards, whose ROMs are all outside
+    wire [18:0] ra19, pga, pfa, sna; logic [7:0] pgd = 0, pfd = 0, snd = 0; assign ra = ra19[17:0];
+    ld_boards #(.FAST(1)) dut (.star_rider(1'b0), .prg_addr(pga), .prg_data(pgd), .pif_addr(pfa), .pif_data(pfd), .snd_addr(sna), .snd_rom(snd), .rom_addr(ra19),
+`else
+    ff_boards #(.FAST(1)) dut (.rom_addr(ra),
+`endif
+        .clk, .reset, .zoom_b4(1'b0), .dl_we, .dl_addr, .dl_data, .rom_data(rd), .sw_coin(coin), .sw_x, .sw_y, .mem_protect(1'b0),
         .wd_enable(1'b0), .led, .nv_addr(10'd0), .nv_we(1'b0), .nv_din(4'd0), .nv_q(nvq), .nv_written(nvw), .frame, .moving, .unmute, .disc_field(df),
         .disc_active(da), .field_start(fs), .disc_px(px), .disc_py(py), .disc_rgb(disc), .ce_pix, .rgb, .hsync(hs), .vsync(vs), .hblank(hb), .vblank(vb), .snd_left(l), .snd_right(r));
 
     logic [7:0] img [0:'h7FFFF], pic [0:518399]; logic have = 0; integer pf, n, i, f, o = 0, au, log; string dir, disc_dir, s;
+`ifdef MERGED
+    always @(posedge clk) begin pgd <= img[pga - 'h40001]; pfd <= img[pfa - 'h44002 + 'h8000]; snd <= img[sna - 'h48003 + 'hC000]; end
+`endif
     always @(posedge clk) rd <= img['h20000 + ra];
     always @(posedge clk) disc <= !da ? 24'd0 : have ? {pic[(py * 720 + px) * 3], pic[(py * 720 + px) * 3 + 1], pic[(py * 720 + px) * 3 + 2]} : {8'd0, 8'(px >> 3), 8'd0};
 

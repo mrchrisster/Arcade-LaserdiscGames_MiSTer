@@ -22,7 +22,9 @@ LDP = [ROOT / 'rtl/ldp/ldp_22vp931.sv']
 T48 = [ROOT / 'rtl/cpu/T48' / f'{f}.vhd' for f in '''t48_pack-p t48_tb_pack-p alu_pack-p cond_branch_pack-p decoder_pack-p dmem_ctrl_pack-p
     pmem_ctrl_pack-p alu bus_mux clock_ctrl cond_branch db_bus int decoder dmem_ctrl p1 p2 pmem_ctrl psw timer t48_core'''.split()]
 LDROM = (ROOT / 'roms/at-6-1_a.bin').as_posix()
-BOARDS = LDP + PIF[:-1] + SND[:3] + [RTL / f'ff_{f}.sv' for f in ('boards', 'clocks', 'disc_sync', 'expander', 'vgg', 'vgg_mem', 'vgg_timing')]
+BOARDS = LDP + PIF[:-1] + SND[:3] + [RTL / f'ff_{f}.sv' for f in ('boards', 'clocks', 'disc_sync', 'expander', 'vgg', 'vgg_mem', 'vgg_timing')] + [ROOT / 'rtl/boards/starrider/sr_biphase.sv']
+LD = ROOT / 'rtl/boards/laserdisc'
+MERGED = [f for f in BOARDS if f.name not in ('ff_boards.sv', 'ff_pif.sv')] + [LD / 'ld_boards.sv', LD / 'ld_pif.sv', ROOT / 'rtl/boards/starrider/sr_ahead.sv', ROOT / 'rtl/ldp/ldp_pr8210a.sv']
 STREAM = [RTL / f'ff_{f}.sv' for f in ('disc_sync', 'ram', 'field_decoder', 'disc_stream')]
 FFD = f'+ffd={(BUILD / "test.ffd").as_posix()}'       # tools/ff/make_disc.py ... --frames 1800 1900
 VIDEO = ROOT / 'Freedom Fighter/ffr.m2v'
@@ -46,6 +48,7 @@ TESTS = {  # name: (top, sources, plusargs, use ModelSim)
     **{f'player_{n}': ('vp931_tb', LDP + [RTL / 'ff_ram.sv'], [f'+rom={LDROM}', f'+part={i}'], True)
        for i, n in ((1, 'jumps'), (4, 'long_jumps'), (2, 'mute_still'), (3, 'search'))},
     'player_search_carry': ('vp931_tb', LDP + [RTL / 'ff_ram.sv'], [f'+rom={LDROM}', '+part=5', '-g/vp931_tb/dut/FIRST_FRAME=13357'], True),
+    't48_da': ('t48_da_tb', LDP + [RTL / 'ff_ram.sv'], [], True),
     'attract_mock': ('cpu_boot_tb', PIF, [ROMS, '+fast', '+nvram=good.hex', '+fields=54', '+attract'], True),
 }
 SLOW = {'player_full_clock': ('vp931_tb', LDP + [RTL / 'ff_ram.sv'], [f'+rom={LDROM}', '+part=1'], True),      # 12 MHz and the 8049's divide by 3
@@ -70,6 +73,15 @@ SLOW = {'player_full_clock': ('vp931_tb', LDP + [RTL / 'ff_ram.sv'], [f'+rom={LD
         'long_attract': ('cpu_boot_tb', PIF, [ROMS, '+fast', '+nvram=good.hex', '+quick', '+fields=150'], True),
         'long_play': ('cpu_boot_tb', PIF, [ROMS, '+fast', '+nvram=good.hex', '+quick', '+fields=210', '+play=50'], True),
         'boot_delay': ('cpu_boot_tb', CPU, [ROMS, '+limit=2350000', '+delay'], True)}
+
+# the same benches for both games' shared boards, ld_boards; compare.py checks that field for field nothing changed
+SLOW |= {f'ld_{n}': (SLOW[n][0], MERGED, *SLOW[n][2:]) for n in ('boards_menu', 'boards_attract', 'reset_again', 'boards_real', 'boards_play')}
+
+SR = ROOT / 'rtl/boards/starrider'
+TESTS['ld_rom'] = ('ld_rom_tb', [LD / 'ld_rom.sv'], [], True)
+for n in '123':      # three parts to run side by side
+    SLOW[f'ld_emu_{n}'] = ('emu_ld_tb', MERGED + [RTL / f'ff_{f}.sv' for f in ('field_decoder', 'disc_stream', 'gun', 'tar')] + [SR / 'sr_controls.sv', SR / 'sr_status.sv', LD / 'ld_rom.sv', SIM / 'emu_stubs.sv',
+                  ROOT / 'LaserdiscArcade.sv'], ['+ff=ff.bin', '+sr=sr.bin', f'+part={n}', '+progress'], True)
 
 
 def nvram(d):
@@ -105,12 +117,12 @@ def run(name):
         d = BUILD / f'{name}_{int(time.time())}'
     d.mkdir(parents=True)
     nvram(d)
-    call = lambda *c: subprocess.run([str(x) for x in c], cwd=d, capture_output=True, text=True, timeout=5400)
+    call = lambda *c: subprocess.run([str(x) for x in c], cwd=d, capture_output=True, text=True, timeout=6 * 3600 if name.startswith('ld_emu') else 5400)
     if name in ('clocks', 'vgg_timing'):
         (d / 'u114.hex').write_text('\n'.join(f'{x:02x}' for x in (ROOT / 'roms/starrider/extracted/SRPRU114.BIN').read_bytes()))
         call(sys.executable, NET / 'netlist.py', 'verilog', ROOT / 'docs/netlist/vgg3.net', d / 'vgg3.v', 'HSYNC_DISK_n', 'VERT_SYNC_n')
     t = time.time()
-    if name in ('boards_attract', 'boards_play') and not DISC.exists() and VIDEO.exists():
+    if name.endswith(('boards_attract', 'boards_play')) and not DISC.exists() and VIDEO.exists():
         call(sys.executable, SIM / 'disc_fields.py', VIDEO, '1801', '1960', DISC)
         call(sys.executable, SIM / 'disc_fields.py', VIDEO, '3440', '3520', DISC)
     files = [SIM / f'{top}.sv', *(src if top != 'video_jump_tb' else [])]
@@ -126,8 +138,13 @@ def run(name):
                 return name, False, time.time() - t, [l for l in r.stdout.split('\n') if 'Error' in l][:5]
         defs = (['+define+WITH_PIF'] if PIF[-1] in src else []) + (['+define+WITH_LD'] if PIF[-1] in src and LDP[0] in src else [])
         defs += ['+define+FULL'] if name == 'player_full_clock' else []
-        if name in ('emu', 'reset_again'):
+        defs += ['+define+MERGED'] if name.startswith('ld_') else []
+        if name in ('emu', 'reset_again', 'ld_reset_again'):
             call(sys.executable, ROOT / 'tools/ff/make_mra.py', ROOT / 'roms', 'index0.bin')
+            defs.append(f'+incdir+{ROOT.as_posix()}')
+        if name.startswith('ld_emu'):
+            call(sys.executable, ROOT / 'tools/ff/make_mra.py', ROOT / 'roms', 'ff.bin')
+            call(sys.executable, ROOT / 'tools/sr/make_mra.py', ROOT / 'roms/starrider/extracted', 'sr.bin')
             defs.append(f'+incdir+{ROOT.as_posix()}')
         r = call(MSIM / 'vlog', '-sv', '-quiet', *defs, *files)
         if not r.returncode:

@@ -6,7 +6,7 @@ module sr_sound_tb;
     logic clk = 0, reset = 1; always #41.667 clk = ~clk;                       // 12 MHz: 6 clks per E cycle
     logic [2:0] ph = 0; always @(posedge clk) ph <= ph == 5 ? 3'd0 : ph + 3'd1;
     logic dl_we = 0; logic [18:0] dl_addr = 0; logic [7:0] dl_data = 0, cmd = 8'hFF; logic strobe = 1; wire ack; wire signed [15:0] l, r;
-    ff_sound #(.STAR_RIDER(1'b1)) dut (.clk, .reset, .ce_e(ph == 0), .ce_a(ph == 2), .ce_q(ph == 4), .dl_we, .dl_addr, .dl_data, .cmd, .strobe, .ack, .left(l), .right(r));
+    ff_sound #(.EXT_ROM(1'b1)) dut (.clk, .star_rider(1'b1), .rom_addr(), .rom_data(8'hFF), .reset, .ce_e(ph == 0), .ce_a(ph == 2), .ce_q(ph == 4), .dl_we, .dl_addr, .dl_data, .cmd, .strobe, .ack, .left(l), .right(r));
     logic [7:0] rom [0:'h1FFF]; integer f, a, i, n, c, one = -1, len = 120, first = 0, last = 23, heard = 0, noack = 0; string dir;
     integer n1, n2, taken; integer pl, pr; logic meas = 0; logic signed [15:0] lmin, lmax, rmin, rmax;
     always @(posedge clk) begin

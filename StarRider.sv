@@ -245,9 +245,9 @@ ff_tar tar
 );
 wire       mounted, miss, late;
 wire [5:0] ahead;
-ff_disc_stream #(.DEEP(1500)) disc
+ff_disc_stream disc
 (
-    .clk, .reset(~locked), .img_mounted(d_mounted), .img_size(d_size), .sd_lba(d_lba), .sd_rd(d_rd), .sd_ack(d_ack), .sd_buff_addr, .sd_buff_dout, .sd_buff_wr(d_wr),
+    .clk, .reset(~locked), .deep(11'd1500), .img_mounted(d_mounted), .img_size(d_size), .sd_lba(d_lba), .sd_rd(d_rd), .sd_ack(d_ack), .sd_buff_addr, .sd_buff_dout, .sd_buff_wr(d_wr),
     .ddr_busy(DDRAM_BUSY), .ddr_burst(DDRAM_BURSTCNT), .ddr_addr(DDRAM_ADDR), .ddr_dout(DDRAM_DOUT), .ddr_ready(DDRAM_DOUT_READY),
     .ddr_rd(DDRAM_RD), .ddr_din(DDRAM_DIN), .ddr_we(DDRAM_WE),
     .forecast(next_frame), .step, .phase, .frame, .field(~disc_field), .line_start, .line, .active(disc_active), .px(disc_px), .py(disc_py),

@@ -7,7 +7,7 @@ module sr_sound_link_tb;
     logic [2:0] ph = 0; always @(posedge clk) ph <= ph == 5 ? 3'd0 : ph + 3'd1;
     logic [2:0] mh = 0; always @(posedge clk) mh <= mh == 7 ? 3'd0 : mh + 3'd1;          // main CPU: 1.5 MHz
     logic dl_we = 0; logic [18:0] dl_addr = 0; logic [7:0] dl_data = 0; wire ack, strobe; wire [7:0] cmd; wire signed [15:0] l, r;
-    ff_sound #(.STAR_RIDER(1'b1)) dut (.clk, .reset(reset | srst), .ce_e(ph == 0), .ce_a(ph == 2), .ce_q(ph == 4), .dl_we, .dl_addr, .dl_data, .cmd, .strobe, .ack, .left(l), .right(r));
+    ff_sound #(.EXT_ROM(1'b1)) dut (.clk, .star_rider(1'b1), .rom_addr(), .rom_data(8'hFF), .reset(reset | srst), .ce_e(ph == 0), .ce_a(ph == 2), .ce_q(ph == 4), .dl_we, .dl_addr, .dl_data, .cmd, .strobe, .ack, .left(l), .right(r));
     logic cs = 0, rnw = 1; logic [1:0] rs = 0; logic [7:0] di = 0; wire [7:0] dq;
     pia6821 pia1 (.clk, .reset, .ce(mh == 0), .cs, .rnw, .rs, .din(di), .dout(dq), .pa_i(8'hFF), .pa_o(), .pa_oe(), .ca1(1'b1), .ca2_i(1'b1), .ca2_o(), .ca2_oe(),
         .pb_i(8'hFF), .pb_o(cmd), .pb_oe(), .cb1(ack), .cb2_i(1'b1), .cb2_o(strobe), .cb2_oe(), .irqa_n(), .irqb_n());

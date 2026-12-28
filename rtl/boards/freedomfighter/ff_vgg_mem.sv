@@ -9,12 +9,10 @@
 // bus_stb, CPU data stable at ce_e. rom_addr must be answered within 3/4 us.
 //============================================================================
 module ff_vgg_mem
-#(
-    parameter bit STAR_RIDER = 1'b0
-)
 (
     input  logic        clk,
     input  logic        reset,
+    input  logic        star_rider,         // the image ROM map
     input  logic        ce_e,
     input  logic        ce_q,
 
@@ -106,9 +104,9 @@ module ff_vgg_mem
     wire cpu_wr   = bus_stb & ~bus_rnw & halt_n & (bus_a[15:13] <= 3'd4) & ~page[3]
                   & ~((ipage == 5'h1E) & bus_a[15]);
 
-    wire   text   = STAR_RIDER & (ra[15:14] == 2'b11);                  // CS TOP selects the text ROM
-    wire   rom_ok = STAR_RIDER ? (text | (ipage < 5'd9) | (ipage == 5'd9 & ~ra[14])) : (ipage <= 5'd6) | (ipage == 5'h0B);
-    assign rom_addr = text ? {6'b100110, ra[12:0]} : STAR_RIDER ? {ipage[3:0], ra[14:0]} : {1'b0, ipage == 5'h0B ? 3'd7 : ipage[2:0], ra[14:0]};
+    wire   text   = star_rider & (ra[15:14] == 2'b11);                  // CS TOP selects the text ROM
+    wire   rom_ok = star_rider ? (text | (ipage < 5'd9) | (ipage == 5'd9 & ~ra[14])) : (ipage <= 5'd6) | (ipage == 5'h0B);
+    assign rom_addr = text ? {6'b100110, ra[12:0]} : star_rider ? {ipage[3:0], ra[14:0]} : {1'b0, ipage == 5'h0B ? 3'd7 : ipage[2:0], ra[14:0]};
     wire [7:0] rom_b = rom_ok ? rom_data : 8'hFF;                       // SR1 pulls empty sockets up
 
     //---------------------------------------------------------------- PROMs

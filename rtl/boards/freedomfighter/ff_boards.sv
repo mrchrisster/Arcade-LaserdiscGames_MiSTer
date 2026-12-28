@@ -93,7 +93,7 @@ module ff_boards
     wire  [7:0] link = (vb_o & vb_oe) | (pa_o & pa_oe) | (~vb_oe & ~pa_oe);        // RN1 pulls up
     ff_vgg vgg
     (
-        .clk, .reset, .zoom_b4, .ce_e, .ce_q, .ce_12m, .ce_6m, .ck_q, .ck_stopped(stopped), .hsync_disc, .vsync_disc, .ntsc(1'b0),
+        .clk, .reset, .star_rider(1'b0), .zoom_b4, .ce_e, .ce_q, .ce_12m, .ce_6m, .ck_q, .ck_stopped(stopped), .hsync_disc, .vsync_disc, .ntsc(1'b0),
         .dl_we, .dl_addr, .dl_data, .bus_a, .bus_do, .bus_rnw, .bus_stb, .page, .vgg_di,
         .irq_n(vgg_irq_n), .firq_n(vgg_firq_n), .end_screen_n, .clk_4ms, .rom_addr(vgg_ra), .rom_data,
         .link_i(link), .link_o(vb_o), .link_oe(vb_oe), .hand1, .hand2, .pan, .expand,
@@ -134,7 +134,7 @@ module ff_boards
     //---------------------------------------------------------------- sound
     ff_sound sound
     (
-        .clk, .reset(reset | snd_reset), .ce_e(ce_snd_e), .ce_q(ce_snd_q), .ce_a(ce_snd_a), .dl_we, .dl_addr, .dl_data,
+        .clk, .reset(reset | snd_reset), .star_rider(1'b0), .rom_addr(), .rom_data(8'hFF), .ce_e(ce_snd_e), .ce_q(ce_snd_q), .ce_a(ce_snd_a), .dl_we, .dl_addr, .dl_data,
         .cmd(snd_data), .strobe(snd_strobe), .ack(snd_ack), .left(snd_left), .right(snd_right)
     );
 

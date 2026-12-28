@@ -5,16 +5,16 @@
 // the expander. Makes the overlay's colour and the key that shows the disc.
 // See ARCHITECTURE.md 4.
 //
-// STAR_RIDER = 1: Star Rider's image ROM map and the biphase decoder of sheet 5.
+// star_rider = 1: Star Rider's image ROM map and the biphase decoder of sheet 5.
 //============================================================================
 module ff_vgg
 #(
-    parameter bit STAR_RIDER  = 1'b0,
     parameter int CLKS_PER_US = 80
 )
 (
     input  logic        clk,
     input  logic        reset,
+    input  logic        star_rider,
     input  logic        zoom_b4,
     input  logic        ce_e, ce_q,
     input  logic        ce_12m, ce_6m,
@@ -95,23 +95,21 @@ module ff_vgg
     logic  [7:0] mem_q, pia_q, bip_q;
     logic [23:0] vid_q;
     logic  [5:0] h_q;
-    ff_vgg_mem #(.STAR_RIDER(STAR_RIDER)) mem
+    ff_vgg_mem mem
     (
-        .clk, .reset, .ce_e, .ce_q, .dl_we, .dl_addr, .dl_data,
+        .clk, .reset, .star_rider, .ce_e, .ce_q, .dl_we, .dl_addr, .dl_data,
         .bus_a, .bus_do, .bus_rnw, .bus_stb, .page, .sel_blit(sel_sc), .ipage, .xlate, .mem_q, .halt_n,
         .rom_addr, .rom_data, .vid_v(v[7:0]), .vid_h(h_q), .vid_q
     );
 
     //---------------------------------------------------------------- biphase decoder, CB00-CB7F
-    generate if (STAR_RIDER) begin : with_biphase
+    generate if (1) begin : with_biphase
         wire low64  = (v[8:6] == 3'd0);
         wire window = (v[7:0] >= 8'hF1 && v[7:0] <= 8'hFE) | (low64 & v[5:0] == 6'd11 & ~field);
         sr_biphase #(.CLKS_PER_US(CLKS_PER_US)) biphase
         (
             .clk, .reset, .ntsc, .window, .hblank(t_hb), .clear(low64 & v[5:1] == 5'd4 & ~field), .addr(bus_a[6:0]), .q(bip_q)
         );
-    end else begin : no_biphase
-        assign bip_q = 8'hFF;
     end endgenerate
     wire sel_bip = (bus_a[15:8] == 8'hCB) & ~bus_a[7];
 
@@ -149,7 +147,7 @@ module ff_vgg
         else if (sel_pia)          vgg_di = pia_q;
         else if (sel_fld)          vgg_di = {~field, 7'h7F};
         else if (sel_vc)           vgg_di = v[7:0];
-        else if (sel_bip)          vgg_di = bip_q;
+        else if (sel_bip)          vgg_di = star_rider ? bip_q : 8'hFF;
         else                       vgg_di = 8'hFF;
     end
 
