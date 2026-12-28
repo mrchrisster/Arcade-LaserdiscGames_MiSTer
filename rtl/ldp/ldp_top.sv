@@ -205,6 +205,16 @@ module ldp_top
         .dbg_digits(digits_hle)
     );
 
+    // Field tick for ldv1000_fw: frozen during pause | disc_hold along with the firmware,
+    // so a seek hold never chops a field short and drops VBI / CTC jump-back timing.
+    localparam [21:0] FW_FIELD_PERIOD = (64'd1001 * CLK_HZ) / 64'd60000;
+    reg  [21:0] fw_fcnt;
+    wire        fw_field_tick = (fw_fcnt >= FW_FIELD_PERIOD - 22'd1);
+    always @(posedge clk) begin
+        if (!reset_n)                  fw_fcnt <= 22'd0;
+        else if (!(pause | disc_hold)) fw_fcnt <= fw_field_tick ? 22'd0 : fw_fcnt + 22'd1;
+    end
+
     // frozen through the seek hold, like the transport (its head would run ahead otherwise)
     ldv1000_fw #(.CLK_HZ(CLK_HZ), .ROM_INDEX(LDV_ROM_INDEX), .ROM_BASE(25'h0), .FILM_PHASE(LDV_FILM_PHASE),
                  .MOTOR_STOP_MS(LDV_MOTOR_STOP_MS), .VSYNC_GATE(LDV_VSYNC_GATE), .LIVE_CMD(LDV_LIVE_CMD),
@@ -216,7 +226,7 @@ module ldp_top
         .status_rd(status_rd), .curr_frame(curr_frame),
         .status(status_fw), .status_strobe(sstrobe_fw), .command_strobe(cstrobe_fw),
         .dbg_digits(digits_fw),
-        .t_mode(mode), .field_tick(frame_tick), .disc_last_frame(17'd0), .film(~disc_2997),
+        .t_mode(mode), .field_tick(fw_field_tick), .disc_last_frame(17'd0), .film(~disc_2997),
         .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
         .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr), .cmd_oe(cmd_oe), .f2_ack_en(ldv_f2_ack),
         .z80_i(z80_i), .z80_o(z80_o), .z80_rst_n(z80_rst_n), .fw_ready(fw_ready),

@@ -180,6 +180,7 @@ module ldv_mech
     reg  [1:0] mj_settle;
     reg [31:0] mj_cnt;
     reg  [5:0] mj_spiral;          // tracks jumped since the last gained revolution
+    reg        mj_f0_pend;         // multi-jump started on field 0 (no adv_now on next fetch): +1 on first gain
     reg [31:0] scan_acc;
 
     // ---- VBI latch ----
@@ -219,7 +220,7 @@ module ldv_mech
         if (adv_now)                 delta = delta + 4'sd1;
         if (run && jump_trig)        delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
         if (mj_step)                 delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
-        if (mj_gain)                 delta = delta + 4'sd1;
+        if (mj_gain)                 delta = delta + (mj_f0_pend ? 4'sd2 : 4'sd1);
         if (scan_step)               delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
         nt = $signed({2'b00, track}) + {{15{delta[3]}}, delta};
         if (nt < 19'sd1)                              nt = 19'sd1;
@@ -238,7 +239,7 @@ module ldv_mech
             track <= 17'd1; fieldnum <= 1'b0;
             fpos <= 32'd0; fpos_run <= 1'b0;
             vsync <= 1'b0; vbiready <= 1'b0;
-            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_spiral <= 6'd0; scan_acc <= 32'd0;
+            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_spiral <= 6'd0; mj_f0_pend <= 1'b0; scan_acc <= 32'd0;
             pb1_q2 <= 1'b1; pc0_q <= 2'b11;
             trg_min <= 1'b0; trg_max <= 1'b0;
             code_kind <= 2'd2; vbi_valid <= 1'b0; vbi_kind <= 2'd0; vbi_dig <= 20'd0;
@@ -308,12 +309,14 @@ module ldv_mech
             if (preload) counter <= ppi0_pa;
             if (mj_start) begin
                 mj_active <= 1'b1; mj_cnt <= 32'd0; mj_spiral <= MJ_SETTLE;
+                mj_f0_pend <= fpos_run && !fieldnum;
             end else if (mj_active) begin
                 if (mj_cnt == MJ_CLKS - 32'd1) begin
                     mj_cnt  <= 32'd0;
                     counter <= counter - 8'd1;
                     mj_spiral <= mj_gain ? 6'd0 : mj_spiral + 6'd1;
-                    if (counter == 8'd1) mj_active <= 1'b0;
+                    if (mj_gain) mj_f0_pend <= 1'b0;
+                    if (counter == 8'd1) begin mj_active <= 1'b0; mj_f0_pend <= 1'b0; end
                 end else
                     mj_cnt <= mj_cnt + 32'd1;
             end

@@ -124,13 +124,15 @@ module ldv1000_fw
     reg         rom_ok = 1'b0;          // power-up 0; NOT cleared by reset_n
     reg         rom_got = 1'b0;
     reg         rom_dl_q;
+    reg         z80_rst_n_r = 1'b0;
     always @(posedge clk) begin
         rom_dl_q <= rom_dl;
         if (rom_dl && !rom_dl_q) begin rom_ok <= 1'b0; rom_got <= 1'b0; end
         if (rom_we) rom_got <= 1'b1;
         if (!rom_dl && rom_dl_q && rom_got) rom_ok <= 1'b1;
+        z80_rst_n_r <= reset_n && sel && rom_ok && !rom_dl;
     end
-    assign z80_rst_n = reset_n && sel && rom_ok && !rom_dl;
+    assign z80_rst_n = z80_rst_n_r;
     assign fw_ready  = rom_ok;
 
     // ------------------------------------------------------------ bus decode

@@ -99,6 +99,25 @@ initial begin
    check_jump(n,5);
    check_jump(n,0);
  end
+ // Also check jumps starting on field 0 (adv_now == 0 on the next fetch):
+ // they must land the same N + 1 + g tracks ahead as field 1 jumps.
+ if(!$test$plusargs("trace_only")) for(n=10;n<=100;n=n+10) begin
+   rst=0; pc=2; pos=1; pa=n; cycles(5); rst=1;
+   count=0; first=0; reads=0; vbi_events=0;
+   field_pulse(); cycles(WARMUP); pos=2;
+   field_pulse(); cycles(WARMUP);
+   field_pulse(); cycles(WARMUP);
+   field_pulse(); cycles(WARMUP); pos=3;
+   pc=3; cycles(1); pc=1;
+   cycles(n*STEP/2); field_pulse();
+   cycles(n*STEP+WARMUP);
+   cases=cases+1;
+   if(count!==1 || first!==n+1+(n+36)/42 || reads!==5 || frame!==n+4+(n+36)/42 || vbi_events!==5) begin
+     errors=errors+1;
+     $display("f0 jump=%0d expected=%0d first=%0d actions=%0d reads=%0d final=%0d",
+       n, n+1+(n+36)/42, first, count, reads, frame);
+   end
+ end
  check_jump(80,1105*MHZ);
  check_jump(90,555*MHZ);
  if(errors) $fatal(1,"%0d of %0d jumps failed",errors,cases);

@@ -166,13 +166,39 @@ wire [15:0] eu_alu7;
 wire [15:0] eu_alu_out;
 wire [15:0] eu_operand0;
 wire [15:0] eu_operand1;
-wire [31:0] eu_rom_data;
+wire [31:0] eu_rom_data_raw;
+(* preserve *) reg [31:0] eu_rom_data_q;
+wire [31:0] eu_rom_data = eu_rom_data_q;
 wire [15:0] add_total;
 wire [15:0] sub_total;
 wire [15:0] adc_total;
 wire [15:0] sbb_total;
 
+// Lookahead next microcode address so EU4Kx32's M10K read runs a cycle early
+// and lands in LAB register eu_rom_data_q (identical 1-cycle latency, breaks
+// M10K Tco + clock skew out of the operand-mux -> ALU -> register path).
+wire eu_do_jump = (eu_stall_pipeline==1'b0 && eu_opcode_type==3'h1 && eu_jump_boolean==1'b1);
+reg [12:0] eu_rom_address_next;
+always @(*)
+  begin
+    if (RESET_INT==1'b1)
+      eu_rom_address_next = 13'h0020;
+    else if (eu_do_jump)
+      case (eu_opcode_jump_src)  // synthesis parallel_case
+        3'h0 : eu_rom_address_next = eu_opcode_immediate[12:0];
+        3'h1 : eu_rom_address_next = { 4'b0 , 1'b1 , PFQ_TOP_BYTE };
+        3'h2 : eu_rom_address_next = { eu_opcode_immediate[4:0], PFQ_TOP_BYTE[7:6] , PFQ_TOP_BYTE[2:0] , 3'b000 };
+        3'h3 : eu_rom_address_next = eu_calling_address[12:0];
+        3'h4 : eu_rom_address_next = { eu_opcode_immediate[7:0],  eu_biu_dataout[3:0] , 1'b0 };
+        3'h5 : eu_rom_address_next = { eu_opcode_immediate[6:0],  eu_biu_dataout[3:0] , 2'b00 };
+        3'h6 : eu_rom_address_next = { eu_opcode_immediate[12:3], eu_biu_dataout[5:3] };
+        default : eu_rom_address_next = eu_rom_address;
+      endcase
+    else
+      eu_rom_address_next = eu_rom_address + 13'h0001;
+  end
 
+always @(posedge CORE_CLK_INT) eu_rom_data_q <= eu_rom_data_raw;
 
 
 //------------------------------------------------------------------------
@@ -184,8 +210,8 @@ wire [15:0] sbb_total;
 EU4Kx32      EU4Kx32_i (
   
   .clka     (CORE_CLK_INT),
-  .addra    (eu_rom_address[11:0]),
-  .douta    (eu_rom_data)
+  .addra    (eu_rom_address_next[11:0]),
+  .douta    (eu_rom_data_raw)
   
   );
 

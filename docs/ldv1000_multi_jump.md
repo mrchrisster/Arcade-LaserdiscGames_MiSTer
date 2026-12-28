@@ -55,6 +55,12 @@ tracks (about 29 ms), so the gain is (tracks + 36) / 42, rounded down: none for 
 The settling time is chosen to fit this game; at least 12 tracks are needed for B3.
 When comparing with a film, mind its first picture: this one starts at disc picture 3600.
 
+A multi-jump starting on field 0 (`!fieldnum`) has no natural `adv_now` on the next
+fetch, which made `B3` at 17026 land at 17057 (1 short of 17058) when the command
+arrived on field 0 instead of field 1. `ldv_mech` now adds +1 on the first spiral gain
+when a multi-jump starts on field 0 of a running disc (`fpos_run && !fieldnum`), so
+field 0 and field 1 jumps land on the same picture.
+
 The other jumps in the first trace land inside the right scene with or without the gain.
 With the real VYW-053 program in simulation the game's own command sequence
 (CD, FD, A3, C2 repeated, then B9, B7, B5, B8) gains 2, 1, 1 and 1 pictures.
@@ -69,13 +75,20 @@ If the picture was one off at that moment, it used to send a search at once. A s
 seek tail (three pictures), so Badlands could show 2848 to 2850 after the stop at 2847 before its jump back. Now the picture stops
 first, and an off-by-one is corrected afterwards.
 
+In `ldp_top`, `ldv1000_fw` is frozen during `pause | disc_hold` so its head does not run ahead during a seek. Its `field_tick`
+counter (`fw_fcnt`) must freeze with it: if `field_tick` kept running during `disc_hold`, releasing the hold shortly before the next
+field tick chopped the field short before VBI / jump-back, making `ldv_follow` see `C_PLAY` and loop `PLAY -> STOP -> SEARCH` on a
+still frame.
+
 ## Regression checks
 
 Run `python sim/run_ldv_skip_sim.py --full` with Icarus Verilog. The port
 test drives the CPU memory bus using the firmware's 8255 mode words. It
 checks the actual PC6 and counter readbacks for forward and reverse motion,
-preset, pause and wrap. The separate follower test covers 102 jump/fetch
-alignments at both reduced and native clock rates. Neither test boots
+preset, pause and wrap. `sim/ldv_still_tb.sv` checks that a corrective
+still-frame search across `disc_hold` settles without looping. The separate
+follower test covers 112 jump/fetch alignments (both field 1 and field 0) at
+both reduced and native clock rates. Neither test boots
 the player ROM. The mechanical model still uses a fixed 50 us per step
 and does not model analog braking over the final eight tracks. The time a real
 jump takes appears only as the gained pictures.
