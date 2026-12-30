@@ -41,6 +41,7 @@ module chd_video_top
     input  wire  [2:0] ldv_squelch,    // {video_sq, aud2_sq, aud1_sq}
     input  wire  [1:0] ldp_aud_en,     // {ch1, ch2} audio enable
     input  wire        pause_cpu,
+    input  wire        seek_pulse,     // 1-clk pulse in clk_core when game issues a seek (arms HLE seek-hold)
     input  wire  [1:0] vid_timing,     // 0=HDMI 480p/576p, 1=CRT 480i/576i, 2=CRT 240p/288p (dot_clk)
     input  wire  [3:0] disp_shrink,    // CRT scale (dot_clk): even k=0..14, picture=(120-k)/120 in NTSC 15kHz
 
@@ -51,6 +52,7 @@ module chd_video_top
     output reg  [16:0] avld_pic_bin,   // binary picture number decoded from BCD
     output reg         chd_vsync_tick, // 1-clk pulse in clk_core at every 480i/576i VBlank (genlock!)
     output reg         chd_pal_mode,   // 1 when active CHD is PAL 576i 50 Hz (clk_core)
+    output reg         chd_seek_ready, // 0 while HLE/universal seek is waiting for landing slot decode (clk_core)
 
     // ---- Stereo PCM audio out (clk_core, 44,056 Hz locked to 59.94 Hz) ----
     output reg signed [15:0] aud_l,
@@ -104,6 +106,11 @@ module chd_video_top
     // 1. CDC: clk_core -> clk_mem (head track/fieldnum/fetch pulse & play state)
     // ========================================================================
     reg        core_fetch_tgl;
+    reg        core_seek_armed;
+    reg        core_seek_lat;
+    reg  [2:0] core_seek_done_sync;
+    wire       core_seek_done_edge = core_seek_done_sync[2] ^ core_seek_done_sync[1];
+    reg        mem_seek_done_tgl;
     reg [16:0] core_track_lat;
     reg        core_fnum_lat;
     reg        core_use_fw_lat;
@@ -114,24 +121,49 @@ module chd_video_top
 
     always @(posedge clk_core) begin
         if (reset_core) begin
-            core_fetch_tgl  <= 1'b0;
-            core_track_lat  <= 17'd901;
-            core_fnum_lat   <= 1'b0;
-            core_use_fw_lat <= 1'b1;
-            core_sub_lat    <= 2'd0;
-            core_gmod_lat   <= 8'd0;
-            core_play_lat   <= 1'b0;
-            core_sq_lat     <= 3'b000;
+            core_fetch_tgl      <= 1'b0;
+            core_seek_armed     <= 1'b0;
+            core_seek_lat       <= 1'b0;
+            core_seek_done_sync <= 3'b000;
+            chd_seek_ready      <= 1'b1;
+            core_track_lat      <= 17'd901;
+            core_fnum_lat       <= 1'b0;
+            core_use_fw_lat     <= 1'b1;
+            core_sub_lat        <= 2'd0;
+            core_gmod_lat       <= 8'd0;
+            core_play_lat       <= 1'b0;
+            core_sq_lat         <= 3'b000;
         end else begin
-            core_play_lat   <= ldp_playing;
-            core_sq_lat     <= ldv_squelch;
-            core_gmod_lat   <= game_mod;
-            core_use_fw_lat <= ldv_use_fw;
+            core_seek_done_sync <= {core_seek_done_sync[1:0], mem_seek_done_tgl};
+            core_play_lat       <= ldp_playing;
+            core_sq_lat         <= ldv_squelch;
+            core_gmod_lat       <= game_mod;
+            core_use_fw_lat     <= ldv_use_fw;
+
+            // HLE/universal seek-hold handshake:
+            //   - LD-V1000 firmware (use_fw=1) or no CHD live (!avld_en) -> always ready (never stall fw/boot)
+            //   - HLE/universal seek_pulse -> hold disc_hold until landing slot hits & decodes (usually <5 ms;
+            //     cleanly absorbs 100-250 ms cold-seek storage spikes with zero missed fields!)
+            if (ldv_use_fw || !avld_en) begin
+                core_seek_armed <= 1'b0;
+                chd_seek_ready  <= 1'b1;
+            end else begin
+                if (core_seek_done_edge)
+                    chd_seek_ready <= 1'b1;
+                if (seek_pulse) begin
+                    chd_seek_ready  <= 1'b0;
+                    core_seek_armed <= 1'b1;
+                end
+            end
+
             if (ldv_fetch) begin
-                core_track_lat <= ldv_track;
-                core_fnum_lat  <= ldv_fieldnum;
-                core_sub_lat   <= ldv_sub_fld;
-                core_fetch_tgl <= ~core_fetch_tgl;
+                core_track_lat  <= ldv_track;
+                core_fnum_lat   <= ldv_fieldnum;
+                core_sub_lat    <= ldv_sub_fld;
+                core_seek_lat   <= (!ldv_use_fw && avld_en) && (core_seek_armed || seek_pulse);
+                if (!seek_pulse)
+                    core_seek_armed <= 1'b0;
+                core_fetch_tgl  <= ~core_fetch_tgl;
             end
         end
     end
@@ -145,6 +177,9 @@ module chd_video_top
     reg        mem_playing;
     reg  [2:0] mem_squelch;
     reg        mem_fetch_pend;
+    reg        mem_seek_wait;
+    reg        mem_seek_decoding;
+    reg        mem_seek_poll;
     reg [31:0] mem_req_seq;
     reg [31:0] mem_tgt_field_idx;
 
@@ -759,6 +794,10 @@ module chd_video_top
             mem_playing       <= 1'b0;
             mem_squelch       <= 3'b000;
             mem_fetch_pend    <= 1'b0;
+            mem_seek_wait     <= 1'b0;
+            mem_seek_decoding <= 1'b0;
+            mem_seek_poll     <= 1'b0;
+            mem_seek_done_tgl <= 1'b0;
             mem_req_seq       <= 32'd0;
             mem_tgt_field_idx <= 32'd0;
             poll_cnt          <= 17'd0;
@@ -892,6 +931,8 @@ module chd_video_top
             if (poll_tick) begin
                 poll_cnt <= 17'd0;
                 mbx_pend <= 1'b1;
+                if (mem_seek_wait && !vid_active && !mem_fetch_pend)
+                    mem_seek_poll <= 1'b1;
             end else begin
                 poll_cnt <= poll_cnt + 17'd1;
             end
@@ -903,6 +944,15 @@ module chd_video_top
                 mem_req_seq    <= mem_req_seq + 32'd1;
                 mem_fetch_pend <= 1'b1;
                 mbx_pend       <= 1'b1;
+                if (core_seek_lat) begin
+                    mem_seek_wait     <= 1'b1;
+                    mem_seek_decoding <= 1'b0;
+                    mem_seek_poll     <= 1'b0;
+                    if (vid_active) begin
+                        dec_abort  <= 1'b1;
+                        vid_active <= 1'b0;
+                    end
+                end
             end
 
             // Feed bytes from vin_buf into avhu_video_dec
@@ -933,6 +983,12 @@ module chd_video_top
             // When avhu_video_dec finishes, mark drain pending; publish to VBlank swap once vout_buf is empty!
             if (dec_done) begin
                 vid_active <= 1'b0;
+                if (mem_seek_wait && mem_seek_decoding) begin
+                    mem_seek_wait     <= 1'b0;
+                    mem_seek_decoding <= 1'b0;
+                    mem_seek_poll     <= 1'b0;
+                    mem_seek_done_tgl <= ~mem_seek_done_tgl;
+                end
                 if (!dec_err) begin
                     dec_drain_pend     <= 1'b1;
                     mem_decoded_fields <= mem_decoded_fields + 32'd1;
@@ -1015,6 +1071,16 @@ module chd_video_top
                         mbx_pend <= 1'b0;
                         dm_cnt   <= 8'd0;
                         dm_st    <= DM_MBX_WR;
+                    end
+                    // Priority 4b: 1 ms seek-landing slot re-check while waiting for a cold seek
+                    else if (mem_seek_poll && mem_seek_wait && !vid_active) begin
+                        mem_seek_poll <= 1'b0;
+                        if (mem_host_ready)
+                            dm_st <= DM_SHDR_CMD;
+                        else begin
+                            mem_seek_wait     <= 1'b0;
+                            mem_seek_done_tgl <= ~mem_seek_done_tgl;
+                        end
                     end
                     // Priority 5: burst PCM audio into aud_fifo
                     else if (pcm_pend && pcm_words_rem != 10'd0) begin
@@ -1213,9 +1279,11 @@ module chd_video_top
                         vout_rptr      <= 7'd0;
                         vout_has_lo    <= 1'b0;
                         vid_active     <= 1'b1;
+                        if (mem_seek_wait)
+                            mem_seek_decoding <= 1'b1;
                     end else begin
-                        // Slot miss: count missed field when playing
-                        if (mem_playing)
+                        // Slot miss: count missed field when playing (not while cleanly holding for a cold seek)
+                        if (mem_playing && !mem_seek_wait)
                             mem_missed_fields <= mem_missed_fields + 32'd1;
                     end
                     dm_st <= DM_IDLE;

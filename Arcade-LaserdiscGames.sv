@@ -1186,7 +1186,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .ldv_use_fw_o(ldp_0_ldv_use_fw), .ldv_sub_fld_o(ldp_0_ldv_sub_fld), .chd_vsq_o(ldp_0_chd_vsq)
 );
 
-wire        chd_avld_en, chd_avld_valid, chd_vsync_tick;
+wire        chd_avld_en, chd_avld_valid, chd_vsync_tick, chd_seek_ready;
 wire [23:0] chd_avld_l1718;
 wire [16:0] chd_avld_pic;
 wire [16:0] ldp_0_ldv_track;
@@ -2501,6 +2501,7 @@ chd_video_top #(.LEADIN(17'd900)) u_chd_video (
     .ldv_squelch    ({ldp_0_chd_vsq, ldp_0_squelch[1:0]}),
     .ldp_aud_en     (ldp_0_aud_en),
     .pause_cpu      (pause_cpu),
+    .seek_pulse     (fb_seek_edge),
     .vid_timing     (vt_dot),
     .disp_shrink    (shrink_dot),
 
@@ -2510,6 +2511,7 @@ chd_video_top #(.LEADIN(17'd900)) u_chd_video (
     .avld_pic_bin   (chd_avld_pic),
     .chd_vsync_tick (chd_vsync_tick),
     .chd_pal_mode   (chd_pal_mode),
+    .chd_seek_ready (chd_seek_ready),
 
     .aud_l          (chd_aud_l),
     .aud_r          (chd_aud_r),
@@ -2543,6 +2545,7 @@ assign chd_avld_en    = 1'b0;
 assign chd_avld_valid = 1'b0;
 assign chd_avld_l1718 = 24'd0;
 assign chd_avld_pic   = 17'd0;
+assign chd_seek_ready = 1'b1;
 assign chd_vsync_tick = 1'b0;
 assign chd_pal_mode   = 1'b0;
 assign chd_aud_l      = 16'sd0;
@@ -2881,7 +2884,7 @@ mem_shim_burst #(.ADDR_ERR(22'h0BFFFF), .NSETS(64)) u_mem_shim_burst (
 // Preserves authentic LaserDisc seek pause & OSD Seek Delay / Seek Behaviour;
 // driven by RV32IMC preroll_done (M3) && aud_primed (M4).
 `ifdef CHD_VIDEO
-wire        video_ready_w = 1'b1;
+wire        video_ready_w = chd_seek_ready;
 `else
 wire        video_ready_w = rv_video_ready;
 `endif

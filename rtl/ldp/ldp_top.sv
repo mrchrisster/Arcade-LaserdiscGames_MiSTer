@@ -245,8 +245,12 @@ module ldp_top
     );
 
     // Universal CHD player bridge for non-LD-V1000-firmware games (LD-V1000 HLE, PR-8210, LDP-1450, PR-7820, Singe):
-    //   NTSC (chd_pal_mode=0): samples curr_frame on 59.94 Hz ext_field_tick + sub-field offset (0/1/2).
-    //   PAL  (chd_pal_mode=1): snaps to PIC2FLD on seek/jump (sub=3), advances +1 field/tick at exact 50 Hz (sub=1), holds pair when still (sub=0).
+    //   - On search_cmd_o: immediately emit a fetch for seek_target_o so chd_video_top updates
+    //     mbx_tx within microseconds (zero waiting for the next 16.7 ms VSync!) and arms seek-hold.
+    //   - While disc_hold is active: pause ext_field_tick fetches so chd_video_top's 1 ms poll
+    //     waits cleanly for the exact landing slot without advancing sub_fld.
+    //   - NTSC (chd_pal_mode=0): samples curr_frame on 59.94 Hz ext_field_tick + sub-field offset (0/1/2).
+    //   - PAL  (chd_pal_mode=1): snaps to PIC2FLD on seek/jump (sub=3), advances +1 field/tick at exact 50 Hz (sub=1), holds pair when still (sub=0).
     reg        tr_fnum, tr_fetch_q, tr_pal_snapped;
     reg [16:0] tr_prev_frame, tr_frame_q;
     reg  [1:0] tr_sub_fld;
@@ -260,9 +264,16 @@ module ldp_top
             tr_sub_fld     <= 2'd0;
             tr_pal_snapped <= 1'b0;
         end else begin
-            if (search_cmd_o || !chd_pal_mode)
+            if (!chd_pal_mode)
                 tr_pal_snapped <= 1'b0;
-            if (ext_field_tick) begin
+            if (search_cmd_o && !use_fw) begin
+                tr_fnum        <= 1'b0;
+                tr_frame_q     <= seek_target_o;
+                tr_prev_frame  <= seek_target_o;
+                tr_sub_fld     <= chd_pal_mode ? 2'd3 : 2'd0;
+                tr_pal_snapped <= chd_pal_mode;
+                tr_fetch_q     <= 1'b1;
+            end else if (ext_field_tick && !disc_hold) begin
                 tr_fnum    <= ~tr_fnum;
                 tr_frame_q <= curr_frame;
                 tr_fetch_q <= 1'b1;
