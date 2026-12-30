@@ -168,16 +168,25 @@ module ovl_line_cdc (
     reg  [11:0] rq_n, rq_n2, m_v;
     reg  [21:0] m_p;
     reg         m_out;
+    reg         m_par;
     wire [11:0] m_rel = m_v - shr_top;
+    // In interlaced 480i CRT scale, scale in 240-line field space and preserve field parity m_par
+    // so even/odd fields always sample matching field lines (eliminates 480i shrunk text flicker).
+    wire [8:0]  m_in  = dot_interlaced ? m_rel[9:1] : m_rel[8:0];
     wire [22:0] m_rnd = {1'b0, m_p} + 23'd2048;
-    wire [11:0] m_src = m_out ? 12'd0 : {1'b0, m_rnd[22:12]};
+    wire [11:0] m_src = m_out ? 12'd0
+                              : dot_interlaced ? {1'b0, m_rnd[21:12], m_par}
+                                               : {1'b0, m_rnd[22:12]};
     always @(posedge dot_clk) begin
-        m_p   <= m_rel[8:0] * shr_mul;
+        m_p   <= m_in * shr_mul;
         m_out <= shr & ((m_v < shr_top) | (m_v >= shr_bot));
+        m_par <= m_v[0];
     end
     reg  [11:0] s_m, s_0;                    // source lines of the raster line before, and of the next
-    wire        two_0 = shr & dot_p240 & (rq_n > shr_top) & (s_0 == s_m + 12'd2);
-    wire [11:0] s_1f  = (shr & dot_p240 & (m_src == s_0 + 12'd2)) ? s_0 + 12'd1 : m_src;     // first one rendered for the line after
+    wire        two_0 = shr & (dot_p240       ? ((rq_n > shr_top)          & (s_0 == s_m + 12'd2)) :
+                               dot_interlaced ? ((rq_n >= shr_top + 12'd2) & (s_0 == s_m + 12'd4)) : 1'b0);
+    wire [11:0] s_1f  = (shr & dot_p240       & (m_src == s_0 + 12'd2)) ? (s_0 + 12'd1) :
+                        (shr & dot_interlaced & (m_src == s_0 + 12'd4)) ? (s_0 + 12'd2) : m_src;     // first one rendered for the line after
 
     always @(posedge dot_clk or negedge dot_rst_n) begin
         if (!dot_rst_n) begin
@@ -202,7 +211,7 @@ module ovl_line_cdc (
                     rq_st        <= 3'd0;
                     dot_req_y    <= dot_flip ? (y_max - s_0) : s_0;
                     dot_req_y_nx <= dot_flip ? (y_max - s_1f) : s_1f;
-                    dot_req_y_a  <= dot_flip ? (y_max - s_m - 12'd1) : s_m + 12'd1;
+                    dot_req_y_a  <= dot_flip ? (y_max - s_m - v_step_line) : (s_m + v_step_line);
                     dot_req_two  <= two_0;
                     dot_req_p240 <= dot_p240;
                     dot_req_tgl  <= ~dot_req_tgl;
@@ -216,7 +225,7 @@ module ovl_line_cdc (
                 dot_disp_y    <= dot_req_y;
                 rq_n          <= next_raw_v;
                 rq_n2         <= next2_raw_v;
-                m_v           <= next_raw_v - 12'd1;
+                m_v           <= next_raw_v - v_step_line;
                 rq_st         <= 3'd1;
             end
         end

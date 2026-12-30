@@ -40,6 +40,8 @@ module DragonsLair
     // ---- shared program ROM ----
     output        [15:0] rom_addr,
     input          [7:0] rom_data,
+    output        [15:0] tr_rom_addr,
+    input          [7:0] tr_rom_data,
 
     // ROM loading
     input         [24:0] ioctl_addr,
@@ -55,6 +57,8 @@ module DragonsLair
 
     output        [63:0] led_digits_o,
     output         [1:0] skill_o,     // Space Ace skill level for the LED band
+    output         [4:0] trainer_act_o,
+    output         [4:0] trainer_pre_o,
     output               dbg_led,
     output         [7:0] dbg_ld_status,
     output               dbg_d0_seen,
@@ -107,6 +111,8 @@ DragonsLair_CPU #(.CLK_HZ(CLK_HZ)) cpu_board   // thread the core clock down
 
     .rom_addr(rom_addr),
     .rom_data(rom_data),
+    .tr_rom_addr(tr_rom_addr),
+    .tr_rom_data(tr_rom_data),
 
     .rom_cs_i(rom_cs),
     .cop_rom_cs_i(cop_rom_cs),
@@ -121,6 +127,8 @@ DragonsLair_CPU #(.CLK_HZ(CLK_HZ)) cpu_board   // thread the core clock down
 
     .led_digits_o(led_digits_o),
     .skill_o(skill_o),
+    .trainer_act_o(trainer_act_o),
+    .trainer_pre_o(trainer_pre_o),
     .dbg_led(dbg_led),
     .dbg_ld_status(dbg_ld_status),
     .dbg_d0_seen(dbg_d0_seen),

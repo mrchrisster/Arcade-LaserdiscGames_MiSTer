@@ -1,0 +1,66 @@
+<misterromdescription>
+    <name>Dragon's Lair (Enhanced v2.1)</name>
+    <region>US</region>
+    <homebrew>no</homebrew>
+    <bootleg>no</bootleg>
+    <version>v2.1</version>
+    <alternative></alternative>
+    <platform></platform>
+    <series>Dragon's Lair</series>
+    <year>2005</year>
+    <manufacturer>Cinematronics / Digital Leisure</manufacturer>
+    <category>LaserDisc</category>
+
+    <setname same_dir="1">dlair</setname>
+    <parent>dlair</parent>
+    <mameversion>0270</mameversion>
+    <rbf>LaserdiscGames</rbf>
+    <about></about>
+
+    <resolution>15kHz</resolution>
+    <rotation>horizontal</rotation>
+    <flip>no</flip>
+
+    <players>1</players>
+    <joystick>4-way</joystick>
+    <special_controls></special_controls>
+    <num_buttons>1</num_buttons>
+    <buttons names="Sword,-,-,-,Coin,Start 1P,Start 2P,Pause" default="A,Select,Start,R,L"/>
+
+    <switches default="23,C8">
+        <dip bits="15"   name="Game Mode"          ids="Prototype (LE Disc),Standard"/>
+        <dip bits="12"   name="Attract Narrator"   ids="On,Off"/>
+        <dip bits="8,9"  name="Attract Sound"      ids="Always On,Every 8th,Off,Off"/>
+        <dip bits="0,1"  name="Coinage"            ids="2C/1C,4C/1C,3C/1C,1C/1C"/>
+        <dip bits="4"    name="Free Play"          ids="Off,On"/>
+        <dip bits="5"    name="Lives"              ids="3,5"/>
+        <dip bits="10"   name="Unlimited Dirks"    ids="Off,On"/>
+        <dip bits="11"   name="LD Player"          ids="PR-7820,LD-V1000"/>
+        <dip bits="2,3"  name="Difficulty"         ids="Easy,Normal,Hard,Very Hard"/>
+        <dip bits="6"    name="Pay As You Go"      ids="Off,On"/>
+        <dip bits="7"    name="Service Mode"       ids="Off,On"/>
+        <dip bits="13,14" name="Extra Life"       ids="None,10000,15000,20000"/>
+    </switches>
+
+    <!-- GAME-ID byte 0: 00 = Dragon's Lair (LED band default). -->
+    <!-- POST-SEEK-FRAMES byte 1: extra film ticks before seek commits. 0=instant, 5≈208ms. -->
+    <rom index="1">
+        <part>00 01</part>
+    </rom>
+
+    <!-- Index 0: DLE v2.1 Z80 program ROMs (3x 8KB = 24KB, padded to 32KB). -->
+    <rom index="0" md5="none" zip="dle21.zip">
+        <part crc="4f8af481" name="DLE21_U1.BIN"/>
+        <part crc="5fca04c5" name="DLE21_U2.BIN"/>
+        <part crc="c14f36b3" name="DLE21_U3.BIN"/>
+        <part repeat="8192">FF</part>
+    </rom>
+
+    <!-- Index 5: Pioneer LD-V1000 player firmware (the player's own Z80 ROM). Without it the core uses the HLE. -->
+    <rom index="5" md5="none" zip="ldv1000.zip">
+        <part crc="31ec4687" name="z03_1001_vyw-053_v1-0.bin"/>
+    </rom>
+
+    <remark>Dragon's Lair Enhancement ROM Set v2.1 (supports Standard &amp; Prototype LE disc modes)</remark>
+    <mratimestamp>20261230000000</mratimestamp>
+</misterromdescription>

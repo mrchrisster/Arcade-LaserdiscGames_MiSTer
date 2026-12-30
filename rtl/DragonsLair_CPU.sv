@@ -77,6 +77,9 @@ module DragonsLair_CPU
     // ---- shared program ROM ----
     output [15:0] rom_addr,
     input   [7:0] rom_data,
+    // Port B read-only tap of shared program ROM (used by Training Mode outcome classifier)
+    output [15:0] tr_rom_addr,
+    input   [7:0] tr_rom_data,
 
     input  [24:0] ioctl_addr,
     input   [7:0] ioctl_data,
@@ -93,6 +96,10 @@ module DragonsLair_CPU
     output [63:0] led_digits_o,
     // Space Ace skill level, latched from the game's own scoreboard write
     output  [1:0] skill_o,       // 0 = none yet, 1 = Cadet, 2 = Captain, 3 = Space Ace
+    // Training Mode live expected moves (snooped from Z80 RAM 0xA0E0..0xA15F):
+    //   [0]=UP, [1]=DOWN, [2]=LEFT, [3]=RIGHT, [4]=SWORD/ENERGIZE
+    output  [4:0] trainer_act_o, // move window currently open
+    output  [4:0] trainer_pre_o, // move window opening within ~1.0s (<=31 ticks @ 30.5 Hz)
 
     // Bring-up "core alive" heartbeat LED
     output        dbg_led,
@@ -324,6 +331,463 @@ assign ram0_i.a_we   = cs_ram & ~n_wr;
 assign ram0_i.a_din  = cpu_Dout;
 assign ram0_i.b_addr = 14'd0;
 assign workram_D     = ram0_o.a_q;
+
+//------------------------------------------- Training Mode Z80 RAM Snooper (0xA0E0..0xA1DF) ------------------------------------//
+// Identical live move-table layout across Dragon's Lair (Rev E/F/F2), DLE 1.1/2.1, and Space Ace (A/A2/A3):
+//   0xA008[2]        : 1 while an interactive segment is running & 30.5 Hz timers are ticking
+//   0xA00E[6:0]      : current scene ID (indexes ROM scene table at tr_tbl_base)
+//   0xA05A write     : Z80 accepted a valid player move (immediately hides arrows during delayed branches)
+//   0xA0E0 + s*16    : up to 16 move slots (terminated by first slot with byte +0 bit[7] == 0):
+//       +0 : [7]=active, [3:0]=expected move (0=SWORD/ENERGIZE, 1=UP, 2=DOWN, 4=LEFT, 8=RIGHT)
+//       +1 : [1:0]=sub-window count (1..3), [3:2]=sel0, [5:4]=sel1, [7:6]=sel2
+//    +2..5 : outcome bytes (0xFF = ignore; otherwise target seg index or >=0x80 next room)
+//      +12 : pre-window countdown ticks (30.5 Hz; 1..31 = ~1.0s early warning preview)
+//   +13..15: sub-window 0..2 active duration ticks (first non-zero is the open sub-window)
+//
+// Because 0xA0E0 holds BOTH winning moves AND wrong-move death traps (each pointing to a target
+// segment in ROM), a tiny FSM walks Port B of u_prog_rom right as 0xA008[2] rises 0->1 and marks
+// tr_s_ok[slot][k] = 1 ONLY for outcomes that survive or advance (filtering out death/skull clips
+// where target iy0[4]|iy0[5] == 1, up to 4 hops).
+
+// Auto-detect ROM scene table base address during program ROM download (index 0):
+// Every DL Rev E/F/F2, DLE 1.1/2.1, and Space Ace A/A2/A3 ROM has the unique sequence
+//   78 CB 27 5F 16 00 21 <tbl_lo> <tbl_hi>
+// right inside the segment loader (~0x155E..0x15D2).
+reg  [3:0] tr_pat_st    = 4'd0;
+reg [15:0] tr_tbl_base  = 16'd0;
+reg        tr_tbl_valid = 1'b0;
+always_ff @(posedge clk_sys) begin
+    if (ioctl_wr && rom_cs_i) begin
+        if (ioctl_addr == 25'd0) begin
+            tr_pat_st    <= 4'd0;
+            tr_tbl_valid <= 1'b0;
+        end else if (ioctl_addr < 25'h02000 && !tr_tbl_valid) begin
+            case (tr_pat_st)
+                4'd0: tr_pat_st <= (ioctl_data == 8'h78) ? 4'd1 : 4'd0;
+                4'd1: tr_pat_st <= (ioctl_data == 8'hCB) ? 4'd2 : (ioctl_data == 8'h78) ? 4'd1 : 4'd0;
+                4'd2: tr_pat_st <= (ioctl_data == 8'h27) ? 4'd3 : (ioctl_data == 8'h78) ? 4'd1 : 4'd0;
+                4'd3: tr_pat_st <= (ioctl_data == 8'h5F) ? 4'd4 : (ioctl_data == 8'h78) ? 4'd1 : 4'd0;
+                4'd4: tr_pat_st <= (ioctl_data == 8'h16) ? 4'd5 : (ioctl_data == 8'h78) ? 4'd1 : 4'd0;
+                4'd5: tr_pat_st <= (ioctl_data == 8'h00) ? 4'd6 : (ioctl_data == 8'h78) ? 4'd1 : 4'd0;
+                4'd6: tr_pat_st <= (ioctl_data == 8'h21) ? 4'd7 : (ioctl_data == 8'h78) ? 4'd1 : 4'd0;
+                4'd7: begin
+                    tr_tbl_base[7:0] <= ioctl_data;
+                    tr_pat_st        <= 4'd8;
+                end
+                4'd8: begin
+                    tr_tbl_base[15:8] <= ioctl_data;
+                    tr_tbl_valid      <= 1'b1;
+                    tr_pat_st         <= 4'd0;
+                end
+                default: tr_pat_st <= 4'd0;
+            endcase
+        end
+    end
+end
+
+wire        tr_ram_we   = dl_ram & ~is_thayers & ~n_wr;
+wire [10:0] tr_addr11   = cpu_A[10:0];
+wire [10:0] tr_slot_off = tr_addr11 - 11'h0E0;
+wire        tr_slot_hit = tr_ram_we & (tr_addr11 >= 11'h0E0) & (tr_addr11 < 11'h1E0);
+wire  [3:0] tr_slot_idx = tr_slot_off[7:4];
+wire  [3:0] tr_byte_idx = tr_slot_off[3:0];
+
+reg         tr_seg_run;       // snooped 0xA008[2]
+reg         tr_seg_run_q;
+reg   [6:0] tr_scene_id;      // snooped 0xA00E[6:0]
+reg         tr_accepted;      // set on 0xA05A write while tr_seg_run==1; cleared on next segment load
+reg  [15:0] tr_s_active;      // slot +0 bit 7 (16 slots)
+reg  [15:0] tr_s_prim;        // slot +0 bit 4 (primary/main-path move flag)
+reg   [3:0] tr_s_dir   [0:15]; // slot +0 bits [3:0]
+reg   [7:0] tr_s_hdr1  [0:15]; // slot +1
+reg   [7:0] tr_out_mem [0:63]; // raw outcome bytes: {slot[3:0], k[1:0]}
+reg   [3:0] tr_s_ok    [0:15]; // classified GOOD/WIN flags (1=survive/win, 0=death/ignore)
+reg  [15:0] tr_s_t0_nz, tr_s_t0_soon; // slot +12: !=0, <=14 (~0.46s, SDQ-matched lead time)
+reg  [15:0] tr_s_t1_nz, tr_s_t1_soon; // slot +13: !=0, <=14 (~0.46s)
+reg  [15:0] tr_s_t2_nz, tr_s_t2_soon; // slot +14: !=0, <=14 (~0.46s)
+reg  [15:0] tr_s_t3_nz;               // slot +15: !=0
+
+wire        tr_d_nz   = (cpu_Dout != 8'd0);
+wire        tr_d_soon = (cpu_Dout != 8'd0) && (cpu_Dout <= 8'd14);
+
+// ROM-walking outcome classifier FSM (Port B of shared u_prog_rom)
+localparam [3:0]
+    TRF_IDLE    = 4'd0,
+    TRF_SC_LO   = 4'd1,
+    TRF_SC_HI   = 4'd2,
+    TRF_PICK    = 4'd3,
+    TRF_SEG_LO  = 4'd4,
+    TRF_SEG_HI  = 4'd5,
+    TRF_B0      = 4'd6,
+    TRF_B1      = 4'd7,
+    TRF_DONE    = 4'd8;
+
+reg   [3:0] trf_st;
+reg         trf_wait;         // 1-cycle wait for synchronous ROM Port B read
+reg  [15:0] trf_rom_a;
+reg  [15:0] trf_sc_ptr;
+reg  [15:0] trf_seg_ptr;
+reg   [7:0] trf_b0;
+reg   [3:0] trf_slot;
+reg   [1:0] trf_k;
+reg   [6:0] trf_cur;
+reg   [2:0] trf_hop;
+reg         trf_ready;
+assign tr_rom_addr = trf_rom_a;
+
+wire [5:0] trf_out_idx = {trf_slot, trf_k};
+wire [7:0] trf_out_val = tr_out_mem[trf_out_idx];
+
+integer ti_seq;
+always_ff @(posedge clk_sys) begin
+    if (!reset || is_thayers) begin
+        tr_seg_run   <= 1'b0;
+        tr_seg_run_q <= 1'b0;
+        tr_scene_id  <= 7'd0;
+        tr_accepted  <= 1'b0;
+        tr_s_active  <= 16'd0;
+        tr_s_prim    <= 16'd0;
+        tr_s_t0_nz   <= 16'd0; tr_s_t0_soon <= 16'd0;
+        tr_s_t1_nz   <= 16'd0; tr_s_t1_soon <= 16'd0;
+        tr_s_t2_nz   <= 16'd0; tr_s_t2_soon <= 16'd0;
+        tr_s_t3_nz   <= 16'd0;
+        for (ti_seq = 0; ti_seq < 16; ti_seq = ti_seq + 1) begin
+            tr_s_dir[ti_seq]  <= 4'd0;
+            tr_s_hdr1[ti_seq] <= 8'd0;
+            tr_s_ok[ti_seq]   <= 4'd0;
+        end
+        trf_st      <= TRF_IDLE;
+        trf_wait    <= 1'b0;
+        trf_rom_a   <= 16'd0;
+        trf_sc_ptr  <= 16'd0;
+        trf_seg_ptr <= 16'd0;
+        trf_b0      <= 8'd0;
+        trf_slot    <= 4'd0;
+        trf_k       <= 2'd0;
+        trf_cur     <= 7'd0;
+        trf_hop     <= 3'd0;
+        trf_ready   <= 1'b0;
+    end else begin
+        tr_seg_run_q <= tr_seg_run;
+
+        if (tr_ram_we && (tr_addr11 == 11'h008)) begin
+            tr_seg_run <= cpu_Dout[2];
+            if (!cpu_Dout[2]) begin
+                tr_accepted <= 1'b0;
+                trf_ready   <= 1'b0;
+                trf_st      <= TRF_IDLE;
+            end
+        end
+        if (tr_ram_we && (tr_addr11 == 11'h00E)) begin
+            tr_scene_id <= cpu_Dout[6:0];
+        end
+        if (tr_ram_we && (tr_addr11 == 11'h05A) && tr_seg_run) begin
+            tr_accepted <= 1'b1;
+        end
+        if (tr_slot_hit) begin
+            case (tr_byte_idx)
+                4'd0: begin
+                    tr_s_active[tr_slot_idx] <= cpu_Dout[7];
+                    tr_s_prim[tr_slot_idx]   <= cpu_Dout[4];
+                    tr_s_dir[tr_slot_idx]    <= cpu_Dout[3:0];
+                end
+                4'd1: tr_s_hdr1[tr_slot_idx] <= cpu_Dout;
+                4'd2: tr_out_mem[{tr_slot_idx, 2'd0}] <= cpu_Dout;
+                4'd3: tr_out_mem[{tr_slot_idx, 2'd1}] <= cpu_Dout;
+                4'd4: tr_out_mem[{tr_slot_idx, 2'd2}] <= cpu_Dout;
+                4'd5: tr_out_mem[{tr_slot_idx, 2'd3}] <= cpu_Dout;
+                4'd12: begin
+                    tr_s_t0_nz[tr_slot_idx]   <= tr_d_nz;
+                    tr_s_t0_soon[tr_slot_idx] <= tr_d_soon;
+                end
+                4'd13: begin
+                    tr_s_t1_nz[tr_slot_idx]   <= tr_d_nz;
+                    tr_s_t1_soon[tr_slot_idx] <= tr_d_soon;
+                end
+                4'd14: begin
+                    tr_s_t2_nz[tr_slot_idx]   <= tr_d_nz;
+                    tr_s_t2_soon[tr_slot_idx] <= tr_d_soon;
+                end
+                4'd15: tr_s_t3_nz[tr_slot_idx] <= tr_d_nz;
+                default: ;
+            endcase
+        end
+
+        // Trigger ROM classification on rising edge of tr_seg_run (0xA008[2]: 0->1)
+        if (tr_seg_run && !tr_seg_run_q) begin
+            trf_ready <= 1'b0;
+            trf_slot  <= 4'd0;
+            trf_k     <= 2'd0;
+            if (tr_tbl_valid && tr_s_active[0]) begin
+                trf_rom_a <= tr_tbl_base + {8'd0, tr_scene_id, 1'b0};
+                trf_wait  <= 1'b1;
+                trf_st    <= TRF_SC_LO;
+            end else begin
+                // No active slots (cutscene/attract) or unknown ROM fallback
+                trf_st    <= TRF_PICK;
+            end
+        end else begin
+            case (trf_st)
+                TRF_IDLE: ;
+
+                TRF_SC_LO: begin
+                    if (trf_wait) trf_wait <= 1'b0;
+                    else begin
+                        trf_sc_ptr[7:0] <= tr_rom_data;
+                        trf_rom_a       <= trf_rom_a + 16'd1;
+                        trf_wait        <= 1'b1;
+                        trf_st          <= TRF_SC_HI;
+                    end
+                end
+
+                TRF_SC_HI: begin
+                    if (trf_wait) trf_wait <= 1'b0;
+                    else begin
+                        trf_sc_ptr[15:8] <= tr_rom_data;
+                        trf_st           <= TRF_PICK;
+                    end
+                end
+
+                TRF_PICK: begin
+                    if (!tr_s_active[trf_slot]) begin
+                        trf_ready <= 1'b1;
+                        trf_st    <= TRF_DONE;
+                    end else if (!tr_tbl_valid) begin
+                        // Fallback if ROM signature wasn't found: any non-0xFF outcome
+                        tr_s_ok[trf_slot][trf_k] <= (trf_out_val != 8'hFF);
+                        if (trf_k == 2'd3) begin
+                            trf_k <= 2'd0;
+                            if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
+                            else trf_slot <= trf_slot + 4'd1;
+                        end else trf_k <= trf_k + 2'd1;
+                    end else if (trf_out_val == 8'hFF) begin
+                        tr_s_ok[trf_slot][trf_k] <= 1'b0;
+                        if (trf_k == 2'd3) begin
+                            trf_k <= 2'd0;
+                            if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
+                            else trf_slot <= trf_slot + 4'd1;
+                        end else trf_k <= trf_k + 2'd1;
+                    end else if (trf_out_val[7]) begin
+                        // Bit 7 == 1 -> jump to next scene/room -> WIN!
+                        tr_s_ok[trf_slot][trf_k] <= 1'b1;
+                        if (trf_k == 2'd3) begin
+                            trf_k <= 2'd0;
+                            if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
+                            else trf_slot <= trf_slot + 4'd1;
+                        end else trf_k <= trf_k + 2'd1;
+                    end else begin
+                        // Follow seg_ptr = ROM16[trf_sc_ptr + cur*2]
+                        trf_cur   <= trf_out_val[6:0];
+                        trf_hop   <= 3'd0;
+                        trf_rom_a <= trf_sc_ptr + {8'd0, trf_out_val[6:0], 1'b0};
+                        trf_wait  <= 1'b1;
+                        trf_st    <= TRF_SEG_LO;
+                    end
+                end
+
+                TRF_SEG_LO: begin
+                    if (trf_wait) trf_wait <= 1'b0;
+                    else begin
+                        trf_seg_ptr[7:0] <= tr_rom_data;
+                        trf_rom_a        <= trf_rom_a + 16'd1;
+                        trf_wait         <= 1'b1;
+                        trf_st           <= TRF_SEG_HI;
+                    end
+                end
+
+                TRF_SEG_HI: begin
+                    if (trf_wait) trf_wait <= 1'b0;
+                    else begin
+                        trf_seg_ptr[15:8] <= tr_rom_data;
+                        trf_rom_a         <= {tr_rom_data, trf_seg_ptr[7:0]};
+                        trf_wait          <= 1'b1;
+                        trf_st            <= TRF_B0;
+                    end
+                end
+
+                TRF_B0: begin
+                    if (trf_wait) trf_wait <= 1'b0;
+                    else begin
+                        trf_b0 <= tr_rom_data;
+                        if (tr_rom_data[7]) begin
+                            // Target segment has move slots -> ALIVE / WIN!
+                            tr_s_ok[trf_slot][trf_k] <= 1'b1;
+                            trf_st <= TRF_PICK;
+                            if (trf_k == 2'd3) begin
+                                trf_k <= 2'd0;
+                                if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
+                                else trf_slot <= trf_slot + 4'd1;
+                            end else trf_k <= trf_k + 2'd1;
+                        end else if (tr_rom_data[4] || tr_rom_data[5]) begin
+                            // Target segment has iy0 bit 4 (death) or bit 5 (skull) -> DEAD!
+                            tr_s_ok[trf_slot][trf_k] <= 1'b0;
+                            trf_st <= TRF_PICK;
+                            if (trf_k == 2'd3) begin
+                                trf_k <= 2'd0;
+                                if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
+                                else trf_slot <= trf_slot + 4'd1;
+                            end else trf_k <= trf_k + 2'd1;
+                        end else begin
+                            // No-slot non-death segment -> read iy1 (next segment / room)
+                            trf_rom_a <= trf_seg_ptr + 16'd1;
+                            trf_wait  <= 1'b1;
+                            trf_st    <= TRF_B1;
+                        end
+                    end
+                end
+
+                TRF_B1: begin
+                    if (trf_wait) trf_wait <= 1'b0;
+                    else begin
+                        if (tr_rom_data[7]) begin
+                            // iy1 bit 7 == 1 -> advances to next room -> WIN!
+                            tr_s_ok[trf_slot][trf_k] <= 1'b1;
+                            trf_st <= TRF_PICK;
+                            if (trf_k == 2'd3) begin
+                                trf_k <= 2'd0;
+                                if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
+                                else trf_slot <= trf_slot + 4'd1;
+                            end else trf_k <= trf_k + 2'd1;
+                        end else if (trf_hop < 3'd3) begin
+                            // Follow 1-hop cutscene chain (up to 4 total hops)
+                            trf_hop   <= trf_hop + 3'd1;
+                            trf_cur   <= tr_rom_data[6:0];
+                            trf_rom_a <= trf_sc_ptr + {8'd0, tr_rom_data[6:0], 1'b0};
+                            trf_wait  <= 1'b1;
+                            trf_st    <= TRF_SEG_LO;
+                        end else begin
+                            // Hop limit exceeded -> treat as non-winning
+                            tr_s_ok[trf_slot][trf_k] <= 1'b0;
+                            trf_st <= TRF_PICK;
+                            if (trf_k == 2'd3) begin
+                                trf_k <= 2'd0;
+                                if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
+                                else trf_slot <= trf_slot + 4'd1;
+                            end else trf_k <= trf_k + 2'd1;
+                        end
+                    end
+                end
+
+                TRF_DONE: ;
+                default: trf_st <= TRF_IDLE;
+            endcase
+        end
+    end
+end
+
+// Sequential 1-slot-per-clock evaluator (sweeps all 16 slots in <=32 clocks = 400 ns @ 80 MHz,
+// saving ~400 ALMs / ~40 LABs vs an unrolled 16-slot combinational tree!):
+//   Pass 0: ignore diagonals (dir not in {0,1,2,4,8}) and pick ONE canonical live winning action
+//           (preferring primary b0.bit4==1, then first live cardinal slot in ROM table order).
+//   Pass 1: evaluate active & preview timers ONLY for the single chosen direction, then latch
+//           tr_act_r / tr_pre_r (active suppresses preview so strictly <=1 action ever displays).
+reg  [3:0] tr_sc_idx;
+reg        tr_sc_pass;
+reg        tr_sc_chain;
+reg  [4:0] tr_sc_prim, tr_sc_any, tr_pick_dir;
+reg  [4:0] tr_act_acc, tr_pre_acc;
+reg  [4:0] tr_act_r,   tr_pre_r;
+
+wire       sc_en    = tr_seg_run & trf_ready & ~tr_accepted & ~is_thayers;
+wire       sc_act   = tr_sc_chain & tr_s_active[tr_sc_idx];
+wire [3:0] sc_dir   = tr_s_dir[tr_sc_idx];
+wire       sc_card  = (sc_dir == 4'd0) || (sc_dir == 4'd1) || (sc_dir == 4'd2) ||
+                      (sc_dir == 4'd4) || (sc_dir == 4'd8);
+wire [4:0] sc_mask  = (sc_dir == 4'd0) ? 5'b10000 : {1'b0, sc_dir};
+wire [7:0] sc_hdr1  = tr_s_hdr1[tr_sc_idx];
+wire [1:0] sc_cnt   = sc_hdr1[1:0];
+wire [3:0] sc_okv   = tr_s_ok[tr_sc_idx];
+wire       sc_ok0   = sc_okv[sc_hdr1[3:2]];
+wire       sc_ok1   = sc_okv[sc_hdr1[5:4]];
+wire       sc_ok2   = sc_okv[sc_hdr1[7:6]];
+wire       sc_t0n   = tr_s_t0_nz[tr_sc_idx];
+wire       sc_t0s   = tr_s_t0_soon[tr_sc_idx];
+wire       sc_t1n   = tr_s_t1_nz[tr_sc_idx];
+wire       sc_t1s   = tr_s_t1_soon[tr_sc_idx];
+wire       sc_t2n   = tr_s_t2_nz[tr_sc_idx];
+wire       sc_t2s   = tr_s_t2_soon[tr_sc_idx];
+wire       sc_t3n   = tr_s_t3_nz[tr_sc_idx];
+wire       sc_live  = ((sc_cnt >= 2'd1) && sc_t1n && sc_ok0) ||
+                      ((sc_cnt >= 2'd2) && sc_t2n && sc_ok1) ||
+                      ((sc_cnt >= 2'd3) && sc_t3n && sc_ok2);
+
+reg        sc_hit_act, sc_hit_pre;
+always @* begin
+    sc_hit_act = 1'b0;
+    sc_hit_pre = 1'b0;
+    if (sc_act && sc_card && (sc_mask == tr_pick_dir)) begin
+        if (sc_t0n) begin
+            if (sc_t0s && (sc_cnt >= 2'd1) && sc_t1n && sc_ok0)
+                sc_hit_pre = 1'b1;
+        end else if ((sc_cnt >= 2'd1) && sc_t1n) begin
+            if (sc_ok0)
+                sc_hit_act = 1'b1;
+            else if (sc_t1s && (sc_cnt >= 2'd2) && sc_t2n && sc_ok1)
+                sc_hit_pre = 1'b1;
+        end else if ((sc_cnt >= 2'd2) && sc_t2n) begin
+            if (sc_ok1)
+                sc_hit_act = 1'b1;
+            else if (sc_t2s && (sc_cnt >= 2'd3) && sc_t3n && sc_ok2)
+                sc_hit_pre = 1'b1;
+        end else if ((sc_cnt >= 2'd3) && sc_t3n) begin
+            if (sc_ok2)
+                sc_hit_act = 1'b1;
+        end
+    end
+end
+
+wire [4:0] sc_nxt_prim = (sc_act && sc_card && sc_live && tr_s_prim[tr_sc_idx] && (tr_sc_prim == 5'd0))
+                         ? sc_mask : tr_sc_prim;
+wire [4:0] sc_nxt_any  = (sc_act && sc_card && sc_live && (tr_sc_any == 5'd0))
+                         ? sc_mask : tr_sc_any;
+wire [4:0] sc_nxt_act  = sc_hit_act ? (tr_act_acc | sc_mask) : tr_act_acc;
+wire [4:0] sc_nxt_pre  = sc_hit_pre ? (tr_pre_acc | sc_mask) : tr_pre_acc;
+
+always_ff @(posedge clk_sys) begin
+    if (!reset || !sc_en) begin
+        tr_sc_idx   <= 4'd0;
+        tr_sc_pass  <= 1'b0;
+        tr_sc_chain <= 1'b1;
+        tr_sc_prim  <= 5'd0;
+        tr_sc_any   <= 5'd0;
+        tr_pick_dir <= 5'd0;
+        tr_act_acc  <= 5'd0;
+        tr_pre_acc  <= 5'd0;
+        tr_act_r    <= 5'd0;
+        tr_pre_r    <= 5'd0;
+    end else if (!tr_sc_pass) begin
+        if (!sc_act || (tr_sc_idx == 4'd15)) begin
+            tr_pick_dir <= (sc_nxt_prim != 5'd0) ? sc_nxt_prim : sc_nxt_any;
+            tr_sc_pass  <= 1'b1;
+            tr_sc_idx   <= 4'd0;
+            tr_sc_chain <= 1'b1;
+            tr_act_acc  <= 5'd0;
+            tr_pre_acc  <= 5'd0;
+        end else begin
+            tr_sc_prim  <= sc_nxt_prim;
+            tr_sc_any   <= sc_nxt_any;
+            tr_sc_chain <= 1'b1;
+            tr_sc_idx   <= tr_sc_idx + 4'd1;
+        end
+    end else begin
+        if (!sc_act || (tr_sc_idx == 4'd15)) begin
+            tr_act_r    <= sc_nxt_act;
+            tr_pre_r    <= (sc_nxt_act != 5'd0) ? 5'd0 : sc_nxt_pre;
+            tr_sc_pass  <= 1'b0;
+            tr_sc_idx   <= 4'd0;
+            tr_sc_chain <= 1'b1;
+            tr_sc_prim  <= 5'd0;
+            tr_sc_any   <= 5'd0;
+        end else begin
+            tr_act_acc  <= sc_nxt_act;
+            tr_pre_acc  <= sc_nxt_pre;
+            tr_sc_chain <= 1'b1;
+            tr_sc_idx   <= tr_sc_idx + 4'd1;
+        end
+    end
+end
+assign trainer_act_o = tr_act_r;
+assign trainer_pre_o = tr_pre_r;
 
 //-------------------------------------------------------- AY-3-8910 -----------------------------------------------------------//
 

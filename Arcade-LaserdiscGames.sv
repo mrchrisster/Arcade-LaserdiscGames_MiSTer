@@ -167,7 +167,7 @@ assign ay_bias = (brd[BRD_MACH3] | brd[BRD_AST]) ? 18'sd0 : 18'sd12288;
 // Every board used to carry its own 64K dpram: four copies, 256 M10K, of which
 // at most one is ever addressed.  Pooling them frees ~192 M10K.  Each board now
 // presents a 16-bit read address and takes the shared data back.
-wire [15:0] dl_rom_a, cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a, rb_rom_a, bl_rom_a, es_rom_a, is_rom_a;
+wire [15:0] dl_rom_a, dl_tr_rom_a, cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a, rb_rom_a, bl_rom_a, es_rom_a, is_rom_a;
 wire  [7:0] prog_q;
 wire [15:0] prog_rd_a = brd[BRD_IST]   ? is_rom_a :
                         brd[BRD_ESH]   ? es_rom_a :
@@ -227,6 +227,7 @@ localparam CONF_STR = {
 	"H2O[40:39],Steering,Normal,Soft,Softer;",
 	"H3O[41],Up/Down,Normal,Swapped;",
 	"H4O[42],Autosave Scores,On,Off;",
+	"H6O[60:59],Training (Arrows),Off,On,Active Only;",
 	"-;",
 	"P1,Video;",
 	"P1O[58:57],Video Timing,Auto,HDMI 480p,CRT 480i,CRT 240p;",
@@ -344,7 +345,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.status(status),
 	.status_in({64'd0, status_new}),
 	.status_set(status_migrate),
-	.status_menumask({~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
+	.status_menumask({~(brd[BRD_DL] & ~is_thayers), ~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(hps_ioctl_download),
 	.ioctl_upload(ioctl_upload),
@@ -862,6 +863,7 @@ end
 wire [39:0] dsw40 = {dip_sw[4], dip_sw[3], dip_sw[2], dip_sw[1], dip_sw[0]};
 wire [1:0] skill_level;   // from DragonsLair_CPU's scoreboard snoop
 wire [1:0] skill_dl;
+wire [4:0] trainer_act_dl, trainer_pre_dl;
 wire [16:0] ld_frame_dl;
 wire        seek_pulse_dl, play_end_dl, ld_playing_dl;
 wire game_run = ~reset;
@@ -1252,6 +1254,7 @@ assign ram4_o.a_q = ram4_qa;  assign ram4_o.b_q = ram4_qb;
 DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 (
 	.rom_addr(dl_rom_a), .rom_data(prog_q),
+	.tr_rom_addr(dl_tr_rom_a), .tr_rom_data(prog_qb),
 	.tq_keys(tq_keys | tq_pad),
 	.dbg_ld_status(dbg_ld_status_dl),
 	.dbg_d0_seen(dbg_d0_seen_dl),
@@ -1285,6 +1288,8 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 
 	.led_digits_o(led_digits_dl),
 	.skill_o(skill_dl),
+	.trainer_act_o(trainer_act_dl),
+	.trainer_pre_o(trainer_pre_dl),
 	.dbg_led(dbg_led_dl),
 	.ld_frame_o(ld_frame_dl), .ld_search_cmd_o(seek_pulse_dl),   // HLE-DRIVE /
 	.ld_play_end_o(play_end_dl),
@@ -1914,7 +1919,7 @@ mach3_sound #(.CLK_HZ(CORE_CLK_HZ)) mach3_snd
     .ram_i(m3_ram4_i), .ram_o(ram4_o)
 );
 assign audio_r_m3 = audio_l_m3;
-assign prog_ab = {1'b1, m3_snd_rom_a[13], 1'b1, m3_snd_rom_a[12:0]};
+assign prog_ab = brd[BRD_DL] ? dl_tr_rom_a : {1'b1, m3_snd_rom_a[13], 1'b1, m3_snd_rom_a[12:0]};
 
 mach3_video mach3_gfx
 (
@@ -2055,7 +2060,7 @@ assign cl_ram1_i   = '0; assign sd_ram1_i   = '0; assign gp_ram1_i   = '0; assig
 assign gp_ram2_i   = '0; assign m3_ram2_i   = '0; assign as_ram2_i   = '0;
 assign gp_ram3_i   = '0; assign m3_ram3_i   = '0; assign as_ram3_i   = '0;
 assign gp_ram4_i   = '0; assign as_ram4_i   = '0; assign m3_ram4_i   = '0; assign m3_ay_0_i   = '0;
-assign prog_ab     = '0;
+assign prog_ab     = dl_tr_rom_a;
 
 assign cliff_ovl_color  = 4'd0;  assign cliff_ovl_opaque = 1'b0;
 assign sdq_ovl_rgb      = 24'd0; assign sdq_ovl_opaque   = 1'b0;
@@ -2816,6 +2821,11 @@ reg  [1:0] skl_dot_s1,  skl_dot;
 reg [63:0] led_dot_s1,  led_dot;
 reg  [1:0] sl_dot_s1,   sl_dot;
 reg  [2:0] ps_dot_s1,   ps_dot;
+reg  [1:0] trm_dot_s1,  trm_dot;
+reg  [4:0] tra_dot_s1,  tra_dot;
+reg  [4:0] trp_dot_s1,  trp_dot;
+reg        tr_vb_q;
+reg  [2:0] tr_flash_cnt;
 
 always @(posedge clk_vid_27) begin
     hsz_dot_s1  <= mpeg_hsz_dec;    hsz_dot  <= hsz_dot_s1;
@@ -2830,6 +2840,15 @@ always @(posedge clk_vid_27) begin
     led_dot_s1  <= led_digits_flat; led_dot  <= led_dot_s1;
     sl_dot_s1   <= status[16:15];   sl_dot   <= sl_dot_s1;
     ps_dot_s1   <= status[45:43];   ps_dot   <= ps_dot_s1;
+    trm_dot_s1  <= (brd[BRD_DL] & ~is_thayers) ? status[60:59] : 2'd0;
+    trm_dot     <= trm_dot_s1;
+    tra_dot_s1  <= trainer_act_dl;  tra_dot  <= tra_dot_s1;
+    trp_dot_s1  <= trainer_pre_dl;  trp_dot  <= trp_dot_s1;
+    tr_vb_q     <= mpeg_vb_al;
+    if (tra_dot == 5'd0)
+        tr_flash_cnt <= 3'b100;     // start bright flash immediately when active window opens
+    else if (mpeg_vb_al & ~tr_vb_q)
+        tr_flash_cnt <= tr_flash_cnt + 3'd1;
 end
 
 wire        il_dot      = (vt_dot == 2'd1);
@@ -2896,11 +2915,27 @@ led_band #(.X_START(16'd58), .SCALE_LOG2(2'd1), .X_START_SKILL(16'd22)) led_band
     .seg_lit    (led_lit)
 );
 
+wire        tr_ovl_opaque;
+wire [23:0] tr_ovl_rgb;
+dl_trainer_osd u_dl_trainer (
+    .hc          (dot_x_512),
+    .vc          (dot_y_vid),
+    .crt_240p    (p240_dot),
+    .enable_mode (trm_dot),
+    .is_spaceace (sa_dot),
+    .flash_on    (tr_flash_cnt[2]),
+    .act_mask    (tra_dot),
+    .pre_mask    (trp_dot),
+    .opaque      (tr_ovl_opaque),
+    .rgb         (tr_ovl_rgb)
+);
+
 wire       dot_band_lit = led_lit & ~boff_dot & mpeg_pixel_en & dot_in_pic;
+wire       dot_tr_lit   = tr_ovl_opaque & mpeg_pixel_en & dot_in_pic;
 wire       dot_ovl_lit  = dot_ovl_opaque & mpeg_pixel_en;
-wire [7:0] comp_dot_r   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'hFF : dot_ovl_lit ? dot_ovl_rgb[23:16] : (sblk_dot ? 8'h00 : mpeg_r);
-wire [7:0] comp_dot_g   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_ovl_lit ? dot_ovl_rgb[15:8]  : (sblk_dot ? 8'h00 : mpeg_g);
-wire [7:0] comp_dot_b   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_ovl_lit ? dot_ovl_rgb[7:0]   : (sblk_dot ? 8'h00 : mpeg_b);
+wire [7:0] comp_dot_r   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'hFF : dot_tr_lit ? tr_ovl_rgb[23:16] : dot_ovl_lit ? dot_ovl_rgb[23:16] : (sblk_dot ? 8'h00 : mpeg_r);
+wire [7:0] comp_dot_g   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_tr_lit ? tr_ovl_rgb[15:8]  : dot_ovl_lit ? dot_ovl_rgb[15:8]  : (sblk_dot ? 8'h00 : mpeg_g);
+wire [7:0] comp_dot_b   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_tr_lit ? tr_ovl_rgb[7:0]   : dot_ovl_lit ? dot_ovl_rgb[7:0]   : (sblk_dot ? 8'h00 : mpeg_b);
 
 // 1-pixel/clock gamma LUT (supports both ce_pix=1 @ 27 MHz 480p/24p and ce_pix=~h_pos[0] @ 13.5 MHz 15 kHz)
 wire        dot_ce_pix = crt15k_dot ? ~mpeg_h_pos_al[0] : 1'b1;
