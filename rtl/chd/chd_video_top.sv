@@ -467,13 +467,20 @@ module chd_video_top
     // Sync dot_vbl_tgl -> clk_core for genlocked 59.94006 Hz field_tick
     reg [2:0] core_vbl_sync;
 
-    // 44,056 (NTSC) / 44,100 (PAL) Hz sample NCO from 80 MHz clk_core with gentle +/-0.47% FIFO fill trim
+    // Native CHD sample rate NCO from 80 MHz clk_core (44056, 44100, 48000, etc.)
+    // with gentle +/-0.39% (>>8) FIFO-fill trim so audio locks cleanly to 480i/480p/240p/576i/576p.
+    reg  [15:0] aud_rate_s1, aud_rate_core;
     wire [10:0] aud_fill_core = aud_wptr_core - aud_rptr[11:1];
-    wire [26:0] aud_nom       = chd_pal_mode ? 27'd44100 : 27'd44056;
-    wire [26:0] aud_step      = (aud_fill_core > 11'd700) ? 27'd44260 :
-                                (aud_fill_core < 11'd250) ? 27'd43850 :
+    wire [15:0] aud_trim      = {8'd0, aud_rate_core[15:8]};
+    wire [26:0] aud_nom       = {11'd0, aud_rate_core};
+    wire [26:0] aud_hi        = aud_nom + {11'd0, aud_trim};
+    wire [26:0] aud_lo        = aud_nom - {11'd0, aud_trim};
+    wire [26:0] aud_step      = (aud_fill_core > 11'd740) ? aud_hi :
+                                (aud_fill_core < 11'd250) ? aud_lo :
                                                             aud_nom;
-    wire [10:0] aud_prime_thr = chd_pal_mode ? 11'd420 : 11'd360;
+    wire [10:0] aud_prime_thr = chd_pal_mode
+        ? ((aud_rate_core >= 16'd46000) ? 11'd460 : 11'd420)
+        : ((aud_rate_core >= 16'd46000) ? 11'd390 : 11'd360);
     reg  [26:0] aud_nco;
     reg         aud_primed;            // holds off drain until 1 field (~16 ms) is buffered after seek!
     wire        aud_tick = (aud_nco + aud_step >= 27'd80_000_000);
@@ -486,6 +493,8 @@ module chd_video_top
         if (reset_core) begin
             core_vbl_sync  <= 3'b000;
             chd_vsync_tick <= 1'b0;
+            aud_rate_s1    <= 16'd44056;
+            aud_rate_core  <= 16'd44056;
             aud_wg_s1      <= 11'd0;
             aud_wg_s2      <= 11'd0;
             aud_wptr_core  <= 11'd0;
@@ -497,6 +506,8 @@ module chd_video_top
         end else begin
             core_vbl_sync  <= {core_vbl_sync[1:0], dot_vbl_tgl};
             chd_vsync_tick <= core_vbl_sync[2] ^ core_vbl_sync[1];
+            aud_rate_s1    <= mem_aud_rate;
+            aud_rate_core  <= aud_rate_s1;
 
             aud_wg_s1 <= aud_wptr_gray;
             aud_wg_s2 <= aud_wg_s1;
@@ -623,6 +634,7 @@ module chd_video_top
     reg        mem_host_ready;
     reg        mem_has_avld;
     reg        mem_pal_mode;           // 1 for PAL 576i 50 Hz CHDs (MBX_RX[0] bit 2)
+    reg [15:0] mem_aud_rate;           // Native CHD audio sample rate in Hz (MBX_RX[1][47:32])
     reg [10:0] mem_host_w;
     reg  [9:0] mem_host_h;
     reg [31:0] mem_total_fields;
@@ -778,6 +790,7 @@ module chd_video_top
             mem_host_h        <= 10'd262;
             mem_total_fields  <= 32'd0;
             mem_missed_fields <= 32'd0;
+            mem_aud_rate      <= 16'd44056;
             mem_decoded_fields<= 32'd0;
             mem_disp_field_idx<= 32'd0;
             mem_avld_valid    <= 1'b0;
@@ -1065,7 +1078,7 @@ module chd_video_top
                         ddr3_byteenable <= 8'hFF;
                         ddr3_write      <= 1'b1;
                         case (dm_cnt[2:0])
-                            3'd0: ddr3_writedata <= {MAGIC_CHD1, 27'd0, mem_squelch, mem_playing, mem_chd_live};
+                            3'd0: ddr3_writedata <= {MAGIC_CHD1, 26'd0, 1'b1, mem_squelch, mem_playing, mem_chd_live};
                             3'd1: ddr3_writedata <= {mem_req_seq, 14'd0, mem_req_fnum, mem_req_track};
                             3'd2: ddr3_writedata <= {mem_decoded_fields, mem_missed_fields};
                             3'd3: ddr3_writedata <= {8'd0, mem_avld_l1718, mem_disp_field_idx};
@@ -1097,10 +1110,13 @@ module chd_video_top
                                 mem_host_w       <= mrx[0][26:16];
                                 mem_host_h       <= mrx[0][15:6];
                                 mem_total_fields <= mrx[1][31:0];
+                                mem_aud_rate     <= (mrx[1][47:32] >= 16'd8000) ? mrx[1][47:32]
+                                                                                : (mrx[0][2] ? 16'd44100 : 16'd44056);
                             end else begin
                                 mem_host_ready   <= 1'b0;
                                 mem_has_avld     <= 1'b0;
                                 mem_pal_mode     <= 1'b0;
+                                mem_aud_rate     <= 16'd44056;
                             end
                             dm_st <= DM_IDLE;
                         end else begin

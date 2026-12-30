@@ -28,6 +28,7 @@ module dl_trainer_osd (
     input  wire        crt_240p,
     input  wire  [1:0] enable_mode,
     input  wire        is_spaceace,
+    input  wire        flash_on,
     input  wire  [4:0] act_mask,
     input  wire  [4:0] pre_mask,
     output reg         opaque,
@@ -51,36 +52,24 @@ module dl_trainer_osd (
 
     // ------------------------------------------------------------------------
     // Super Don Quix-ote central area placement in (512 x 240) virtual space:
-    //   SDQ gameplay prompts cluster around median (row 13, col 13) -> center (256, 120).
-    //   - Single prompt (most moves): dead-center so eyes stay on the action.
-    //   - Multi-prompt (e.g. Left/Right choice or Dir+Sword): tight central cluster,
-    //     zero overlap and well clear of CRT overscan & top LED scoreboard.
+    //   Single action per screen -> dead center at (256, 120) so eyes stay on the action,
+    //   well clear of CRT overscan & top LED scoreboard.
     // ------------------------------------------------------------------------
-    wire [2:0] show_cnt = {2'b00, show[0]} + {2'b00, show[1]} + {2'b00, show[2]} +
-                          {2'b00, show[3]} + {2'b00, show[4]};
-    wire       multi    = (show_cnt > 3'd1);
-
-    wire [9:0] up_x0 = 10'd232;
-    wire [8:0] up_y0 = multi ? 9'd82  : 9'd108;
-    wire [9:0] dn_x0 = 10'd232;
-    wire [8:0] dn_y0 = multi ? 9'd134 : 9'd108;
-    wire [9:0] lt_x0 = multi ? 10'd176 : 10'd232;
-    wire [8:0] lt_y0 = 9'd108;
-    wire [9:0] rt_x0 = multi ? 10'd288 : 10'd232;
-    wire [8:0] rt_y0 = 9'd108;
+    localparam [9:0] ARR_X0 = 10'd232;
+    localparam [8:0] ARR_Y0 = 9'd108;
 
     wire [9:0] bd_x0 = is_spaceace ? 10'd195 : 10'd213;
     wire [9:0] bd_w2 = is_spaceace ? 10'd122 : 10'd86;   // width in 512-space (2x sprite px)
     wire [5:0] bd_w  = is_spaceace ? 6'd61   : 6'd43;    // sprite width in 1x px
-    // Center when alone; below the central cluster if combined with directional arrows
-    wire [8:0] bd_y0 = !multi ? 9'd112 : (show[1] ? 9'd162 : 9'd138);
+    localparam [8:0] BD_Y0 = 9'd112;
 
-    // Bounding-box hit tests
-    wire hit_up = show[0] && (x >= up_x0) && (x < up_x0 + 10'd48) && (yv >= up_y0) && (yv < up_y0 + 9'd24);
-    wire hit_dn = show[1] && (x >= dn_x0) && (x < dn_x0 + 10'd48) && (yv >= dn_y0) && (yv < dn_y0 + 9'd24);
-    wire hit_lt = show[2] && (x >= lt_x0) && (x < lt_x0 + 10'd48) && (yv >= lt_y0) && (yv < lt_y0 + 9'd24);
-    wire hit_rt = show[3] && (x >= rt_x0) && (x < rt_x0 + 10'd48) && (yv >= rt_y0) && (yv < rt_y0 + 9'd24);
-    wire hit_bd = show[4] && (x >= bd_x0) && (x < bd_x0 + bd_w2)  && (yv >= bd_y0) && (yv < bd_y0 + 9'd15);
+    // Shared directional bounding-box hit test + single-action priority
+    wire in_arr = (x >= ARR_X0) && (x < ARR_X0 + 10'd48) && (yv >= ARR_Y0) && (yv < ARR_Y0 + 9'd24);
+    wire hit_up = show[0] && in_arr;
+    wire hit_dn = show[1] && in_arr;
+    wire hit_lt = show[2] && in_arr;
+    wire hit_rt = show[3] && in_arr;
+    wire hit_bd = show[4] && (x >= bd_x0) && (x < bd_x0 + bd_w2) && (yv >= BD_Y0) && (yv < BD_Y0 + 9'd15);
 
     // ------------------------------------------------------------------------
     // 1. Style B ("1983 Marquee Bold") Arrow Sprite — 24x24, horizontally symmetric
@@ -156,6 +145,8 @@ module dl_trainer_osd (
     endfunction
 
     // Shared rotated lookup for whichever directional arrow box we're inside
+    wire [4:0] arr_dx = (x - ARR_X0) >> 1;
+    wire [4:0] arr_dy = yv - ARR_Y0;
     reg  [4:0] arr_r, arr_c;
     reg        arr_hit, arr_is_pre;
     always @* begin
@@ -166,23 +157,23 @@ module dl_trainer_osd (
         if (hit_up) begin
             arr_hit    = 1'b1;
             arr_is_pre = eff_pre[0];
-            arr_r      = yv - up_y0;
-            arr_c      = (x - up_x0) >> 1;
+            arr_r      = arr_dy;
+            arr_c      = arr_dx;
         end else if (hit_dn) begin
             arr_hit    = 1'b1;
             arr_is_pre = eff_pre[1];
-            arr_r      = 5'd23 - (yv - dn_y0);
-            arr_c      = 5'd23 - ((x - dn_x0) >> 1);
+            arr_r      = 5'd23 - arr_dy;
+            arr_c      = 5'd23 - arr_dx;
         end else if (hit_lt) begin
             arr_hit    = 1'b1;
             arr_is_pre = eff_pre[2];
-            arr_r      = (x - lt_x0) >> 1;
-            arr_c      = 5'd23 - (yv - lt_y0);
+            arr_r      = arr_dx;
+            arr_c      = 5'd23 - arr_dy;
         end else if (hit_rt) begin
             arr_hit    = 1'b1;
             arr_is_pre = eff_pre[3];
-            arr_r      = 5'd23 - ((x - rt_x0) >> 1);
-            arr_c      = yv - rt_y0;
+            arr_r      = 5'd23 - arr_dx;
+            arr_c      = arr_dy;
         end
     end
 
@@ -273,7 +264,7 @@ module dl_trainer_osd (
 
     wire [9:0] bd_dx = x - bd_x0;
     wire [5:0] bx    = bd_dx[6:1];
-    wire [3:0] by    = yv - bd_y0;
+    wire [3:0] by    = yv - BD_Y0;
     wire [5:0] bw1   = bd_w - 6'd1;
     wire [5:0] bw2   = bd_w - 6'd2;
 
@@ -305,7 +296,10 @@ module dl_trainer_osd (
     end
 
     // ------------------------------------------------------------------------
-    // 3. Final Priority Mux + 4-Color Palette Lookup
+    // 3. Final Priority Mux + Palette Lookup
+    //    - Preview (early warning): almost grey (clean neutral silver-grey)
+    //    - Active arrows & SWORD  : flashes bright red <-> deep crimson
+    //    - Active Space Ace button: flashes vibrant blue & yellow
     // ------------------------------------------------------------------------
     wire       use_bd  = (bd_px != 3'd0);
     wire [2:0] px_idx  = use_bd ? bd_px : arr_px;
@@ -314,38 +308,46 @@ module dl_trainer_osd (
 
     always @* begin
         opaque = (px_idx != 3'd0);
-        if (use_sa) begin
-            // Space Ace ENERGIZE cyan/blue palette
-            if (!is_pre) begin
+        if (is_pre) begin
+            // Almost-grey early-warning state (slightly warm/cool neutral silver-grey)
+            case (px_idx)
+                3'd1:    rgb = 24'h18181C; // dark charcoal outline
+                3'd2:    rgb = 24'h84868C; // muted silver-grey border
+                3'd3:    rgb = 24'hB8BAC0; // light grey highlight / text
+                default: rgb = 24'h54565C; // almost-grey core fill
+            endcase
+        end else if (use_sa) begin
+            // Space Ace ENERGIZE active: flashing bold BLUE & YELLOW
+            if (flash_on) begin
                 case (px_idx)
-                    3'd1: rgb = 24'h080E18;
-                    3'd2: rgb = 24'h40D2FF;
-                    3'd3: rgb = 24'hE6FCFF;
-                    default: rgb = 24'h185CC4;
+                    3'd1:    rgb = 24'h040C28; // deep navy outline
+                    3'd2:    rgb = 24'hFFE600; // bright yellow frame
+                    3'd3:    rgb = 24'hFFF888; // bright yellow bevel & text
+                    default: rgb = 24'h1058FF; // vibrant electric blue fill
                 endcase
             end else begin
                 case (px_idx)
-                    3'd1: rgb = 24'h0C121C;
-                    3'd2: rgb = 24'h287CA0;
-                    3'd3: rgb = 24'h8CB8C8;
-                    default: rgb = 24'h123878;
+                    3'd1:    rgb = 24'h04081C; // deep navy outline
+                    3'd2:    rgb = 24'hC89800; // rich golden yellow frame
+                    3'd3:    rgb = 24'hE8C420; // warm yellow bevel & text
+                    default: rgb = 24'h0A32A8; // royal blue fill
                 endcase
             end
         end else begin
-            // Dragon's Lair 1983 Marquee Bold crimson & gold palette
-            if (!is_pre) begin
+            // Active directional arrows & Dragon's Lair SWORD: flashing RED
+            if (flash_on) begin
                 case (px_idx)
-                    3'd1: rgb = 24'h140600;
-                    3'd2: rgb = 24'hFFB210;
-                    3'd3: rgb = 24'hFFF678;
-                    default: rgb = 24'hE81616;
+                    3'd1:    rgb = 24'h1A0000; // dark outline
+                    3'd2:    rgb = 24'hFF5252; // bright hot-red border
+                    3'd3:    rgb = 24'hFFE8DC; // bright flash highlight / SWORD text
+                    default: rgb = 24'hFF1414; // blazing red fill
                 endcase
             end else begin
                 case (px_idx)
-                    3'd1: rgb = 24'h1C0E06;
-                    3'd2: rgb = 24'hAF7622;
-                    3'd3: rgb = 24'hDCBC60;
-                    default: rgb = 24'h92281C;
+                    3'd1:    rgb = 24'h120000; // dark outline
+                    3'd2:    rgb = 24'hB81818; // deep red border
+                    3'd3:    rgb = 24'hE88080; // rose-red highlight / SWORD text
+                    default: rgb = 24'h8C0808; // deep crimson fill
                 endcase
             end
         end

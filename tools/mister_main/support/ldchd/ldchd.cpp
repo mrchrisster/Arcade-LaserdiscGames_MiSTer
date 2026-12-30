@@ -339,6 +339,7 @@ struct ChdCtx {
     uint32_t   fps_x100;
     uint32_t   samplerate;
     uint8_t    pal_mode;
+    uint8_t    native_sr;
     HunkEntry *map;
     uint8_t   *avld;
     uint32_t   avld_count;
@@ -558,7 +559,9 @@ static int load_field_to_ddr3(const ChdCtx *c, volatile uint8_t *ddr, uint32_t f
 
     uint16_t out_samps = samps;
     uint32_t target_sr = c->pal_mode ? 44100U : 44056U;
-    int do_resample = (samps > 1U && c->samplerate > 0U &&
+    /* When FPGA advertises native sample-rate NCO (tx0[5]==1), stream raw PCM untouched (0 ARM CPU).
+     * Keep ARM cubic resampler as automatic fallback for older .rbf builds without native SR support. */
+    int do_resample = (!c->native_sr && samps > 1U && c->samplerate > 0U &&
                        ((c->samplerate > target_sr + 100U) || (c->samplerate + 100U < target_sr)));
     if (do_resample) {
         uint32_t n_out = (uint32_t)(((uint64_t)samps * (uint64_t)target_sr + (uint64_t)(c->samplerate / 2U)) / (uint64_t)c->samplerate);
@@ -1000,10 +1003,11 @@ static void *ldchd_thread_fn(void *arg) {
             continue;
         }
 
-        uint8_t game_mod = (uint8_t)((tx4 >> 32) & 0xFFU);
-        uint8_t use_fw   = (uint8_t)((tx4 >> 40) & 1U);
-        g_active_mod     = (int)game_mod;
-        uint64_t t_now   = now_us();
+        uint8_t game_mod       = (uint8_t)((tx4 >> 32) & 0xFFU);
+        uint8_t use_fw         = (uint8_t)((tx4 >> 40) & 1U);
+        uint8_t core_native_sr = (uint8_t)((tx0 >> 5) & 1U);
+        g_active_mod           = (int)game_mod;
+        uint64_t t_now         = now_us();
 
         /* Check on CHD boot or every 500 ms if game or mounted CHD changed */
         if (!was_chd_core || !chd_loaded || (t_now - last_auto_chk_us) >= 500000ULL) {
@@ -1019,6 +1023,7 @@ static void *ldchd_thread_fn(void *arg) {
                           cname ? cname : "", game_mod, use_fw, want_path);
                     if (chd_open(&chd, want_path) == 0) {
                         chd_loaded = 1;
+                        chd.native_sr = core_native_sr;
                         snprintf(cur_path, sizeof(cur_path), "%s", want_path);
                         for (int i = 0; i < NUM_SLOTS; i++) slot_loaded[i] = 0xFFFFFFFFU;
                         write_tables_to_ddr3(&chd, ddr, game_mod);
@@ -1029,7 +1034,10 @@ static void *ldchd_thread_fn(void *arg) {
                         }
                         uint64_t has_avld = (chd.avld != nullptr && chd.avld_count > 0) ? 2ULL : 0ULL;
                         uint64_t pal_bit  = chd.pal_mode ? 4ULL : 0ULL;
-                        expected_rx1 = (uint64_t)chd.total_hunks;
+                        uint32_t target_sr = chd.pal_mode ? 44100U : 44056U;
+                        uint16_t sr_send = (chd.samplerate >= 8000U && chd.samplerate <= 65535U)
+                                           ? (uint16_t)chd.samplerate : (uint16_t)target_sr;
+                        expected_rx1 = ((uint64_t)sr_send << 32) | (uint64_t)chd.total_hunks;
                         expected_rx0 = ((uint64_t)MAGIC_HOST << 32) |
                                        ((uint64_t)(chd.width & 0x7FFU) << 16) |
                                        ((uint64_t)(chd.height & 0x3FFU) << 6) | pal_bit | has_avld | 1ULL;
@@ -1040,17 +1048,17 @@ static void *ldchd_thread_fn(void *arg) {
                         prev_target = 0xFFFFFFFFU;
                         prev_seq = 0xFFFFFFFFU;
                         sq_stable = 0;
-                        uint32_t target_sr = chd.pal_mode ? 44100U : 44056U;
-                        int resamp = (chd.samplerate > 0U &&
+                        int resamp = (!core_native_sr && chd.samplerate > 0U &&
                                       ((chd.samplerate > target_sr + 100U) || (chd.samplerate + 100U < target_sr)));
                         if (resamp) {
-                            ldlog("Ready: %ux%u (%s %.2f Hz), audio %u->%u Hz, %u fields, %u AVLD entries",
+                            ldlog("Ready: %ux%u (%s %.2f Hz), audio %u->%u Hz (ARM), %u fields, %u AVLD entries",
                                   chd.width, chd.height, chd.pal_mode ? "PAL 576i" : "NTSC 480i",
                                   chd.fps_x100 / 100.0, chd.samplerate, target_sr, chd.total_hunks, chd.avld_count);
                         } else {
-                            ldlog("Ready: %ux%u (%s %.2f Hz), audio %u Hz, %u fields, %u AVLD entries",
+                            ldlog("Ready: %ux%u (%s %.2f Hz), audio %u Hz%s, %u fields, %u AVLD entries",
                                   chd.width, chd.height, chd.pal_mode ? "PAL 576i" : "NTSC 480i",
-                                  chd.fps_x100 / 100.0, chd.samplerate ? chd.samplerate : target_sr, chd.total_hunks, chd.avld_count);
+                                  chd.fps_x100 / 100.0, sr_send, core_native_sr ? " (native)" : "",
+                                  chd.total_hunks, chd.avld_count);
                         }
                     }
                 }
@@ -1060,6 +1068,7 @@ static void *ldchd_thread_fn(void *arg) {
 
         if (!was_chd_core || mbx_rx[0] != expected_rx0 || mbx_rx[1] != expected_rx1) {
             was_chd_core = 1;
+            chd.native_sr = core_native_sr;
             prev_target = 0xFFFFFFFFU;
             prev_seq = 0xFFFFFFFFU;
             sq_stable = 0;

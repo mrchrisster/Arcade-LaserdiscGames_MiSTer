@@ -397,6 +397,7 @@ reg         tr_seg_run_q;
 reg   [6:0] tr_scene_id;      // snooped 0xA00E[6:0]
 reg         tr_accepted;      // set on 0xA05A write while tr_seg_run==1; cleared on next segment load
 reg  [15:0] tr_s_active;      // slot +0 bit 7 (16 slots)
+reg  [15:0] tr_s_prim;        // slot +0 bit 4 (primary/main-path move flag)
 reg   [3:0] tr_s_dir   [0:15]; // slot +0 bits [3:0]
 reg   [7:0] tr_s_hdr1  [0:15]; // slot +1
 reg   [7:0] tr_out_mem [0:63]; // raw outcome bytes: {slot[3:0], k[1:0]}
@@ -445,6 +446,7 @@ always_ff @(posedge clk_sys) begin
         tr_scene_id  <= 7'd0;
         tr_accepted  <= 1'b0;
         tr_s_active  <= 16'd0;
+        tr_s_prim    <= 16'd0;
         tr_s_t0_nz   <= 16'd0; tr_s_t0_soon <= 16'd0;
         tr_s_t1_nz   <= 16'd0; tr_s_t1_soon <= 16'd0;
         tr_s_t2_nz   <= 16'd0; tr_s_t2_soon <= 16'd0;
@@ -486,6 +488,7 @@ always_ff @(posedge clk_sys) begin
             case (tr_byte_idx)
                 4'd0: begin
                     tr_s_active[tr_slot_idx] <= cpu_Dout[7];
+                    tr_s_prim[tr_slot_idx]   <= cpu_Dout[4];
                     tr_s_dir[tr_slot_idx]    <= cpu_Dout[3:0];
                 end
                 4'd1: tr_s_hdr1[tr_slot_idx] <= cpu_Dout;
@@ -672,66 +675,115 @@ always_ff @(posedge clk_sys) begin
     end
 end
 
-// Combinational evaluation of all 16 slots (stops at first inactive sentinel bit 7 == 0)
-integer ti_cmb;
-reg [4:0] tr_act_c, tr_pre_c;
-reg       tr_chain;
-reg [1:0] tr_cnt, tr_sel0, tr_sel1, tr_sel2;
-reg [3:0] tr_ok_v;
-reg       tr_ok0, tr_ok1, tr_ok2;
-reg [4:0] tr_mask;
-always @* begin
-    tr_act_c = 5'd0;
-    tr_pre_c = 5'd0;
-    tr_chain = tr_seg_run & trf_ready & ~tr_accepted & ~is_thayers;
-    tr_cnt   = 2'd0;
-    tr_sel0  = 2'd0; tr_sel1 = 2'd0; tr_sel2 = 2'd0;
-    tr_ok_v  = 4'd0;
-    tr_ok0   = 1'b0; tr_ok1  = 1'b0; tr_ok2  = 1'b0;
-    tr_mask  = 5'd0;
-    for (ti_cmb = 0; ti_cmb < 16; ti_cmb = ti_cmb + 1) begin
-        tr_chain = tr_chain & tr_s_active[ti_cmb];
-        if (tr_chain) begin
-            tr_cnt  = tr_s_hdr1[ti_cmb][1:0];
-            tr_sel0 = tr_s_hdr1[ti_cmb][3:2];
-            tr_sel1 = tr_s_hdr1[ti_cmb][5:4];
-            tr_sel2 = tr_s_hdr1[ti_cmb][7:6];
-            tr_ok_v = tr_s_ok[ti_cmb];
-            tr_ok0  = tr_ok_v[tr_sel0];
-            tr_ok1  = tr_ok_v[tr_sel1];
-            tr_ok2  = tr_ok_v[tr_sel2];
-            tr_mask = (tr_s_dir[ti_cmb] == 4'd0) ? 5'b10000 : {1'b0, tr_s_dir[ti_cmb]};
+// Sequential 1-slot-per-clock evaluator (sweeps all 16 slots in <=32 clocks = 400 ns @ 80 MHz,
+// saving ~400 ALMs / ~40 LABs vs an unrolled 16-slot combinational tree!):
+//   Pass 0: ignore diagonals (dir not in {0,1,2,4,8}) and pick ONE canonical live winning action
+//           (preferring primary b0.bit4==1, then first live cardinal slot in ROM table order).
+//   Pass 1: evaluate active & preview timers ONLY for the single chosen direction, then latch
+//           tr_act_r / tr_pre_r (active suppresses preview so strictly <=1 action ever displays).
+reg  [3:0] tr_sc_idx;
+reg        tr_sc_pass;
+reg        tr_sc_chain;
+reg  [4:0] tr_sc_prim, tr_sc_any, tr_pick_dir;
+reg  [4:0] tr_act_acc, tr_pre_acc;
+reg  [4:0] tr_act_r,   tr_pre_r;
 
-            if (tr_s_t0_nz[ti_cmb]) begin
-                // Pre-window delay counting down -> preview when <=31 ticks (~1.0s) left and first sub-window is a WIN
-                if (tr_s_t0_soon[ti_cmb] && (tr_cnt >= 2'd1) && tr_s_t1_nz[ti_cmb] && tr_ok0)
-                    tr_pre_c = tr_pre_c | tr_mask;
-            end else if ((tr_cnt >= 2'd1) && tr_s_t1_nz[ti_cmb]) begin
-                if (tr_ok0)
-                    tr_act_c = tr_act_c | tr_mask;
-                else if (tr_s_t1_soon[ti_cmb] && (tr_cnt >= 2'd2) && tr_s_t2_nz[ti_cmb] && tr_ok1)
-                    tr_pre_c = tr_pre_c | tr_mask;
-            end else if ((tr_cnt >= 2'd2) && tr_s_t2_nz[ti_cmb]) begin
-                if (tr_ok1)
-                    tr_act_c = tr_act_c | tr_mask;
-                else if (tr_s_t2_soon[ti_cmb] && (tr_cnt >= 2'd3) && tr_s_t3_nz[ti_cmb] && tr_ok2)
-                    tr_pre_c = tr_pre_c | tr_mask;
-            end else if ((tr_cnt >= 2'd3) && tr_s_t3_nz[ti_cmb]) begin
-                if (tr_ok2)
-                    tr_act_c = tr_act_c | tr_mask;
-            end
+wire       sc_en    = tr_seg_run & trf_ready & ~tr_accepted & ~is_thayers;
+wire       sc_act   = tr_sc_chain & tr_s_active[tr_sc_idx];
+wire [3:0] sc_dir   = tr_s_dir[tr_sc_idx];
+wire       sc_card  = (sc_dir == 4'd0) || (sc_dir == 4'd1) || (sc_dir == 4'd2) ||
+                      (sc_dir == 4'd4) || (sc_dir == 4'd8);
+wire [4:0] sc_mask  = (sc_dir == 4'd0) ? 5'b10000 : {1'b0, sc_dir};
+wire [7:0] sc_hdr1  = tr_s_hdr1[tr_sc_idx];
+wire [1:0] sc_cnt   = sc_hdr1[1:0];
+wire [3:0] sc_okv   = tr_s_ok[tr_sc_idx];
+wire       sc_ok0   = sc_okv[sc_hdr1[3:2]];
+wire       sc_ok1   = sc_okv[sc_hdr1[5:4]];
+wire       sc_ok2   = sc_okv[sc_hdr1[7:6]];
+wire       sc_t0n   = tr_s_t0_nz[tr_sc_idx];
+wire       sc_t0s   = tr_s_t0_soon[tr_sc_idx];
+wire       sc_t1n   = tr_s_t1_nz[tr_sc_idx];
+wire       sc_t1s   = tr_s_t1_soon[tr_sc_idx];
+wire       sc_t2n   = tr_s_t2_nz[tr_sc_idx];
+wire       sc_t2s   = tr_s_t2_soon[tr_sc_idx];
+wire       sc_t3n   = tr_s_t3_nz[tr_sc_idx];
+wire       sc_live  = ((sc_cnt >= 2'd1) && sc_t1n && sc_ok0) ||
+                      ((sc_cnt >= 2'd2) && sc_t2n && sc_ok1) ||
+                      ((sc_cnt >= 2'd3) && sc_t3n && sc_ok2);
+
+reg        sc_hit_act, sc_hit_pre;
+always @* begin
+    sc_hit_act = 1'b0;
+    sc_hit_pre = 1'b0;
+    if (sc_act && sc_card && (sc_mask == tr_pick_dir)) begin
+        if (sc_t0n) begin
+            if (sc_t0s && (sc_cnt >= 2'd1) && sc_t1n && sc_ok0)
+                sc_hit_pre = 1'b1;
+        end else if ((sc_cnt >= 2'd1) && sc_t1n) begin
+            if (sc_ok0)
+                sc_hit_act = 1'b1;
+            else if (sc_t1s && (sc_cnt >= 2'd2) && sc_t2n && sc_ok1)
+                sc_hit_pre = 1'b1;
+        end else if ((sc_cnt >= 2'd2) && sc_t2n) begin
+            if (sc_ok1)
+                sc_hit_act = 1'b1;
+            else if (sc_t2s && (sc_cnt >= 2'd3) && sc_t3n && sc_ok2)
+                sc_hit_pre = 1'b1;
+        end else if ((sc_cnt >= 2'd3) && sc_t3n) begin
+            if (sc_ok2)
+                sc_hit_act = 1'b1;
         end
     end
 end
 
-reg [4:0] tr_act_r, tr_pre_r;
+wire [4:0] sc_nxt_prim = (sc_act && sc_card && sc_live && tr_s_prim[tr_sc_idx] && (tr_sc_prim == 5'd0))
+                         ? sc_mask : tr_sc_prim;
+wire [4:0] sc_nxt_any  = (sc_act && sc_card && sc_live && (tr_sc_any == 5'd0))
+                         ? sc_mask : tr_sc_any;
+wire [4:0] sc_nxt_act  = sc_hit_act ? (tr_act_acc | sc_mask) : tr_act_acc;
+wire [4:0] sc_nxt_pre  = sc_hit_pre ? (tr_pre_acc | sc_mask) : tr_pre_acc;
+
 always_ff @(posedge clk_sys) begin
-    if (!reset || is_thayers) begin
-        tr_act_r <= 5'd0;
-        tr_pre_r <= 5'd0;
+    if (!reset || !sc_en) begin
+        tr_sc_idx   <= 4'd0;
+        tr_sc_pass  <= 1'b0;
+        tr_sc_chain <= 1'b1;
+        tr_sc_prim  <= 5'd0;
+        tr_sc_any   <= 5'd0;
+        tr_pick_dir <= 5'd0;
+        tr_act_acc  <= 5'd0;
+        tr_pre_acc  <= 5'd0;
+        tr_act_r    <= 5'd0;
+        tr_pre_r    <= 5'd0;
+    end else if (!tr_sc_pass) begin
+        if (!sc_act || (tr_sc_idx == 4'd15)) begin
+            tr_pick_dir <= (sc_nxt_prim != 5'd0) ? sc_nxt_prim : sc_nxt_any;
+            tr_sc_pass  <= 1'b1;
+            tr_sc_idx   <= 4'd0;
+            tr_sc_chain <= 1'b1;
+            tr_act_acc  <= 5'd0;
+            tr_pre_acc  <= 5'd0;
+        end else begin
+            tr_sc_prim  <= sc_nxt_prim;
+            tr_sc_any   <= sc_nxt_any;
+            tr_sc_chain <= 1'b1;
+            tr_sc_idx   <= tr_sc_idx + 4'd1;
+        end
     end else begin
-        tr_act_r <= tr_act_c;
-        tr_pre_r <= tr_pre_c;
+        if (!sc_act || (tr_sc_idx == 4'd15)) begin
+            tr_act_r    <= sc_nxt_act;
+            tr_pre_r    <= (sc_nxt_act != 5'd0) ? 5'd0 : sc_nxt_pre;
+            tr_sc_pass  <= 1'b0;
+            tr_sc_idx   <= 4'd0;
+            tr_sc_chain <= 1'b1;
+            tr_sc_prim  <= 5'd0;
+            tr_sc_any   <= 5'd0;
+        end else begin
+            tr_act_acc  <= sc_nxt_act;
+            tr_pre_acc  <= sc_nxt_pre;
+            tr_sc_chain <= 1'b1;
+            tr_sc_idx   <= tr_sc_idx + 4'd1;
+        end
     end
 end
 assign trainer_act_o = tr_act_r;

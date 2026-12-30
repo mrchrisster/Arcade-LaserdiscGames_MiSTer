@@ -2975,6 +2975,8 @@ reg  [2:0] ps_dot_s1,   ps_dot;
 reg  [1:0] trm_dot_s1,  trm_dot;
 reg  [4:0] tra_dot_s1,  tra_dot;
 reg  [4:0] trp_dot_s1,  trp_dot;
+reg        tr_vb_q;
+reg  [2:0] tr_flash_cnt;
 
 always @(posedge clk_vid_27) begin
     hsz_dot_s1  <= mpeg_hsz_dec;    hsz_dot  <= hsz_dot_s1;
@@ -2993,6 +2995,11 @@ always @(posedge clk_vid_27) begin
     trm_dot     <= trm_dot_s1;
     tra_dot_s1  <= trainer_act_dl;  tra_dot  <= tra_dot_s1;
     trp_dot_s1  <= trainer_pre_dl;  trp_dot  <= trp_dot_s1;
+    tr_vb_q     <= mpeg_vb_al;
+    if (tra_dot == 5'd0)
+        tr_flash_cnt <= 3'b100;     // start bright flash immediately when active window opens
+    else if (mpeg_vb_al & ~tr_vb_q)
+        tr_flash_cnt <= tr_flash_cnt + 3'd1;
 end
 
 wire        il_dot      = (vt_dot == 2'd1);
@@ -3067,6 +3074,7 @@ dl_trainer_osd u_dl_trainer (
     .crt_240p    (p240_dot),
     .enable_mode (trm_dot),
     .is_spaceace (sa_dot),
+    .flash_on    (tr_flash_cnt[2]),
     .act_mask    (tra_dot),
     .pre_mask    (trp_dot),
     .opaque      (tr_ovl_opaque),
