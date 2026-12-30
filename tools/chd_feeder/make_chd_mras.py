@@ -75,7 +75,7 @@ EXTRA_MRAS = [
     </switches>
 
     <rom index="1">
-        <part>00 01</part>
+        <part>00 01 04</part>
     </rom>
 
     <rom index="0" md5="none" zip="dle21.zip">
