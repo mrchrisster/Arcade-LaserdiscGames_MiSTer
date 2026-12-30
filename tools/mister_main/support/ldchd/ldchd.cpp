@@ -337,6 +337,7 @@ struct ChdCtx {
     uint32_t   width;
     uint32_t   height;
     uint32_t   fps_x100;
+    uint32_t   samplerate;
     uint8_t    pal_mode;
     HunkEntry *map;
     uint8_t   *avld;
@@ -388,12 +389,14 @@ static int chd_open(ChdCtx *c, const char *path) {
                 char *pw = strstr(buf, "WIDTH:");
                 char *ph = strstr(buf, "HEIGHT:");
                 char *pf = strstr(buf, "FPS:");
+                char *pr = strstr(buf, "SAMPLERATE:");
                 if (pw) c->width  = (uint32_t)atoi(pw + 6);
                 if (ph) c->height = (uint32_t)atoi(ph + 7);
                 if (pf) {
                     double fps = atof(pf + 4);
                     c->fps_x100 = (uint32_t)(fps * 100.0 + 0.5);
                 }
+                if (pr) c->samplerate = (uint32_t)atoi(pr + 11);
                 c->pal_mode = (c->height >= 288U || (c->fps_x100 > 0U && c->fps_x100 <= 5100U)) ? 1U : 0U;
             }
         } else if (memcmp(mhdr, "AVLD", 4) == 0 && mlen >= 16) {
@@ -488,6 +491,20 @@ static int chd_open(ChdCtx *c, const char *path) {
 
 static uint8_t g_hunk_buf[768 * 1024];
 
+static inline int16_t interp_cubic(const int16_t *p, uint32_t n, uint32_t i1, float t) {
+    uint32_t i0 = (i1 > 0U) ? (i1 - 1U) : 0U;
+    uint32_t i2 = (i1 + 1U < n) ? (i1 + 1U) : (n - 1U);
+    uint32_t i3 = (i1 + 2U < n) ? (i1 + 2U) : (n - 1U);
+    float y0 = (float)p[i0], y1 = (float)p[i1], y2 = (float)p[i2], y3 = (float)p[i3];
+    float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
+    float b =         y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    float c = -0.5f * y0             + 0.5f * y2;
+    float v = ((a * t + b) * t + c) * t + y1;
+    if (v >  32767.0f) return  32767;
+    if (v < -32768.0f) return -32768;
+    return (int16_t)(v >= 0.0f ? (v + 0.5f) : (v - 0.5f));
+}
+
 static int load_field_to_ddr3(const ChdCtx *c, volatile uint8_t *ddr, uint32_t field_idx,
                               uint64_t *pread_us_out, uint64_t *off_out, uint32_t *len_out) {
     if (field_idx >= c->total_hunks) return -1;
@@ -539,22 +556,44 @@ static int load_field_to_ddr3(const ChdCtx *c, volatile uint8_t *ddr, uint32_t f
     uint32_t vlen = (uint32_t)(clen - pos);
     if (vlen > SLOT_MAX_VID) return -1;
 
-    for (int i = 0; i < samps; i++) {
-        stereo[2 * i + 0] = pcm_ch[0][i];
-        stereo[2 * i + 1] = (chans >= 2) ? pcm_ch[1][i] : pcm_ch[0][i];
+    uint16_t out_samps = samps;
+    uint32_t target_sr = c->pal_mode ? 44100U : 44056U;
+    int do_resample = (samps > 1U && c->samplerate > 0U &&
+                       ((c->samplerate > target_sr + 100U) || (c->samplerate + 100U < target_sr)));
+    if (do_resample) {
+        uint32_t n_out = (uint32_t)(((uint64_t)samps * (uint64_t)target_sr + (uint64_t)(c->samplerate / 2U)) / (uint64_t)c->samplerate);
+        if (n_out < 1U) n_out = 1U;
+        if (n_out > 1024U) n_out = 1024U;
+        out_samps = (uint16_t)n_out;
+        double step = (double)samps / (double)out_samps;
+        for (uint16_t i = 0; i < out_samps; i++) {
+            double spos = (double)i * step;
+            uint32_t i1 = (uint32_t)spos;
+            if (i1 >= samps) i1 = samps - 1U;
+            float frac = (float)(spos - (double)i1);
+            int16_t l = interp_cubic(pcm_ch[0], samps, i1, frac);
+            int16_t r = (chans >= 2) ? interp_cubic(pcm_ch[1], samps, i1, frac) : l;
+            stereo[2 * i + 0] = l;
+            stereo[2 * i + 1] = r;
+        }
+    } else {
+        for (int i = 0; i < samps; i++) {
+            stereo[2 * i + 0] = pcm_ch[0][i];
+            stereo[2 * i + 1] = (chans >= 2) ? pcm_ch[1][i] : pcm_ch[0][i];
+        }
     }
 
     uint32_t slot = field_idx & (NUM_SLOTS - 1);
     volatile uint8_t *sbase = ddr + SLOT_BASE_OFF + (size_t)slot * SLOT_STRIDE;
 
-    memcpy((void *)(sbase + SLOT_PCM_OFF), stereo, (size_t)samps * 4U);
+    memcpy((void *)(sbase + SLOT_PCM_OFF), stereo, (size_t)out_samps * 4U);
     memcpy((void *)(sbase + SLOT_VID_OFF), g_hunk_buf + pos, vlen);
 
     volatile uint64_t *sh = (volatile uint64_t *)sbase;
-    sh[1] = ((uint64_t)(vlen & 0xFFFFFU) << 44) |
-            ((uint64_t)(samps & 0xFFFU)  << 32) |
-            ((uint64_t)(width & 0x7FFU)  << 21) |
-            ((uint64_t)(height & 0x3FFU) << 11);
+    sh[1] = ((uint64_t)(vlen & 0xFFFFFU)    << 44) |
+            ((uint64_t)(out_samps & 0xFFFU) << 32) |
+            ((uint64_t)(width & 0x7FFU)     << 21) |
+            ((uint64_t)(height & 0x3FFU)    << 11);
 
     uint64_t av_lo = 0, av_hi = 0;
     if (c->avld && field_idx < c->avld_count) {
@@ -1001,9 +1040,18 @@ static void *ldchd_thread_fn(void *arg) {
                         prev_target = 0xFFFFFFFFU;
                         prev_seq = 0xFFFFFFFFU;
                         sq_stable = 0;
-                        ldlog("Ready: %ux%u (%s %.2f Hz), %u fields, %u AVLD entries",
-                              chd.width, chd.height, chd.pal_mode ? "PAL 576i" : "NTSC 480i",
-                              chd.fps_x100 / 100.0, chd.total_hunks, chd.avld_count);
+                        uint32_t target_sr = chd.pal_mode ? 44100U : 44056U;
+                        int resamp = (chd.samplerate > 0U &&
+                                      ((chd.samplerate > target_sr + 100U) || (chd.samplerate + 100U < target_sr)));
+                        if (resamp) {
+                            ldlog("Ready: %ux%u (%s %.2f Hz), audio %u->%u Hz, %u fields, %u AVLD entries",
+                                  chd.width, chd.height, chd.pal_mode ? "PAL 576i" : "NTSC 480i",
+                                  chd.fps_x100 / 100.0, chd.samplerate, target_sr, chd.total_hunks, chd.avld_count);
+                        } else {
+                            ldlog("Ready: %ux%u (%s %.2f Hz), audio %u Hz, %u fields, %u AVLD entries",
+                                  chd.width, chd.height, chd.pal_mode ? "PAL 576i" : "NTSC 480i",
+                                  chd.fps_x100 / 100.0, chd.samplerate ? chd.samplerate : target_sr, chd.total_hunks, chd.avld_count);
+                        }
                     }
                 }
             }
