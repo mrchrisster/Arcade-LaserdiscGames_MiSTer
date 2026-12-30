@@ -35,17 +35,17 @@
         <dip bits="4"    name="Free Play"          ids="Off,On"/>
         <dip bits="5"    name="Lives"              ids="3,5"/>
         <dip bits="10"   name="Unlimited Dirks"    ids="Off,On"/>
-        <dip bits="11"   name="LD Player"          ids="PR-7820,LD-V1000"/>
-        <dip bits="2,3"  name="Difficulty"         ids="Easy,Normal,Hard,Very Hard"/>
-        <dip bits="6"    name="Pay As You Go"      ids="Off,On"/>
-        <dip bits="7"    name="Service Mode"       ids="Off,On"/>
-        <dip bits="13,14" name="Extra Life"       ids="None,10000,15000,20000"/>
+        <dip bits="6,13" name="Pay As You Go"      ids="End When Won,Loop When Won,Continue 2/3,Continue 2x"/>
+        <dip bits="3"    name="Engineering Mode"   ids="Off,On"/>
+        <dip bits="7"    name="Diagnostics"        ids="Off,On"/>
+        <dip bits="11"   name="LD Player"          ids="LD-PR7820,LD-V1000"/>
     </switches>
 
     <!-- GAME-ID byte 0: 00 = Dragon's Lair (LED band default). -->
     <!-- POST-SEEK-FRAMES byte 1: extra film ticks before seek commits. 0=instant, 5≈208ms. -->
+    <!-- PLAYER byte 2: bit 2 (0x04) = LD-V1000 HLE default. -->
     <rom index="1">
-        <part>00 01</part>
+        <part>00 01 04</part>
     </rom>
 
     <!-- Index 0: DLE v2.1 Z80 program ROMs (3x 8KB = 24KB, padded to 32KB). -->
