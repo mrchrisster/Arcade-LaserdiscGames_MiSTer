@@ -50,6 +50,7 @@ module sc02_filter #(
         $readmemb(RSQLUT, rsq_lut);
     end
 
+    // the states rotate once per section, five sections a sample: entry 0 is section sec
     reg signed [SW-1:0] y1 [0:4];
     reg signed [SW-1:0] y2 [0:4];
 
@@ -143,13 +144,13 @@ module sc02_filter #(
                     3'd4: begin                        // acc = A*x ; queue B*y1
                         acc   <= mul_p;
                         mul_a <= bv;
-                        mul_b <= {{(24-SW){y1[sec][SW-1]}}, y1[sec]};
+                        mul_b <= {{(24-SW){y1[0][SW-1]}}, y1[0]};
                         st    <= 3'd5;
                     end
                     3'd5: begin                        // acc += B*y1 ; queue C*y2
                         acc   <= acc + mul_p;
                         mul_a <= cv;
-                        mul_b <= {{(24-SW){y2[sec][SW-1]}}, y2[sec]};
+                        mul_b <= {{(24-SW){y2[0][SW-1]}}, y2[0]};
                         st    <= 3'd6;
                     end
                     3'd6: begin                        // latch acc - C*y2 (breaks DSP->sub->sat->sat16 cone)
@@ -157,8 +158,11 @@ module sc02_filter #(
                         st    <= 3'd7;
                     end
                     3'd7: begin                        // saturate & write back
-                        y2[sec] <= y1[sec];
-                        y1[sec] <= ynew;
+                        for (i = 0; i < 4; i = i + 1) begin
+                            y1[i] <= y1[i+1]; y2[i] <= y2[i+1];
+                        end
+                        y2[4] <= y1[0];
+                        y1[4] <= ynew;
                         xcur    <= ynew;
                         if (sec == 3'd4) begin
                             busy    <= 1'b0;

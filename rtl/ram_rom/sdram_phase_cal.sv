@@ -11,6 +11,9 @@
 //  LATCH_MASK) is requested. Nothing passes, or everything does -> 0, the
 //  pre-calibration clock. Ack of each move comes back as ph_ack.
 //
+//  One checksum unit and one run tracker serve all four latches in turn: the
+//  per-latch registers rotate, entry 0 is the one being worked on.
+//
 //============================================================================
 
 module sdram_phase_cal #(
@@ -70,14 +73,17 @@ module sdram_phase_cal #(
         if (ref_clr) begin
             ref_crc <= 32'hFFFFFFFF; ref_cnt <= 15'd0;
         end else if (ref_take) begin
-            ref_crc <= crc_step(ref_crc, ref_w); ref_cnt <= ref_cnt + 15'd1;
+            ref_crc <= crc_nx; ref_cnt <= ref_cnt + 15'd1;
         end
     end
 
     // ---- sweep ---------------------------------------------------------------
-    localparam [2:0] CS_IDLE = 3'd0, CS_REQ = 3'd1, CS_TGL = 3'd2, CS_WACK = 3'd3,
-                     CS_SETTLE = 3'd4, CS_READ = 3'd5, CS_EVAL = 3'd6, CS_PICK = 3'd7;
-    reg   [2:0] st;
+    localparam [3:0] CS_IDLE = 4'd0, CS_REQ = 4'd1, CS_TGL = 4'd2, CS_WACK = 4'd3,
+                     CS_SETTLE = 4'd4, CS_READ = 4'd5, CS_CHK = 4'd6, CS_EVAL = 4'd7,
+                     CS_PICK = 4'd8, CS_MID = 4'd9;
+    reg   [3:0] st;
+    reg   [1:0] lt;                        // latch in entry 0 during CHK, EVAL, PICK
+    reg   [2:0] cstep;                     // checksum steps left for this read
     reg         pend, fin, abrt, inflight, auto_d;
     reg   [6:0] p, home, tgt;
     reg  [14:0] w;
@@ -86,7 +92,7 @@ module sdram_phase_cal #(
     reg  [21:0] wdog;
     reg  [QUIET_BITS-1:0] quiet;
     reg   [1:0] dly;
-    reg  [15:0] s_e, s_n, s_l;
+    reg  [15:0] smp [0:3];                 // the read as each latch would have seen it
     reg  [31:0] crc [0:3];
     reg   [3:0] okacc;                     // every pass so far matched, per latch
     // run trackers per latch (0 Early, 1 Normal, 2 Late, 3 Later)
@@ -98,45 +104,28 @@ module sdram_phase_cal #(
     assign rd_go   = busy && (st == CS_READ) && !inflight && (w != ref_cnt) && (dly == 2'd0);
     assign rd_word = w;
 
-    wire [15:0] cw [0:3];
-    assign cw[0] = s_e;       // completion -1
-    assign cw[1] = s_n;       // completion
-    assign cw[2] = s_l;       // completion +1
-    assign cw[3] = sd_dout;   // completion +2 (valid when dly == 1)
+    // the reference comes in during a download, the sweep reads after it; a download
+    // that starts during a sweep aborts it, so a step lost to the reference is harmless
+    wire [31:0] crc_nx = crc_step(ref_take ? ref_crc : crc[0], ref_take ? ref_w : smp[0]);
 
-    wire [3:0] pass_now = {crc[3] == ref_crc, crc[2] == ref_crc,
-                           crc[1] == ref_crc, crc[0] == ref_crc};
-    wire [3:0] pass_pos = okacc & pass_now & LATCH_MASK;
+    wire        pass = okacc[0] && LATCH_MASK[lt];
+    wire  [6:0] cur1 = t_cur[0] + 7'd1;
+    wire  [6:0] run_st = (t_cur[0] == 7'd0) ? p : t_curs[0];
 
-    // widest run per latch, including one that wraps POS-1 -> 0
-    reg  [6:0] pk_len [0:3];
-    reg  [6:0] pk_st  [0:3];
-    reg  [6:0] pk_blen, pk_bst;
-    reg  [7:0] pk_mid;
-    always_comb begin
-        for (li = 0; li < 4; li = li + 1) begin
-            if ((t_cur[li] != 7'd0) && (t_first[li] != 7'd0) && (t_first[li] != POS) &&
-                ((t_cur[li] + t_first[li]) > t_best[li])) begin
-                pk_len[li] = t_cur[li] + t_first[li];
-                pk_st[li]  = t_curs[li];
-            end else begin
-                pk_len[li] = t_best[li];
-                pk_st[li]  = t_bests[li];
-            end
-        end
-        // tie preference: Normal, Early, Late, Later
-        pk_blen = pk_len[1]; pk_bst = pk_st[1];
-        if (pk_len[0] > pk_blen) begin pk_blen = pk_len[0]; pk_bst = pk_st[0]; end
-        if (pk_len[2] > pk_blen) begin pk_blen = pk_len[2]; pk_bst = pk_st[2]; end
-        if (pk_len[3] > pk_blen) begin pk_blen = pk_len[3]; pk_bst = pk_st[3]; end
-        pk_mid = {1'b0, pk_bst} + {2'b00, pk_blen[6:1]};
-        if (pk_mid >= {1'b0, POS}) pk_mid = pk_mid - {1'b0, POS};
-    end
+    // widest run of the latch in entry 0, including one that wraps POS-1 -> 0
+    wire        wraps  = (t_cur[0] != 7'd0) && (t_first[0] != 7'd0) && (t_first[0] != POS);
+    wire  [6:0] wr_len = t_cur[0] + t_first[0];
+    wire        use_wr = wraps && (wr_len > t_best[0]);
+    wire  [6:0] pk_len = use_wr ? wr_len    : t_best[0];
+    wire  [6:0] pk_st  = use_wr ? t_curs[0] : t_bests[0];
+    reg   [6:0] pk_blen, pk_bst;
+    wire  [7:0] mid_raw = {1'b0, pk_bst} + {2'b00, pk_blen[6:1]};
+    wire  [7:0] pk_mid  = (mid_raw >= {1'b0, POS}) ? mid_raw - {1'b0, POS} : mid_raw;
 
     always_ff @(posedge clk) begin
         if (por_reset) begin
             st <= CS_IDLE; busy <= 1'b0; pend <= 1'b0; fin <= 1'b0; abrt <= 1'b0;
-            inflight <= 1'b0; dly <= 2'd0; home <= 7'd0; quiet <= '0; auto_d <= 1'b0;
+            inflight <= 1'b0; dly <= 2'd0; cstep <= 3'd0; home <= 7'd0; quiet <= '0; auto_d <= 1'b0;
             wdog <= 22'd0; ph_req_val <= 7'd0; ph_req_tgl <= 1'b0;
         end else begin
             auto_d <= ph_auto;
@@ -147,13 +136,19 @@ module sdram_phase_cal #(
             // sample pipeline: completion -1/0 now, +1 next cycle, +2 the cycle after
             if (rd_take) inflight <= 1'b1;
             if (rd_cpl) begin
-                s_e <= sd_dout_d1; s_n <= sd_dout; dly <= 2'd2;
+                smp[0] <= sd_dout_d1; smp[1] <= sd_dout; dly <= 2'd2;
             end else if (dly == 2'd2) begin
-                s_l <= sd_dout; dly <= 2'd1;
+                smp[2] <= sd_dout; dly <= 2'd1;
             end else if (dly == 2'd1) begin
-                for (li = 0; li < 4; li = li + 1) crc[li] <= crc_step(crc[li], cw[li]);
-                dly <= 2'd0; inflight <= 1'b0; w <= w + 15'd1;
-                if (!reads[14]) reads <= reads + 15'd1;
+                smp[3] <= sd_dout; dly <= 2'd0; cstep <= 3'd4;
+            end else if (cstep != 3'd0) begin
+                for (li = 0; li < 3; li = li + 1) begin crc[li] <= crc[li+1]; smp[li] <= smp[li+1]; end
+                crc[3] <= crc_nx;
+                cstep  <= cstep - 3'd1;
+                if (cstep == 3'd1) begin
+                    inflight <= 1'b0; w <= w + 15'd1;
+                    if (!reads[14]) reads <= reads + 15'd1;
+                end
             end
 
             if (busy && (!ph_auto || &wdog)) begin
@@ -168,7 +163,7 @@ module sdram_phase_cal #(
                     CS_IDLE:
                         if (pend && ph_auto && ref_ok && (&quiet) && !blocked && !dl_active && !ld_busy) begin
                             pend <= 1'b0; busy <= 1'b1; fin <= 1'b0; abrt <= 1'b0; wdog <= 22'd0;
-                            p <= 7'd0; tgt <= 7'd0; t_open <= 4'hF;
+                            p <= 7'd0; tgt <= 7'd0; t_open <= 4'hF; cstep <= 3'd0;
                             for (li = 0; li < 4; li = li + 1) begin
                                 t_cur[li] <= 7'd0; t_curs[li] <= 7'd0; t_first[li] <= 7'd0;
                                 t_best[li] <= 7'd0; t_bests[li] <= 7'd0;
@@ -202,36 +197,52 @@ module sdram_phase_cal #(
                         end
                     end
                     CS_READ:
-                        if ((w == ref_cnt) && !inflight && (dly == 2'd0)) begin
-                            if (reads[14]) st <= CS_EVAL;
-                            else begin   // short region: another pass, every pass must match
-                                okacc <= okacc & pass_now;
-                                w <= 15'd0;
-                                for (li = 0; li < 4; li = li + 1) crc[li] <= 32'hFFFFFFFF;
-                            end
+                        if ((w == ref_cnt) && !inflight) begin lt <= 2'd0; st <= CS_CHK; end
+                    CS_CHK: begin   // did every pass so far match?
+                        okacc <= {okacc[0] && (crc[0] == ref_crc), okacc[3:1]};
+                        for (li = 0; li < 3; li = li + 1) crc[li] <= crc[li+1];
+                        crc[3] <= 32'hFFFFFFFF;
+                        lt <= lt + 2'd1;
+                        if (lt == 2'd3) begin
+                            w  <= 15'd0;       // short region: another pass, every pass must match
+                            st <= reads[14] ? CS_EVAL : CS_READ;
                         end
-                    CS_EVAL: begin
-                        for (li = 0; li < 4; li = li + 1) begin
-                            if (pass_pos[li]) begin
-                                t_cur[li] <= t_cur[li] + 7'd1;
-                                if (t_cur[li] == 7'd0) t_curs[li] <= p;
-                                if (t_open[li]) t_first[li] <= t_first[li] + 7'd1;
-                                if ((t_cur[li] + 7'd1) > t_best[li]) begin
-                                    t_best[li]  <= t_cur[li] + 7'd1;
-                                    t_bests[li] <= (t_cur[li] == 7'd0) ? p : t_curs[li];
-                                end
-                            end else begin
-                                t_cur[li] <= 7'd0; t_open[li] <= 1'b0;
-                            end
-                        end
-                        if (p == POS - 7'd1) st <= CS_PICK;
-                        else begin p <= p + 7'd1; tgt <= p + 7'd1; st <= CS_REQ; end
                     end
-                    CS_PICK: begin
+                    CS_EVAL: begin
+                        for (li = 0; li < 3; li = li + 1) begin
+                            t_cur[li]  <= t_cur[li+1];  t_curs[li]  <= t_curs[li+1]; t_first[li] <= t_first[li+1];
+                            t_best[li] <= t_best[li+1]; t_bests[li] <= t_bests[li+1];
+                        end
+                        okacc      <= {okacc[0], okacc[3:1]};
+                        t_open     <= {t_open[0] && pass, t_open[3:1]};
+                        t_cur[3]   <= pass ? cur1 : 7'd0;
+                        t_curs[3]  <= pass ? run_st : t_curs[0];
+                        t_first[3] <= t_first[0] + {6'd0, pass && t_open[0]};
+                        t_best[3]  <= (pass && (cur1 > t_best[0])) ? cur1   : t_best[0];
+                        t_bests[3] <= (pass && (cur1 > t_best[0])) ? run_st : t_bests[0];
+                        lt <= lt + 2'd1;
+                        if (lt == 2'd3) begin
+                            if (p == POS - 7'd1) st <= CS_PICK;
+                            else begin p <= p + 7'd1; tgt <= p + 7'd1; st <= CS_REQ; end
+                        end
+                    end
+                    CS_PICK: begin   // Early, Normal, Late, Later; on a tie Normal, then the earlier one
+                        for (li = 0; li < 3; li = li + 1) begin
+                            t_cur[li]  <= t_cur[li+1];  t_curs[li]  <= t_curs[li+1]; t_first[li] <= t_first[li+1];
+                            t_best[li] <= t_best[li+1]; t_bests[li] <= t_bests[li+1];
+                        end
+                        if ((lt == 2'd0) || (pk_len > pk_blen) || ((lt == 2'd1) && (pk_len == pk_blen))) begin
+                            pk_blen <= pk_len; pk_bst <= pk_st;
+                        end
+                        lt <= lt + 2'd1;
+                        if (lt == 2'd3) st <= CS_MID;
+                    end
+                    CS_MID: begin
                         tgt <= ((pk_blen == 7'd0) || (pk_blen == POS)) ? 7'd0 : pk_mid[6:0];
                         fin <= 1'b1;
                         st  <= CS_REQ;
                     end
+                    default: st <= CS_IDLE;
                 endcase
             end
         end
