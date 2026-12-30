@@ -64,6 +64,7 @@ module ldv_mech
                                               // runs -- a stopped disc has no video (park cycle 21 ms vs
                                               // 16.6 ms playing, interface manual fig. 6).  0 = MAME.
     parameter  [5:0] MJ_SPIRAL   = 6'd42,     // tracks jumped per revolution gained, about 0.8 ms a track; 0 = none
+    parameter  [5:0] MJ_SETTLE   = 6'd36,     // settling after a jump, in tracks' time (about 29 ms); under MJ_SPIRAL
     parameter  [9:0] SEEK_FAST   = 10'd133    // fast-scan tracks/field (PB4=0).  MAME 4000/30 per vsync = 133;
                                               // a full-disc search then takes ~7 s, manual says max ~3 s
 )
@@ -93,10 +94,17 @@ module ldv_mech
     output reg [16:0] track,
     output reg        fieldnum,
     output reg        fetch_done,     // 1-clk once the fetch's track / frame are settled
+    output reg        avld_fetch,     // 1-clk at every FETCH_AT (+ multi-jump landing) for CHD AVLD lookup
     output            frame_valid,    // track is inside program material
     output     [16:0] frame,          // program frame number under the head
     output reg [19:0] vbi_bcd,        // BCD digits of the picture code (dbg)
-    output reg [16:0] pic_code        // last CAV picture number the decoder delivered (focus && laser)
+    output reg [16:0] pic_code,       // last CAV picture number the decoder delivered (focus && laser)
+
+    // ---- Optional real disc AVLD VBI override (CHD mode; 0 = synthetic VBI) ----
+    input             avld_en,
+    input             avld_valid,
+    input      [23:0] avld_line1718,
+    input      [16:0] avld_pic_bin
 );
     // ---- timing constants (MAME NTSC laserdisc screen) ----
     localparam [63:0] PIX_HZ     = 64'd28_636_363;
@@ -178,6 +186,7 @@ module ldv_mech
     reg  [1:0] mj_settle;
     reg [31:0] mj_cnt;
     reg  [5:0] mj_spiral;          // tracks jumped since the last gained revolution
+    reg        mj_f0_pend;         // multi-jump started on field 0 (no adv_now on next fetch): +1 on first gain
     reg [31:0] scan_acc;
 
     // ---- VBI latch ----
@@ -217,7 +226,7 @@ module ldv_mech
         if (adv_now)                 delta = delta + 4'sd1;
         if (run && jump_trig)        delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
         if (mj_step)                 delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
-        if (mj_gain)                 delta = delta + 4'sd1;
+        if (mj_gain)                 delta = delta + (mj_f0_pend ? 4'sd2 : 4'sd1);
         if (scan_step)               delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
         nt = $signed({2'b00, track}) + {{15{delta[3]}}, delta};
         if (nt < 19'sd1)                              nt = 19'sd1;
@@ -231,12 +240,13 @@ module ldv_mech
 
     always @(posedge clk) begin
         fetch_done <= 1'b0;
+        avld_fetch <= 1'b0;
         if (!reset_n) begin
             fd_q <= 3'd0; follow_pending <= 1'b0; mj_settle <= 2'b00;
             track <= 17'd1; fieldnum <= 1'b0;
             fpos <= 32'd0; fpos_run <= 1'b0;
             vsync <= 1'b0; vbiready <= 1'b0;
-            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_spiral <= 6'd0; scan_acc <= 32'd0;
+            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_spiral <= 6'd0; mj_f0_pend <= 1'b0; scan_acc <= 32'd0;
             pb1_q2 <= 1'b1; pc0_q <= 2'b11;
             trg_min <= 1'b0; trg_max <= 1'b0;
             code_kind <= 2'd2; vbi_valid <= 1'b0; vbi_kind <= 2'd0; vbi_dig <= 20'd0;
@@ -269,11 +279,14 @@ module ldv_mech
             // The last step updates track on this edge. Wait for trk_q
             // and ff*_r before publishing the frame to ldv_follow.
             mj_settle <= {mj_settle[0], mj_active};
+            if (fd_q[2])
+                avld_fetch <= 1'b1;
             if (fd_q[2] || follow_pending) begin
                 if (mj_start || mj_active || (|mj_settle)) begin
                     follow_pending <= 1'b1;
                 end else begin
                     fetch_done <= 1'b1;
+                    avld_fetch <= 1'b1;
                     follow_pending <= 1'b0;
                 end
             end
@@ -295,23 +308,48 @@ module ldv_mech
             // VBI ready (process_vbi_data)
             if (fpos_run && fpos == VBI_AT) begin
                 vbi_valid <= focus_on && laser_on;
-                vbi_kind  <= code_kind;
-                vbi_dig   <= vbi_bcd;
+                if (avld_en) begin
+                    if (in_leadin) begin
+                        vbi_kind <= 2'd2;
+                        vbi_dig  <= 20'd0;
+                    end else if (!avld_valid) begin
+                        vbi_kind <= 2'd3;
+                        vbi_dig  <= 20'd0;
+                    end else if (avld_line1718[23:20] == 4'hF) begin
+                        vbi_kind <= 2'd1;
+                        vbi_dig  <= {1'b0, avld_line1718[18:0]};
+                        if (focus_on && laser_on) pic_code <= avld_pic_bin;
+                    end else if (avld_line1718 == 24'h88FFFF) begin
+                        vbi_kind <= 2'd2;
+                        vbi_dig  <= 20'd0;
+                    end else if (avld_line1718 == 24'h80EEEE) begin
+                        vbi_kind <= 2'd3;
+                        vbi_dig  <= 20'd0;
+                    end else begin
+                        vbi_kind <= 2'd0;
+                        vbi_dig  <= 20'd0;
+                    end
+                end else begin
+                    vbi_kind  <= code_kind;
+                    vbi_dig   <= vbi_bcd;
+                    if (focus_on && laser_on && code_kind == 2'd1) pic_code <= pend_pic;
+                end
                 vbiready  <= 1'b1;
-                if (focus_on && laser_on && code_kind == 2'd1) pic_code <= pend_pic;
                 vbi_idx   <= 5'd0;
             end
 
             // multi-jump
             if (preload) counter <= ppi0_pa;
             if (mj_start) begin
-                mj_active <= 1'b1; mj_cnt <= 32'd0; mj_spiral <= 6'd0;
+                mj_active <= 1'b1; mj_cnt <= 32'd0; mj_spiral <= MJ_SETTLE;
+                mj_f0_pend <= fpos_run && !fieldnum;
             end else if (mj_active) begin
                 if (mj_cnt == MJ_CLKS - 32'd1) begin
                     mj_cnt  <= 32'd0;
                     counter <= counter - 8'd1;
                     mj_spiral <= mj_gain ? 6'd0 : mj_spiral + 6'd1;
-                    if (counter == 8'd1) mj_active <= 1'b0;
+                    if (mj_gain) mj_f0_pend <= 1'b0;
+                    if (counter == 8'd1) begin mj_active <= 1'b0; mj_f0_pend <= 1'b0; end
                 end else
                     mj_cnt <= mj_cnt + 32'd1;
             end

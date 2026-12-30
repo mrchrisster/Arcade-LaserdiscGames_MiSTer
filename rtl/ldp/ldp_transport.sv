@@ -85,9 +85,14 @@ module ldp_transport
     reg  [16:0] skip_frame;
     reg         skip_land;     // SKIP target lands next cycle, after its search_cmd_o pulse
 
-    // Busy-report countdown in field ticks (59.94 Hz), holding Daphne's 0.5 s search fiction.
-    // Times the STATUS report only -- the disc POSITION lands atomically.
+    // Busy-report countdown in field ticks (59.94 Hz).
+    // In CHD mode, HLE seeks land quickly (~67 ms = 4 fields, enough for SMB landing fetch)
+    // instead of holding Daphne's 0.5 s artificial search delay.
+`ifdef CHD_VIDEO
+    localparam [5:0] SEARCH_TICKS = 6'd4;
+`else
     localparam [5:0] SEARCH_TICKS = 6'd30;
+`endif
     reg  [5:0]  search_delay;
 
     assign search_busy = (mode == M_SEARCH);

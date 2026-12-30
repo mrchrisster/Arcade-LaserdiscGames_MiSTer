@@ -167,7 +167,7 @@ assign ay_bias = (brd[BRD_MACH3] | brd[BRD_AST]) ? 18'sd0 : 18'sd12288;
 // Every board used to carry its own 64K dpram: four copies, 256 M10K, of which
 // at most one is ever addressed.  Pooling them frees ~192 M10K.  Each board now
 // presents a 16-bit read address and takes the shared data back.
-wire [15:0] dl_rom_a, cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a, rb_rom_a, bl_rom_a, es_rom_a, is_rom_a;
+wire [15:0] dl_rom_a, dl_tr_rom_a, cl_rom_a, sd_rom_a, d2_rom_a, m3_rom_a, gp_rom_a, as_rom_a, rb_rom_a, bl_rom_a, es_rom_a, is_rom_a;
 wire  [7:0] prog_q;
 wire [15:0] prog_rd_a = brd[BRD_IST]   ? is_rom_a :
                         brd[BRD_ESH]   ? es_rom_a :
@@ -223,15 +223,21 @@ assign VIDEO_ARY = (!ar) ? 13'd3 : 13'd0;
 
 `include "build_id.v"
 localparam CONF_STR = {
+`ifdef CHD_VIDEO
+	"LaserdiscCHD;;",
+	"SC0,CHD,Load Disc (.chd);",
+`else
 	"LaserdiscGames;;",
 	"SC0,TAR,Load Game (.tar);",
+`endif
 	"H1O9,Disc Side,Side 1,Side 2;",
 	"H2O[40:39],Steering,Normal,Soft,Softer;",
 	"H3O[41],Up/Down,Normal,Swapped;",
 	"H4O[42],Autosave Scores,On,Off;",
+	"H6O[57:56],Training (Arrows),Off,On,Active Only;",
 	"-;",
 	"P1,Video;",
-	"P1O[55:54],Video Timing,CRT 480i,HDMI 480p,CRT 240p,Film 24Hz;",
+	"P1O[59:58],Video Timing,Auto,HDMI 480p,CRT 480i,CRT 240p;",
 	"H5P1O[49:46],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[53:50],CRT V offset,0,+1,+2,+3,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[45:43],CRT scale,100%,98%,97%,95%,93%,92%,90%,88%;",
@@ -264,6 +270,7 @@ localparam CONF_STR = {
 };
 
 wire        forced_scandoubler, vga_scaler;
+wire        ini_ok, ini_csync, ini_ypbpr, ini_sog;   // MiSTer.ini, for Video Timing "Auto"
 wire [63:0] status_new;
 wire        status_migrate;
 wire  [1:0] buttons;
@@ -339,12 +346,13 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 
 	.forced_scandoubler(forced_scandoubler),
 	.vga_scaler(vga_scaler),
+	.ini_ok(ini_ok), .ini_csync(ini_csync), .ini_ypbpr(ini_ypbpr), .ini_sog(ini_sog),
 
 	.buttons(buttons),
 	.status(status),
 	.status_in({64'd0, status_new}),
 	.status_set(status_migrate),
-	.status_menumask({~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
+	.status_menumask({~(brd[BRD_DL] & ~is_thayers), ~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(hps_ioctl_download),
 	.ioctl_upload(ioctl_upload),
@@ -385,6 +393,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 vid_timing_pick vid_timing_pick
 (
 	.clk(CLK_CORE), .status(status),
+	.ini_ok(ini_ok), .composite_sync(ini_csync), .ypbpr(ini_ypbpr), .vga_sog(ini_sog),
 	.forced_scandoubler(forced_scandoubler), .vga_scaler(vga_scaler), .direct_video(direct_video),
 	.timing(vid_timing_sel), .status_new(status_new), .migrate(status_migrate)
 );
@@ -833,6 +842,11 @@ reg        leader_ovr_v = 1'b0;
 // and Space Ace only. Absent => 4. Cleared at byte 0 like the others.
 reg  [3:0] stop_tail_r  = 4'd0;
 reg        stop_tail_v  = 1'b0;
+`ifdef CHD_VIDEO
+wire [3:0] stop_tail_eff = 4'd0;
+wire [2:0] seg_tail_sel  = status[7:5];
+wire [3:0] post_seek_eff = 4'd0;
+`else
 wire [3:0] stop_tail_eff = (brd[BRD_DL] & (game_mod == 8'd0 | is_spaceace)) ?
                            (stop_tail_v ? stop_tail_r : 4'd4) : 4'd0;
 // Segment Tail (status[7:5]) lets the player override that per-config without editing the MRA.
@@ -842,6 +856,7 @@ wire [3:0] stop_tail_eff = (brd[BRD_DL] & (game_mod == 8'd0 | is_spaceace)) ?
 wire [2:0] seg_tail_sel  = status[7:5];
 wire [3:0] post_seek_eff = (seg_tail_sel == 3'd0) ? post_seek_frames_r
                                                   : {1'b0, seg_tail_sel - 3'd1};
+`endif
 always @(posedge CLK_CORE) begin
     if (ioctl_wr && (ioctl_index == 8'd1)) begin
         if (ioctl_addr == 25'd0) game_mod          <= ioctl_dout;
@@ -861,6 +876,7 @@ end
 wire [39:0] dsw40 = {dip_sw[4], dip_sw[3], dip_sw[2], dip_sw[1], dip_sw[0]};
 wire [1:0] skill_level;   // from DragonsLair_CPU's scoreboard snoop
 wire [1:0] skill_dl;
+wire [4:0] trainer_act_dl, trainer_pre_dl;
 wire [16:0] ld_frame_dl;
 wire        seek_pulse_dl, play_end_dl, ld_playing_dl;
 wire game_run = ~reset;
@@ -1132,8 +1148,14 @@ wire                   ldp_0_ldv_fw;
 wire             [2:0] ldp_0_squelch;    // LD-V1000 firmware {video, audio[1:0]} squelch, to the RV32 trace
 wire            [31:0] ldp_0_dbg_op, ldp_0_dbg_host;   // transport action / game command byte taps, to the RV32 trace
 
+`ifdef CHD_VIDEO
+localparam [16:0] LDV_MAXTRK_EFF = 17'd60000;
+`else
+localparam [16:0] LDV_MAXTRK_EFF = 17'd56100;
+`endif
+
 ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LDV_VSYNC_GATE(1'b1),
-          .LDV_LIVE_CMD(1'b1), .LDV_SEEK_FAST(10'd340)) ldp_0
+          .LDV_LIVE_CMD(1'b1), .LDV_SEEK_FAST(10'd340), .LDV_MAXTRACK(LDV_MAXTRK_EFF)) ldp_0
 (
     .clk(CLK_CORE), .reset_n(game_run),
     .player_sel(ldp_0_i.player_sel), .pr8210_555(ldp_0_i.pr8210_555),
@@ -1156,8 +1178,23 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
-    .z80_i(z80_1_i), .z80_o(z80_1_o), .z80_rst_n(z80_1_rst_n)
+    .z80_i(z80_1_i), .z80_o(z80_1_o), .z80_rst_n(z80_1_rst_n),
+    .avld_en(chd_avld_en), .avld_valid(chd_avld_valid),
+    .avld_line1718(chd_avld_l1718), .avld_pic_bin(chd_avld_pic),
+    .ext_field_tick(chd_vsync_tick), .chd_pal_mode(chd_pal_mode),
+    .ldv_track_o(ldp_0_ldv_track), .ldv_fieldnum_o(ldp_0_ldv_fnum), .ldv_fetch_o(ldp_0_ldv_fetch),
+    .ldv_use_fw_o(ldp_0_ldv_use_fw), .ldv_sub_fld_o(ldp_0_ldv_sub_fld), .chd_vsq_o(ldp_0_chd_vsq)
 );
+
+wire        chd_avld_en, chd_avld_valid, chd_vsync_tick;
+wire [23:0] chd_avld_l1718;
+wire [16:0] chd_avld_pic;
+wire [16:0] ldp_0_ldv_track;
+wire        ldp_0_ldv_fnum;
+wire        ldp_0_ldv_fetch;
+wire        ldp_0_ldv_use_fw;
+wire  [1:0] ldp_0_ldv_sub_fld;
+wire        ldp_0_chd_vsq;
 
 // z80_1: the LD-V1000's own Z80 (player firmware), driven by ldp_0. Interstellar takes it for its disc CPU and uses the
 // built-in player instead.
@@ -1251,6 +1288,7 @@ assign ram4_o.a_q = ram4_qa;  assign ram4_o.b_q = ram4_qb;
 DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 (
 	.rom_addr(dl_rom_a), .rom_data(prog_q),
+	.tr_rom_addr(dl_tr_rom_a), .tr_rom_data(prog_qb),
 	.tq_keys(tq_keys | tq_pad),
 	.dbg_ld_status(dbg_ld_status_dl),
 	.dbg_d0_seen(dbg_d0_seen_dl),
@@ -1284,6 +1322,8 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 
 	.led_digits_o(led_digits_dl),
 	.skill_o(skill_dl),
+	.trainer_act_o(trainer_act_dl),
+	.trainer_pre_o(trainer_pre_dl),
 	.dbg_led(dbg_led_dl),
 	.ld_frame_o(ld_frame_dl), .ld_search_cmd_o(seek_pulse_dl),   // HLE-DRIVE /
 	.ld_play_end_o(play_end_dl),
@@ -1913,7 +1953,7 @@ mach3_sound #(.CLK_HZ(CORE_CLK_HZ)) mach3_snd
     .ram_i(m3_ram4_i), .ram_o(ram4_o)
 );
 assign audio_r_m3 = audio_l_m3;
-assign prog_ab = {1'b1, m3_snd_rom_a[13], 1'b1, m3_snd_rom_a[12:0]};
+assign prog_ab = brd[BRD_DL] ? dl_tr_rom_a : {1'b1, m3_snd_rom_a[13], 1'b1, m3_snd_rom_a[12:0]};
 
 mach3_video mach3_gfx
 (
@@ -2054,7 +2094,7 @@ assign cl_ram1_i   = '0; assign sd_ram1_i   = '0; assign gp_ram1_i   = '0; assig
 assign gp_ram2_i   = '0; assign m3_ram2_i   = '0; assign as_ram2_i   = '0;
 assign gp_ram3_i   = '0; assign m3_ram3_i   = '0; assign as_ram3_i   = '0;
 assign gp_ram4_i   = '0; assign as_ram4_i   = '0; assign m3_ram4_i   = '0; assign m3_ay_0_i   = '0;
-assign prog_ab     = '0;
+assign prog_ab     = dl_tr_rom_a;
 
 assign cliff_ovl_color  = 4'd0;  assign cliff_ovl_opaque = 1'b0;
 assign sdq_ovl_rgb      = 24'd0; assign sdq_ovl_opaque   = 1'b0;
@@ -2165,10 +2205,25 @@ assign FB_STRIDE = 14'd640;
 // DDR3 ram1 (DDRAM_*) is 100% exclusively owned by mem_shim_burst for
 // mpeg2video reference & display framebuffers (zero read-arbitration contention).
 // DDR3 ram2 (DDRAM2_*) is dedicated to rv32_subsys (Hazard3 RV32IMC + D-cache).
+`ifdef CHD_VIDEO
+assign DDRAM_CLK = clk_dec_81;
+`else
 assign DDRAM_CLK = clk_mem_90;
+`endif
 
-wire signed [15:0] pcm_l;
-wire signed [15:0] pcm_r;
+wire signed [15:0] rv_pcm_l, rv_pcm_r;
+wire signed [15:0] rv_sfx_l, rv_sfx_r;
+wire signed [15:0] chd_aud_l, chd_aud_r;
+wire               chd_pal_mode;
+`ifdef CHD_VIDEO
+wire signed [16:0] chd_mix_l = chd_aud_l + rv_sfx_l;
+wire signed [16:0] chd_mix_r = chd_aud_r + rv_sfx_r;
+wire signed [15:0] pcm_l = (chd_mix_l > 17'sd32767) ? 16'sd32767 : (chd_mix_l < -17'sd32768) ? -16'sd32768 : chd_mix_l[15:0];
+wire signed [15:0] pcm_r = (chd_mix_r > 17'sd32767) ? 16'sd32767 : (chd_mix_r < -17'sd32768) ? -16'sd32768 : chd_mix_r[15:0];
+`else
+wire signed [15:0] pcm_l = rv_pcm_l;
+wire signed [15:0] pcm_r = rv_pcm_r;
+`endif
 // Astron Belt's sound board fades the disc's sound; every other game passes it unchanged.
 reg  signed [24:0] pcm_l_m, pcm_r_m;
 always @(posedge CLK_CORE) begin
@@ -2193,7 +2248,11 @@ assign fb_aud_primed = 1'b1;
 wire mpeg_rst_n = locked & mpeg_pll_locked & ~(RESET | status[0] | buttons[1]);
 
 reg [1:0] mem_rst_sync;
+`ifdef CHD_VIDEO
+always @(posedge clk_dec_81 or negedge mpeg_rst_n) begin
+`else
 always @(posedge clk_mem_90 or negedge mpeg_rst_n) begin
+`endif
     if (!mpeg_rst_n) mem_rst_sync <= 2'b00;
     else             mem_rst_sync <= {mem_rst_sync[0], 1'b1};
 end
@@ -2384,8 +2443,10 @@ rv32_subsys #(
     .disc_2997                (rv_disc_2997),
     .disc_leader              (rv_disc_leader),
     .aud_primed               (rv_aud_primed),
-    .pcm_l                    (pcm_l),
-    .pcm_r                    (pcm_r),
+    .pcm_l                    (rv_pcm_l),
+    .pcm_r                    (rv_pcm_r),
+    .sfx_pcm_l                (rv_sfx_l),
+    .sfx_pcm_r                (rv_sfx_r),
     .dbg_scratch              (),
 
     .rv_ioctl_download        (rv_ioctl_download),
@@ -2400,6 +2461,93 @@ rv32_subsys #(
 );
 
 // ---- Hardware SD -> ES-FIFO DMA Streamer (CLK_CORE 80 MHz) -> vidfeed_cdc -> mpeg2video ----
+`ifdef CHD_VIDEO
+wire [7:0]  mpeg_r, mpeg_g, mpeg_b;
+wire        mpeg_pixel_en;
+wire        mpeg_hsync, mpeg_vsync;
+wire [11:0] mpeg_h_pos_al, mpeg_v_pos_al;
+wire        mpeg_hb_al, mpeg_vb_al;
+wire        mpeg_video_live;
+wire [13:0] mpeg_hsz_dec;
+wire [13:0] mpeg_vsz_dec;
+wire        mpeg_busy = 1'b0;
+
+assign dma_sd_lba               = 32'd0;
+assign dma_sd_blk_cnt           = 6'd0;
+assign dma_sd_rd                = 1'b0;
+assign strm_busy                = 1'b0;
+assign strm_eof                 = 1'b0;
+assign mpeg_disp_quiesced_dec   = 1'b1;
+assign mpeg_preroll_done_dec    = 1'b1;
+assign mpeg_preroll_active_dec  = 1'b0;
+assign mpeg_dbg_preroll_cnt_dec = 16'd0;
+assign mpeg_dbg_seek_dec        = 32'd0;
+
+chd_video_top #(.LEADIN(17'd900)) u_chd_video (
+    .clk_core       (CLK_CORE),
+    .clk_mem        (clk_dec_81),
+    .dot_clk        (clk_vid_27),
+    .reset_core     (reset),
+    .rst_mem_n      (mem_rst_n),
+    .rst_dot_n      (dot_rst_n),
+
+    .ldv_track      (ldp_0_ldv_track),
+    .ldv_fieldnum   (ldp_0_ldv_fnum),
+    .ldv_fetch      (ldp_0_ldv_fetch),
+    .ldv_use_fw     (ldp_0_ldv_use_fw),
+    .ldv_sub_fld    (ldp_0_ldv_sub_fld),
+    .game_mod       (game_mod),
+    .ldp_playing    (ldp_0_playing),
+    .ldv_squelch    ({ldp_0_chd_vsq, ldp_0_squelch[1:0]}),
+    .ldp_aud_en     (ldp_0_aud_en),
+    .pause_cpu      (pause_cpu),
+    .vid_timing     (vt_dot),
+    .disp_shrink    (shrink_dot),
+
+    .avld_en        (chd_avld_en),
+    .avld_valid     (chd_avld_valid),
+    .avld_line1718  (chd_avld_l1718),
+    .avld_pic_bin   (chd_avld_pic),
+    .chd_vsync_tick (chd_vsync_tick),
+    .chd_pal_mode   (chd_pal_mode),
+
+    .aud_l          (chd_aud_l),
+    .aud_r          (chd_aud_r),
+
+    .vid_r          (mpeg_r),
+    .vid_g          (mpeg_g),
+    .vid_b          (mpeg_b),
+    .vid_pixel_en   (mpeg_pixel_en),
+    .vid_hsync      (mpeg_hsync),
+    .vid_vsync      (mpeg_vsync),
+    .vid_h_pos_al   (mpeg_h_pos_al),
+    .vid_v_pos_al   (mpeg_v_pos_al),
+    .vid_hb_al      (mpeg_hb_al),
+    .vid_vb_al      (mpeg_vb_al),
+    .vid_live       (mpeg_video_live),
+    .vid_hsz        (mpeg_hsz_dec),
+    .vid_vsz        (mpeg_vsz_dec),
+
+    .ddr3_addr          (DDRAM_ADDR),
+    .ddr3_burstcnt      (DDRAM_BURSTCNT),
+    .ddr3_read          (DDRAM_RD),
+    .ddr3_write         (DDRAM_WE),
+    .ddr3_writedata     (DDRAM_DIN),
+    .ddr3_byteenable    (DDRAM_BE),
+    .ddr3_readdata      (DDRAM_DOUT),
+    .ddr3_readdatavalid (DDRAM_DOUT_READY),
+    .ddr3_waitrequest   (DDRAM_BUSY)
+);
+`else
+assign chd_avld_en    = 1'b0;
+assign chd_avld_valid = 1'b0;
+assign chd_avld_l1718 = 24'd0;
+assign chd_avld_pic   = 17'd0;
+assign chd_vsync_tick = 1'b0;
+assign chd_pal_mode   = 1'b0;
+assign chd_aud_l      = 16'sd0;
+assign chd_aud_r      = 16'sd0;
+
 wire [7:0] es_wr_data;
 wire       es_wr_valid;
 wire       es_wr_ready;
@@ -2727,11 +2875,16 @@ mem_shim_burst #(.ADDR_ERR(22'h0BFFFF), .NSETS(64)) u_mem_shim_burst (
     .debug_read_pend_cycles (),
     .debug_cache_missrate   ()
 );
+`endif
 
 // ---- Seek-hold controller (CLK_CORE) ----
 // Preserves authentic LaserDisc seek pause & OSD Seek Delay / Seek Behaviour;
 // driven by RV32IMC preroll_done (M3) && aud_primed (M4).
+`ifdef CHD_VIDEO
+wire        video_ready_w = 1'b1;
+`else
 wire        video_ready_w = rv_video_ready;
+`endif
 localparam [27:0] SEEK_TMO      = CORE_CLK_HZ;
 localparam [27:0] SEEK_DLY_STEP = (CORE_CLK_HZ / 32'd5) * 32'd2;
 wire  [2:0] seek_dly_sel = status[3:1];
@@ -2819,6 +2972,9 @@ reg  [1:0] skl_dot_s1,  skl_dot;
 reg [63:0] led_dot_s1,  led_dot;
 reg  [1:0] sl_dot_s1,   sl_dot;
 reg  [2:0] ps_dot_s1,   ps_dot;
+reg  [1:0] trm_dot_s1,  trm_dot;
+reg  [4:0] tra_dot_s1,  tra_dot;
+reg  [4:0] trp_dot_s1,  trp_dot;
 
 always @(posedge clk_vid_27) begin
     hsz_dot_s1  <= mpeg_hsz_dec;    hsz_dot  <= hsz_dot_s1;
@@ -2833,6 +2989,10 @@ always @(posedge clk_vid_27) begin
     led_dot_s1  <= led_digits_flat; led_dot  <= led_dot_s1;
     sl_dot_s1   <= status[16:15];   sl_dot   <= sl_dot_s1;
     ps_dot_s1   <= status[45:43];   ps_dot   <= ps_dot_s1;
+    trm_dot_s1  <= (brd[BRD_DL] & ~is_thayers) ? status[57:56] : 2'd0;
+    trm_dot     <= trm_dot_s1;
+    tra_dot_s1  <= trainer_act_dl;  tra_dot  <= tra_dot_s1;
+    trp_dot_s1  <= trainer_pre_dl;  trp_dot  <= trp_dot_s1;
 end
 
 wire        il_dot      = (vt_dot == 2'd1);
@@ -2899,11 +3059,26 @@ led_band #(.X_START(16'd58), .SCALE_LOG2(2'd1), .X_START_SKILL(16'd22)) led_band
     .seg_lit    (led_lit)
 );
 
+wire        tr_ovl_opaque;
+wire [23:0] tr_ovl_rgb;
+dl_trainer_osd u_dl_trainer (
+    .hc          (dot_x_512),
+    .vc          (dot_y_vid),
+    .crt_240p    (p240_dot),
+    .enable_mode (trm_dot),
+    .is_spaceace (sa_dot),
+    .act_mask    (tra_dot),
+    .pre_mask    (trp_dot),
+    .opaque      (tr_ovl_opaque),
+    .rgb         (tr_ovl_rgb)
+);
+
 wire       dot_band_lit = led_lit & ~boff_dot & mpeg_pixel_en & dot_in_pic;
+wire       dot_tr_lit   = tr_ovl_opaque & mpeg_pixel_en & dot_in_pic;
 wire       dot_ovl_lit  = dot_ovl_opaque & mpeg_pixel_en;
-wire [7:0] comp_dot_r   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'hFF : dot_ovl_lit ? dot_ovl_rgb[23:16] : (sblk_dot ? 8'h00 : mpeg_r);
-wire [7:0] comp_dot_g   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_ovl_lit ? dot_ovl_rgb[15:8]  : (sblk_dot ? 8'h00 : mpeg_g);
-wire [7:0] comp_dot_b   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_ovl_lit ? dot_ovl_rgb[7:0]   : (sblk_dot ? 8'h00 : mpeg_b);
+wire [7:0] comp_dot_r   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'hFF : dot_tr_lit ? tr_ovl_rgb[23:16] : dot_ovl_lit ? dot_ovl_rgb[23:16] : (sblk_dot ? 8'h00 : mpeg_r);
+wire [7:0] comp_dot_g   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_tr_lit ? tr_ovl_rgb[15:8]  : dot_ovl_lit ? dot_ovl_rgb[15:8]  : (sblk_dot ? 8'h00 : mpeg_g);
+wire [7:0] comp_dot_b   = ~mpeg_pixel_en ? 8'h00 : dot_band_lit ? 8'h00 : dot_tr_lit ? tr_ovl_rgb[7:0]   : dot_ovl_lit ? dot_ovl_rgb[7:0]   : (sblk_dot ? 8'h00 : mpeg_b);
 
 // 1-pixel/clock gamma LUT (supports both ce_pix=1 @ 27 MHz 480p/24p and ce_pix=~h_pos[0] @ 13.5 MHz 15 kHz)
 wire        dot_ce_pix = crt15k_dot ? ~mpeg_h_pos_al[0] : 1'b1;

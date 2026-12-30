@@ -33,7 +33,8 @@ module ldv1000_fw
     parameter  [0:0] VSYNC_GATE    = 1'b0,        // ldv_mech: no VSYNC unless the spindle runs (no disc video)
     parameter  [0:0] LIVE_CMD      = 1'b0,        // IO 40 reads the host's port live (CONT Z8 74LS540), not
                                                   // MAME's write-latch + read-to-clear
-    parameter  [9:0] SEEK_FAST     = 10'd133      // ldv_mech: fast-scan tracks/field (133 = MAME)
+    parameter  [9:0] SEEK_FAST     = 10'd133,     // ldv_mech: fast-scan tracks/field (133 = MAME)
+    parameter [16:0] MAXTRACK      = 17'd56100    // ldv_mech: max track (60000 for DL Enhanced CHD)
 )
 (
     input             clk,
@@ -99,7 +100,13 @@ module ldv1000_fw
     output     [7:0]  dbg_ppi1_pb,
     output     [7:0]  dbg_ppi1_pc,
     output     [7:0]  dbg_counter,
-    output            dbg_fetch         // 1-clk: VBI fetch (track/fieldnum updated)
+    output            dbg_fetch,        // 1-clk: VBI fetch (track/fieldnum updated)
+
+    // ---- Optional real disc AVLD VBI override (CHD mode; 0 = synthetic VBI) ----
+    input             avld_en,
+    input             avld_valid,
+    input      [23:0] avld_line1718,
+    input      [16:0] avld_pic_bin
 );
     // ------------------------------------------------------------------ clocks
     reg  [31:0] ce_acc;
@@ -201,7 +208,7 @@ module ldv1000_fw
     // ------------------------------------------------------------ mechanics
     wire [7:0] ppi0_pa, ppi0_pb, ppi0_pc, ppi1_pa, ppi1_pb, ppi1_pc;
     wire [7:0] counter;
-    wire       vsync, vbiready, at_min, at_max, trg_min, trg_max, fetch_done, frame_valid;
+    wire       vsync, vbiready, at_min, at_max, trg_min, trg_max, fetch_done, avld_fetch, frame_valid;
     wire [16:0] frame, track;
     wire       fieldnum, tracking_open;
     wire [19:0] vbi_bcd;
@@ -211,7 +218,7 @@ module ldv1000_fw
     // The mechanics see port B one clock late (12.5 ns; the Z80 writes are microseconds apart): timing.
     reg  [7:0] ppi1_pb_q;
     always @(posedge clk) ppi1_pb_q <= z80_rst_n ? ppi1_pb : 8'hFF;
-    ldv_mech #(.CLK_HZ(CLK_HZ), .PIC_FIELD(PIC_FIELD), .FETCH_LINES(FETCH_LINES), .VBI_LINES(VBI_LINES),
+    ldv_mech #(.CLK_HZ(CLK_HZ), .MAXTRACK(MAXTRACK), .PIC_FIELD(PIC_FIELD), .FETCH_LINES(FETCH_LINES), .VBI_LINES(VBI_LINES),
                .FILM_PHASE(FILM_PHASE), .VSYNC_GATE(VSYNC_GATE), .SEEK_FAST(SEEK_FAST)) u_mech (
         .clk(clk), .reset_n(z80_rst_n), .run(run), .film(film), .field_tick(field_tick),
         .last_frame((disc_last_frame != 17'd0) ? disc_last_frame : LAST_FRAME),
@@ -219,8 +226,9 @@ module ldv1000_fw
         .counter(counter), .tracking_open(tracking_open), .vsync(vsync), .vbiready(vbiready),
         .vbi_consume(dec_re && (portsel == 8'd4)), .vbi_byte(vbi_byte),
         .at_min(at_min), .at_max(at_max), .trg_min(trg_min), .trg_max(trg_max),
-        .track(track), .fieldnum(fieldnum), .fetch_done(fetch_done),
-        .frame_valid(frame_valid), .frame(frame), .vbi_bcd(vbi_bcd), .pic_code(pic_code)
+        .track(track), .fieldnum(fieldnum), .fetch_done(fetch_done), .avld_fetch(avld_fetch),
+        .frame_valid(frame_valid), .frame(frame), .vbi_bcd(vbi_bcd), .pic_code(pic_code),
+        .avld_en(avld_en), .avld_valid(avld_valid), .avld_line1718(avld_line1718), .avld_pic_bin(avld_pic_bin)
     );
 
     // ------------------------------------------------------------ PPIs
@@ -371,7 +379,7 @@ module ldv1000_fw
     assign dbg_ppi1_pb  = ppi1_pb;
     assign dbg_ppi1_pc  = ppi1_pc;
     assign dbg_counter  = counter;
-    assign dbg_fetch    = fetch_done;
+    assign dbg_fetch    = avld_fetch;
     assign dbg_fieldnum = fieldnum;
 
     /* verilator lint_off UNUSED */

@@ -72,8 +72,12 @@ module ovl_line_cdc (
     // ========================================================================
     // 1. dot_clk Horizontal Bresenham Mapper (0..dot_act_w-1 -> 0..511)
     // ========================================================================
-    // CRT scale: the same box mpeg2video.v shrinks the film into (3k dots left, k lines per 240 on top).
-    wire        shr     = (dot_shrink != 4'd0);
+    wire [11:0] safe_h      = (dot_act_h == 12'd0) ? (dot_p240 ? 12'd240 : 12'd480) : dot_act_h;
+    wire        dot_pal     = (safe_h > 12'd480);
+    wire        shr_il_ntsc = dot_interlaced & ~dot_pal;
+    // CRT scale: the same box mpeg2video.v / chd_video_top.sv shrinks the film into (3k dots left, k lines per 240 on top).
+    // Disabled on PAL 576i (safe_h > 480) where active height is 576, not 480.
+    wire        shr     = (dot_shrink != 4'd0) & ~dot_pal;
     wire [11:0] shr_top = dot_p240 ? {8'd0, dot_shrink} : {7'd0, dot_shrink, 1'b0};
     wire [11:0] shr_bot = (dot_p240 ? 12'd240 : 12'd480) - shr_top;                         // first line below the picture
     wire [11:0] shr_hx0 = {6'd0, dot_shrink, 2'b00} + {7'd0, dot_shrink, 1'b0};             // 3k dots, two h_pos each
@@ -81,7 +85,6 @@ module ovl_line_cdc (
     assign dot_in_pic   = in_x & (~shr | ((dot_v_pos >= shr_top) & (dot_v_pos < shr_bot)));
 
     wire [11:0] safe_w = shr ? (12'd720 - shr_hx0) : (dot_act_w < 12'd256) ? 12'd512 : dot_act_w;
-    wire [11:0] safe_h = (dot_act_h == 12'd0)  ? (dot_p240 ? 12'd240 : 12'd480) : dot_act_h;
 
     reg [11:0]  dot_disp_y;                  // the source line being displayed
     reg  [8:0]  x512_cur;
@@ -137,6 +140,7 @@ module ovl_line_cdc (
     reg [11:0] dot_req_y_a;                  // 240p shrunk: a source line without a raster line of its own, rendered first
     reg        dot_req_two;                  //   ... and is there one
     reg        dot_req_p240;
+    reg        dot_req_pal;
 
     wire [11:0] v_step_line = dot_interlaced ? 12'd2 : 12'd1;
     // At the start of a line's hblank the line rendered so far goes on screen for the NEXT raster line, so the one to
@@ -158,7 +162,8 @@ module ovl_line_cdc (
     wire [11:0] next2_raw_v = (~wrap & (next_raw_v + v_step_line >= safe_h)) ? f0 : (next_raw_v + v_step_line);
 
     // Raster line -> source line: round((v - top) * 120/(120-k)), the vertical scaler's nearest line; 0 outside the
-    // picture. One multiplier, three lines in turn: the one before the next, the next, the one after it.
+    // picture. In NTSC 480i, scale by the field line (m_v[11:1] - dot_shrink) and re-attach parity m_v[0] so both
+    // Field 0 (even) and Field 1 (odd) map to the EXACT same 240-line overlay row -> 59.94 Hz, zero interlace flicker!
     reg  [12:0] shr_mul;                     // 4096 * 120/(120-k)
     always @(posedge dot_clk) case (dot_shrink[3:1])
         3'd0: shr_mul <= 13'd4096;  3'd1: shr_mul <= 13'd4165;  3'd2: shr_mul <= 13'd4237;  3'd3: shr_mul <= 13'd4312;
@@ -168,16 +173,22 @@ module ovl_line_cdc (
     reg  [11:0] rq_n, rq_n2, m_v;
     reg  [21:0] m_p;
     reg         m_out;
-    wire [11:0] m_rel = m_v - shr_top;
+    reg         m_par;
+    wire [11:0] m_rel = shr_il_ntsc ? ({1'b0, m_v[11:1]} - {8'd0, dot_shrink}) : (m_v - shr_top);
     wire [22:0] m_rnd = {1'b0, m_p} + 23'd2048;
-    wire [11:0] m_src = m_out ? 12'd0 : {1'b0, m_rnd[22:12]};
+    wire [11:0] m_src = m_out ? 12'd0
+                              : shr_il_ntsc ? {1'b0, m_rnd[21:12], m_par}
+                                            : {1'b0, m_rnd[22:12]};
     always @(posedge dot_clk) begin
         m_p   <= m_rel[8:0] * shr_mul;
         m_out <= shr & ((m_v < shr_top) | (m_v >= shr_bot));
+        m_par <= m_v[0];
     end
     reg  [11:0] s_m, s_0;                    // source lines of the raster line before, and of the next
-    wire        two_0 = shr & dot_p240 & (rq_n > shr_top) & (s_0 == s_m + 12'd2);
-    wire [11:0] s_1f  = (shr & dot_p240 & (m_src == s_0 + 12'd2)) ? s_0 + 12'd1 : m_src;     // first one rendered for the line after
+    wire        two_0 = shr & (dot_p240     ? ((rq_n > shr_top)          & (s_0 == s_m + 12'd2)) :
+                               shr_il_ntsc  ? ((rq_n >= shr_top + 12'd2) & (s_0 == s_m + 12'd4)) : 1'b0);
+    wire [11:0] s_1f  = (shr & dot_p240    & (m_src == s_0 + 12'd2)) ? (s_0 + 12'd1) :
+                        (shr & shr_il_ntsc & (m_src == s_0 + 12'd4)) ? (s_0 + 12'd2) : m_src;     // first one rendered for the line after
 
     always @(posedge dot_clk or negedge dot_rst_n) begin
         if (!dot_rst_n) begin
@@ -189,6 +200,7 @@ module ovl_line_cdc (
             dot_req_y_a   <= 12'd0;
             dot_req_two   <= 1'b0;
             dot_req_p240  <= 1'b0;
+            dot_req_pal   <= 1'b0;
             dot_disp_y    <= 12'd0;
             rq_st <= 3'd0; rq_n <= 12'd0; rq_n2 <= 12'd0; m_v <= 12'd0; s_m <= 12'd0; s_0 <= 12'd0;
         end else begin
@@ -202,9 +214,10 @@ module ovl_line_cdc (
                     rq_st        <= 3'd0;
                     dot_req_y    <= dot_flip ? (y_max - s_0) : s_0;
                     dot_req_y_nx <= dot_flip ? (y_max - s_1f) : s_1f;
-                    dot_req_y_a  <= dot_flip ? (y_max - s_m - 12'd1) : s_m + 12'd1;
+                    dot_req_y_a  <= dot_flip ? (y_max - s_m - v_step_line) : (s_m + v_step_line);
                     dot_req_two  <= two_0;
                     dot_req_p240 <= dot_p240;
+                    dot_req_pal  <= dot_pal;
                     dot_req_tgl  <= ~dot_req_tgl;
                 end
                 default: ;
@@ -216,7 +229,7 @@ module ovl_line_cdc (
                 dot_disp_y    <= dot_req_y;
                 rq_n          <= next_raw_v;
                 rq_n2         <= next2_raw_v;
-                m_v           <= next_raw_v - 12'd1;
+                m_v           <= next_raw_v - v_step_line;
                 rq_st         <= 3'd1;
             end
         end
@@ -284,7 +297,12 @@ module ovl_line_cdc (
     wire [11:0] ld_y  = (dot_req_two & ~second) ? dot_req_y_a : dot_req_y;
     wire [11:0] ld_nx = (dot_req_two & ~second) ? dot_req_y   : dot_req_y_nx;
     reg  [23:0] y205;                                     // follows ld_y long before it is loaded
-    always @(posedge clk_core) y205 <= {12'd0, ld_y} * 24'd205;
+    reg  [23:0] y427, y427_nx;                            // PAL 576 -> 240 vertical scale (427/1024 = 0.41699 vs 240/576 = 0.41667)
+    always @(posedge clk_core) begin
+        y205    <= {12'd0, ld_y}  * 24'd205;
+        y427    <= {12'd0, ld_y}  * 24'd427;
+        y427_nx <= {12'd0, ld_nx} * 24'd427;
+    end
     reg         wr_over;                                  // this sweep writes opaque pixels only
 
     always @(posedge clk_core) begin
@@ -311,10 +329,10 @@ module ovl_line_cdc (
             wr_over       <= dot_req_two & second;
             core_vrel     <= {4'd0, ld_y};
             core_y192     <= dot_req_p240 ? y205[23:8] : {1'b0, y205[23:9]};
-            core_y_in     <= ld_y < (dot_req_p240 ? 12'd240 : 12'd480);
+            core_y_in     <= ld_y < (dot_req_p240 ? 12'd240 : dot_req_pal ? 12'd576 : 12'd480);
             core_crt_240p <= dot_req_p240;
-            core_sy       <= dot_req_p240 ? {4'd0, ld_y}    : {5'd0, ld_y[11:1]};
-            core_sy_nx    <= dot_req_p240 ? {4'd0, ld_nx} : {5'd0, ld_nx[11:1]};
+            core_sy       <= dot_req_p240 ? {4'd0, ld_y}  : dot_req_pal ? {2'd0, y427[23:10]}    : {5'd0, ld_y[11:1]};
+            core_sy_nx    <= dot_req_p240 ? {4'd0, ld_nx} : dot_req_pal ? {2'd0, y427_nx[23:10]} : {5'd0, ld_nx[11:1]};
             core_hraw     <= 16'd0;
             ce_div        <= 2'd0;
             sweep_run     <= 1'b1;
