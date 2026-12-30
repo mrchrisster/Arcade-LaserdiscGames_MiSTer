@@ -663,6 +663,9 @@ static const char *g_search_dirs[] = {
     "/media/fat/games/LaserdiscCHD",
     "/media/fat/games/LaserdiscCHD/CHD_Mame",
     "/media/fat/games/LaserdiscCHD/CHD_archive",
+    "/media/fat/games/LaserdiscCHD_Fermian",
+    "/media/fat/games/LaserdiscCHD_Fermian/CHD_Mame",
+    "/media/fat/games/LaserdiscCHD_Fermian/CHD_archive",
     "/media/fat/games/LaserdiscGames",
     "/media/fat/games/LaserdiscGames/Lightgun",
     "/tmp/cifs_mount/LaserdiscGames",
@@ -815,6 +818,10 @@ static int resolve_chd_for_game(const char *corename, uint8_t game_mod, char *ou
         (corename && (strcasecmp(corename, "dlairenh") == 0 || strncasecmp(corename, "dle", 3) == 0))) {
         cands[nc++] = "Dragon's Lair Enhanced.chd";
         cands[nc++] = "dlairenh.chd";
+        cands[nc++] = "Dragon's Lair (1983).chd";
+        cands[nc++] = "dlair.chd";
+        cands[nc++] = "dl83.chd";
+        cands[nc++] = "Dragon's Lair.chd";
     } else if (corename && (strcasestr(corename, "vice") || strcasestr(corename, "marb"))) {
         cands[nc++] = "Marbella Vice (1994).chd";
         cands[nc++] = "marbvice.chd";
