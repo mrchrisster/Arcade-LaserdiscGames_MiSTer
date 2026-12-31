@@ -82,7 +82,7 @@ field). Digits also come 33 to 67 ms apart there, and the same scene ends at the
 
 How fast the player answers PLAY, and joystick moves, change nothing.
 *Corrections: earlier versions of this page blamed a slow byte exchange, and then took the program for v2.1. Both were wrong. The first scene table was
-read from a third program, the one packed in the MPEG-2 film.*
+read from the 1983 program, the one packed in the MPEG-2 film.*
 
 **The author knew the effect.** From the notes that come with v2.1 (`readme21.txt`): DLE 2.x adapts to the player chosen with switch B3. Set to
 PR-7820, scenes stop 3 pictures sooner than with LD-V1000, and if scenes play too long on other hardware, B3 should be set to PR-7820.
@@ -98,6 +98,12 @@ Pictures left between the picture under the head when F7 arrives and the cut in 
 | v2.1, LD-PR7820 | PC | 60 | 4 (always 40594, by one picture) | 2 to 4 |
 | v1.1, LD-V1000 | PC | 38 | 19 | mostly 0 to 1 |
 | v1.1, LD-PR7820 | PC | 51 | 12 | mostly 0 to 1 |
+
+| 1983 original, LD-V1000 | PC | 69 | 5 | mostly 1 to 3 |
+| 1983 original, LD-PR7820 | PC | 71 | 10 | mostly 2 to 3 |
+
+The 1983 program keeps one to three pictures in reserve with either player, so the LD-V1000 stays its default. Its few "into the next scene" cases (3963, 10021,
+10565, 18486, 18662) were not looked at one by one. The MPEG-2 "Enhanced" film also carries this 1983 program (CRC32 `d3595eaf`).
 
 The PC runs repeat scenes, and some of their "cuts" are movement inside a scene, so only the comparison between rows counts, not the exact numbers.
 The office run had no moves on the stick (Dirk always dies).
