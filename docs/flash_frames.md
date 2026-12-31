@@ -132,7 +132,8 @@ the transport (one of seven runs: 116 ms for both). The CHD core shows the head'
 
 ### Next steps
 
-1. User test of v2.1 with "LD Player" on LD-PR7820. If it is clean, make it the default in the v2.1 launcher.
+1. v2.1 with "LD Player" on LD-PR7820 is on mister van. First tests by the user, 2026-12-31: no flash frames so far (relayed by the MacBook session).
+   If it stays clean, make it the default in the v2.1 launcher.
 2. Find the missing one or two pictures in the LD-V1000 model; test a change against **all** recorded jumps (Dragon's Lair, Super Don Quix-ote, Badlands).
 3. Look for footage of a real cabinet that can be stepped picture by picture.
 
