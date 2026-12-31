@@ -64,6 +64,7 @@ module DragonsLair_CPU
 
     // Board select: 0 = Dragon's Lair / Space Ace (dlus_map), 1 = Thayer's Quest (RDI)
     input         is_thayers,
+    input         tq_skip_name,    // OSD: start Thayer's without the name entry
     input         is_spaceace,
     // MRA LD player override (index 1, byte 2): 0 = DIP decides, 1 = LD-V1000, 2 = PR-7820
     input   [1:0] ld_player,
@@ -317,7 +318,13 @@ end
 // Dragon's Lair / Space Ace / Thayer's Quest: 40K at CPU 0000-9FFF.
 // Read side still gated by cs_rom in the data mux above.
 assign rom_addr = cpu_A[15:0];
-assign rom_D    = rom_data;
+tq_name_skip tq_name_skip
+(
+    .clk(clk_sys), .reset_n(reset),
+    .option(tq_skip_name), .is_thayers(is_thayers),
+    .addr(cpu_A), .m1_fetch(~n_m1 & ~n_mreq & ~n_rd),
+    .rom_q(rom_data), .q(rom_D)
+);
 
 //---------------------------------------------------------- Work RAM ----------------------------------------------------------//
 
@@ -818,19 +825,12 @@ wire [9:0] ay_sum = {2'b00, ay_A} + {2'b00, ay_B} + {2'b00, ay_C};
 wire signed [15:0] ay_signed = {1'b0, ay_sum, 5'd0} - 16'sd12288;
 
 //----------------------------------------------------- SSI-263 speech ---------------------------------------------------------//
-// Thayer's Quest only.  Real formant synthesiser (rtl/sound/sc02, Ian's core):
-// five cascaded switched-capacitor sections reimplemented digitally, register
-// behaviour from the 1985 Votrax SC-02 / SSI-263A datasheet.
+// Thayer's Quest only (rtl/sound/sc02, docs/thayers_quest_voice.md).
 //
-// XCK is 860 kHz (MAME thayers.cpp: SSI263HLE(config, m_ssi, 860000)).  The core
-// treats XCK as data and edge-detects it, so feed it a real square wave; the
-// filter sample rate Fs = XCK / (2*(256-FF)) falls out of that, which is how the
-// Filter Frequency register works for free.
-//
-// sc02_core is instantiated directly rather than sc02_top: the wrapper presents
-// a bidirectional D7 and an open-collector A/R as tri-states, which do not
-// synthesise as internal Quartus nets.  The core exposes the enables explicitly.
-localparam [11:0] XCK_HALF = CLK_HZ / 32'd1_720_000;   // half period of 860 kHz
+// XCK is 1 MHz.  MAME and Daphne say 860 kHz, but the pitch of a real cabinet's
+// speech is 1.16 times what the game's register values give at 860 kHz.  The
+// core treats XCK as data and edge-detects it, so feed it a real square wave.
+localparam [11:0] XCK_HALF = CLK_HZ / 32'd2_000_000;   // half period of 1 MHz
 reg [11:0] xck_cnt = 12'd0;
 reg        xck     = 1'b0;
 always_ff @(posedge clk_sys) begin
@@ -842,17 +842,16 @@ end
 wire               ssi_d7_out, ssi_d7_oe;
 wire signed [15:0] ssi_pcm;
 
-sc02_core #(.ROMFILE("rtl/sound/sc02/sc02_phoneme_rom.bin")) u_ssi263 (
+sc02_core u_ssi263 (
     .clk(clk_sys), .rst_n(reset),
     .d_in(cpu_Dout), .d7_out(ssi_d7_out), .d7_oe(ssi_d7_oe),
     .rs(io_A[2:0]),
     .r_w(n_wr),              // 1 = read; n_wr is low only during a write
     .cs0(ssi_sel), .cs1_n(1'b0),
     .pd_rst_n(reset),
-    .xck(xck), .div2(1'b0),  // a real 860 kHz wave, so no internal divide
+    .xck(xck),
     .ar_n(), .ar_oe(ssi_ar_oe),
-    .audio_pcm(ssi_pcm), .audio_valid(), .audio_sd(),
-    .rom_row_flip(1'b0)      // die read is correct as transcribed, see Ian's README
+    .audio_pcm(ssi_pcm), .audio_valid()
 );
 
 // Speech and the AY sum at a resistor junction on the real board.  Both legs are

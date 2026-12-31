@@ -28,6 +28,7 @@ module DragonsLair
 
     // Board select: 0 = Dragon's Lair / Space Ace, 1 = Thayer's Quest
     input                is_thayers,
+    input                tq_skip_name,   // OSD: start Thayer's without the name entry
     // Set for Space Ace: its ROM selects the LD player on a different DIP bit than DL's.
     input                is_spaceace,
     // MRA LD player override: 0 = DIP decides, 1 = LD-V1000, 2 = PR-7820
@@ -104,6 +105,7 @@ DragonsLair_CPU #(.CLK_HZ(CLK_HZ)) cpu_board   // thread the core clock down
     .cab(cab),
     .dsw(dsw),
     .is_thayers(is_thayers),
+    .tq_skip_name(tq_skip_name),
     .is_spaceace(is_spaceace),
     .ld_player(ld_player),
 

@@ -228,6 +228,7 @@ localparam CONF_STR = {
 	"H3O[41],Up/Down,Normal,Swapped;",
 	"H4O[42],Autosave Scores,On,Off;",
 	"H6O[60:59],Training (Arrows),Off,On,Active Only;",
+	"H7O[61],Skip Name Entry,Off,On;",
 	"-;",
 	"P1,Video;",
 	"P1O[58:57],Video Timing,Auto,HDMI 480p,CRT 480i,CRT 240p;",
@@ -345,7 +346,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.status(status),
 	.status_in({64'd0, status_new}),
 	.status_set(status_migrate),
-	.status_menumask({~(brd[BRD_DL] & ~is_thayers), ~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
+	.status_menumask({~is_thayers, ~(brd[BRD_DL] & ~is_thayers), ~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(hps_ioctl_download),
 	.ioctl_upload(ioctl_upload),
@@ -1270,6 +1271,7 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 	// dsw[7:0] = DSW1 (AY port A), dsw[15:8] = DSW2 (AY port B)
 	.dsw(dsw),
 	.is_thayers(is_thayers),
+	.tq_skip_name(status[61]),
 	.is_spaceace(is_spaceace),
 	.ld_player(ld_player_r),
 

@@ -20,8 +20,12 @@ MAME's `badlands.zip` is a different game (Atari, 1989).
   `1000-1007` write switches (lamp, counters, 3 overlay opaque, 4 NMI on, 5 sound on, 6 IRQ on, 7 FIRQ on);
   `1800` read controls, write sound strobe; `4000` video RAM; `4800` work RAM; `5800` watchdog; `C000` program.
 - NMI is the player's command strobe, IRQ its status strobe (the game runs in it), FIRQ 8 times a field (music).
-- **Switch 3 makes colour 0 black instead of transparent.** The game sets it around every search, so the disc is hidden
-  by the board, not by the player.
+- **Switch 3 makes colour 0 black instead of transparent.** The game sets it at power-on and clears it at the first search. It does not
+  set it at a scene change (simulated coin start: switches stay `B0`/`B1` from the stop through the search). The black there is the player's own.
+- **The picture after a stop.** The scene table (`C500` on) holds first and last picture, with one spare between neighbours (4114-4276,
+  4278-4440). The game sends `FB` on the last picture; the player firmware (identical to the dumped Badlands EPROM) then holds one or two
+  pictures later, depending on the field the byte arrives in (`sim/ldv_f2_tb.sv`: sent on 182, held 183 or 184), and stays visible until
+  the search bytes are in, about 0.1 s. The core shows the picture the modelled head holds. Not compared with a real player.
 - The game writes the sound data after the strobe; the chip is still waiting (READY) and takes the new byte.
 - START (`1800` bit 3) plays the opening dialogue, PASS (bit 4) skips it. Holding both at power-on enters service mode.
 
