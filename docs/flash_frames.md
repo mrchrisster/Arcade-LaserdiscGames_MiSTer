@@ -111,6 +111,15 @@ The office run had no moves on the stick (Dirk always dies).
 What this says about our player: with LD-V1000 chosen, both programs leave next to nothing, even for a player that answers at once. The author would hardly have
 accepted a flash in a third of all jumps, so a real LD-V1000 most likely starts the disc one or two pictures later than we do. Not proven.
 
+### v2.1 on the MPEG-2 core: one flash, from the film (2026-12-31)
+
+mister van, `LaserdiscGames_20261231`, v2.1 with LD-PR7820, film `lair_HD.tar`. The user saw one flash, at the drawbridge. The record (ldtr3.bin, md5
+`09a37e148307c12b937653557a954ff5`, on the Mac) has one overrun in 24 seeks: F7 on picture 2045.
+
+- `lair_HD.txt` starts the next clip (dls01d1) at 2044. On the real disc (Disc Capture film) the old scene lasts until 2048 and the next one starts
+  at 2049, the number the game searches for. So 4 pictures are to spare there, and the flash comes from that film, not from game or core.
+- Remedy: the Disc Capture film with the v2.1 program. The .tar carries the 1983 program, so the launcher has to override it (MRA index 1, byte 2 bit 3).
+
 ### Ruled out
 
 | Idea | Why not |
