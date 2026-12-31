@@ -2,8 +2,8 @@
 
 Started 2026-12-31. This is the one place to track the problem: add every new sighting, measurement and attempt here.
 
-**Status: open.** Two causes are fixed, one fix is being built. For the flash at the end of a scene there is now a strong lead: the exchange of
-command bytes between game and player takes too long in our core.
+**Status: open.** Two causes are fixed, one fix is being built. The flash at the end of a scene in Dragon's Lair Enhanced is measured in
+26 of 78 jumps; the game's own "LD Player" switch should remove it (not tested on a MiSTer yet).
 
 ## Rule for this problem
 
@@ -54,29 +54,34 @@ start later, the picture must go off sooner, or the game must run slightly faste
 - The film numbering is right: ten scene starts checked.
 - In our film the spare picture is a blend of both scenes. What the original disc has there is not known.
 
-### The scene table: our core is slower than the authors allowed (2026-12-31)
+### 81 jumps from one evening (CHD core `LaserdiscGamesCHD_20261229`, 2026-12-31)
 
-The Dragon's Lair Enhanced program (CRC32 `d3595eaf`) holds a start picture and a length in game ticks (1/30.518 s) for every scene. When the length has run out,
-the game sends five digits and F7; the player then blanks. The disc turns on all that time, so the authors had to end each scene early.
-How early shows how long they reckoned with. For 128 death scenes the end by the table was compared with the next cut in the film:
+The user saw "lots of flash frames". The whole record was saved (ldtr2.bin, md5 `743814d483beab1dc7e42f3232ba7aaa`, on the Mac). 78 jumps have a stop record.
+For each, the picture on which the player stopped was compared with the cut in the film (largest picture change nearby):
 
-| Pictures left after the scene's length | Scenes |
+| The player stopped | Jumps |
 |---|---|
-| 7.5 to 8.4 | 23 |
-| 8.5 to 9.5 | 53 |
-| 9.6 to 10.2 | 10 |
-| elsewhere (the nearest cut found is another one, or the scene is meant to end differently) | 42 |
+| on the second picture of the next scene | 3 |
+| on the first picture of the next scene | 23 |
+| on the last picture of the old scene | 19 |
+| one or two pictures earlier | 2 |
+| no clear cut near the stop | 31 |
 
-- **Allowed by the authors:** 7.5 pictures, 313 ms, in the tightest scenes of the main group.
-- **Our core, PLAY to picture off, minus the scene's length:** 354 ms for 10565 and 401 ms for 19872, so 8.5 to 9.6 pictures. It varies from
-  jump to jump.
-- So the 23 tightest scenes should flash every time in our core and the next 53 some of the time. A real player like that would have been
-  noticed when the game was made.
-- **Where the time goes** (jump records of Dragon's Lair, MPEG-2 core): 114 to 138 ms from the end of the scene's length to the first
-  digit, then about 49 ms for each byte (54 bytes; 21 to 80 ms). The shortest regular step is 33 ms. At 33 ms a byte the
-  total would be about 80 ms shorter, enough for all scenes in the main group.
+So 26 jumps ran into the next scene, by one or two pictures.
 
-Limits: cuts were found automatically (largest picture change within 12 pictures of the end), and the real byte time is not measured.
+**The game runs at the right speed in our core.** The original program was run on a PC against an ideal player (Z80 emulator, strobes every
+field). Digits also come 33 to 67 ms apart there, and the same scene ends at the same time: 1367 after 2.052 s (core 2.069 s), 2049 after 1.251 to 1.318 s
+(core 1.251 s); MPEG-2 core, 1424: 5.722 to 5.77 s (core 5.733 and 5.757 s). How fast the player answers PLAY, and joystick moves, change nothing.
+*Correction: an earlier version of this page blamed a slow byte exchange. That was wrong. It also mixed two versions of the program: the
+CHD launcher on that MiSTer runs v2.1, the scene table was read from the older program in the MPEG-2 film.*
+
+**The author knew the effect.** From the notes that come with v2.1 (`readme21.txt`): the program adapts to the player chosen with switch B3. Set to
+PR-7820, scenes stop 3 pictures sooner than with LD-V1000, and if scenes play too long on other hardware, B3 should be set to PR-7820.
+In the emulator the jump command is complete 110 to 161 ms sooner with that setting (13 of 14 scenes compared; one scene took another
+course), about 3 pictures. That is more than the largest overrun in the record.
+
+What this says about our player: the author gave the LD-V1000 three pictures more. He would hardly have accepted a flash in a third of all jumps, so a
+real LD-V1000 most likely starts later or blanks sooner than our model, by one or two pictures. Not proven.
 
 ### Ruled out
 
@@ -93,20 +98,15 @@ the transport (one of seven runs: 116 ms for both). The CHD core shows the head'
 
 ### Ideas still open, none proven
 
-1. **The byte exchange is too slow** (see the scene table). Best lead: it explains the size of the error and why only some scenes flash.
-2. **The disc starts too early after a still.** Possible in addition, but 17 ms alone does not cover the tightest scenes.
-3. **Pulldown phase.** `FILM_PHASE = 2` is assumed. The raw disc captures hold the real position of every picture number, so this can be measured.
-   At most one field.
-4. The game's clock is unlikely: 30.518 Hz is the 4 MHz CPU clock divided by 2^17, as in MAME.
+1. **Our LD-V1000 starts the disc one or two pictures too early after a still**, or blanks too late. Fits the numbers above.
+2. **Pulldown phase.** `FILM_PHASE = 2` is assumed. The raw disc captures hold the real position of every picture number. At most one field.
+3. The game's clock is unlikely: 30.518 Hz is the 4 MHz CPU clock divided by 2^17, as in MAME.
 
 ### Next steps
 
-1. Read the byte-sending routine in the Dragon's Lair program and follow READY and the strobes of the player, to see which side makes each byte
-   take 49 ms instead of 33.
-2. Compare with the timing drawings in Pioneer's interface manual.
-3. Test every change against **all** jumps recorded so far, in Dragon's Lair, Super Don Quix-ote and Badlands, and against the table above.
-4. Do the same table comparison for Badlands.
-5. Look for footage of a real Dragon's Lair or Badlands cabinet that can be stepped picture by picture.
+1. Test Dragon's Lair Enhanced v2.1 with "LD Player" on LD-PR7820. If it is clean, make it the default in that launcher.
+2. Find the missing one or two pictures in the LD-V1000 model; test a change against **all** recorded jumps (Dragon's Lair, Super Don Quix-ote, Badlands).
+3. Look for footage of a real cabinet that can be stepped picture by picture.
 
 ## D: the picture during the search, MPEG-2 core
 
