@@ -3,7 +3,7 @@
 Started 2026-12-31. This is the one place to track the problem: add every new sighting, measurement and attempt here.
 
 **Status: open.** Two causes are fixed, one fix is being built. The flash at the end of a scene in Dragon's Lair Enhanced is measured in
-26 of 78 jumps; the game's own "LD Player" switch should remove it (not tested on a MiSTer yet).
+26 of 78 jumps (v1.1). Way out for now: program **v2.1 with "LD Player" on LD-PR7820**, no overrun in the test. The fault in our player is not found.
 
 ## Rule for this problem
 
@@ -69,19 +69,41 @@ For each, the picture on which the player stopped was compared with the cut in t
 
 So 26 jumps ran into the next scene, by one or two pictures.
 
+**The program was v1.1** (launcher "CHD Dragon's Lair Enhanced", `dle11.zip`): its scenes match v1.1 to a few milliseconds.
+
 **The game runs at the right speed in our core.** The original program was run on a PC against an ideal player (Z80 emulator, strobes every
-field). Digits also come 33 to 67 ms apart there, and the same scene ends at the same time: 1367 after 2.052 s (core 2.069 s), 2049 after 1.251 to 1.318 s
-(core 1.251 s); MPEG-2 core, 1424: 5.722 to 5.77 s (core 5.733 and 5.757 s). How fast the player answers PLAY, and joystick moves, change nothing.
-*Correction: an earlier version of this page blamed a slow byte exchange. That was wrong. It also mixed two versions of the program: the
-CHD launcher on that MiSTer runs v2.1, the scene table was read from the older program in the MPEG-2 film.*
+field). Digits also come 33 to 67 ms apart there, and the same scene ends at the same time (PLAY to first digit):
 
-**The author knew the effect.** From the notes that come with v2.1 (`readme21.txt`): the program adapts to the player chosen with switch B3. Set to
+| Scene | PC | mister van |
+|---|---|---|
+| 1823 | 2.386 to 2.453 s | 2.436 s |
+| 9149 | 5.189 to 5.272 s | 5.189 and 5.239 s |
+| 10565 | 1.268 to 1.301 s | 1.285 s |
+
+How fast the player answers PLAY, and joystick moves, change nothing.
+*Corrections: earlier versions of this page blamed a slow byte exchange, and then took the program for v2.1. Both were wrong. The first scene table was
+read from a third program, the one packed in the MPEG-2 film.*
+
+**The author knew the effect.** From the notes that come with v2.1 (`readme21.txt`): DLE 2.x adapts to the player chosen with switch B3. Set to
 PR-7820, scenes stop 3 pictures sooner than with LD-V1000, and if scenes play too long on other hardware, B3 should be set to PR-7820.
-In the emulator the jump command is complete 110 to 161 ms sooner with that setting (13 of 14 scenes compared; one scene took another
-course), about 3 pictures. That is more than the largest overrun in the record.
+v1.1 does not do this.
 
-What this says about our player: the author gave the LD-V1000 three pictures more. He would hardly have accepted a flash in a third of all jumps, so a
-real LD-V1000 most likely starts later or blanks sooner than our model, by one or two pictures. Not proven.
+Pictures left between the picture under the head when F7 arrives and the cut in the film (scenes without a clear cut near the stop left out):
+
+| Program and switch | Where | Scenes with a cut | Into the next scene | Spare pictures otherwise |
+|---|---|---|---|---|
+| v2.1, LD-V1000 | office MiSTer, CHD core, simple player | 7 | 2 | 0 to 1 |
+| **v2.1, LD-PR7820** | office MiSTer, CHD core, simple player | 7 | **0** | **2 to 4** |
+| v2.1, LD-V1000 | PC | 123 | 43 | mostly 0 to 5 |
+| v2.1, LD-PR7820 | PC | 60 | 4 (always 40594, by one picture) | 2 to 4 |
+| v1.1, LD-V1000 | PC | 38 | 19 | mostly 0 to 1 |
+| v1.1, LD-PR7820 | PC | 51 | 12 | mostly 0 to 1 |
+
+The PC runs repeat scenes, and some of their "cuts" are movement inside a scene, so only the comparison between rows counts, not the exact numbers.
+The office run had no moves on the stick (Dirk always dies).
+
+What this says about our player: with LD-V1000 chosen, both programs leave next to nothing, even for a player that answers at once. The author would hardly have
+accepted a flash in a third of all jumps, so a real LD-V1000 most likely starts the disc one or two pictures later than we do. Not proven.
 
 ### Ruled out
 
@@ -104,7 +126,7 @@ the transport (one of seven runs: 116 ms for both). The CHD core shows the head'
 
 ### Next steps
 
-1. Test Dragon's Lair Enhanced v2.1 with "LD Player" on LD-PR7820. If it is clean, make it the default in that launcher.
+1. User test of v2.1 with "LD Player" on LD-PR7820. If it is clean, make it the default in the v2.1 launcher.
 2. Find the missing one or two pictures in the LD-V1000 model; test a change against **all** recorded jumps (Dragon's Lair, Super Don Quix-ote, Badlands).
 3. Look for footage of a real cabinet that can be stepped picture by picture.
 
