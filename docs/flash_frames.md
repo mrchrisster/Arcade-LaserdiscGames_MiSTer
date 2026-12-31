@@ -2,7 +2,8 @@
 
 Started 2026-12-31. This is the one place to track the problem: add every new sighting, measurement and attempt here.
 
-**Status: open.** Two causes are fixed, one fix is being built, and the cause of the flash at the end of a scene is not known.
+**Status: open.** Two causes are fixed, one fix is being built. For the flash at the end of a scene there is now a strong lead: the exchange of
+command bytes between game and player takes too long in our core.
 
 ## Rule for this problem
 
@@ -53,6 +54,30 @@ start later, the picture must go off sooner, or the game must run slightly faste
 - The film numbering is right: ten scene starts checked.
 - In our film the spare picture is a blend of both scenes. What the original disc has there is not known.
 
+### The scene table: our core is slower than the authors allowed (2026-12-31)
+
+The Dragon's Lair Enhanced program (CRC32 `d3595eaf`) holds a start picture and a length in game ticks (1/30.518 s) for every scene. When the length has run out,
+the game sends five digits and F7; the player then blanks. The disc turns on all that time, so the authors had to end each scene early.
+How early shows how long they reckoned with. For 128 death scenes the end by the table was compared with the next cut in the film:
+
+| Pictures left after the scene's length | Scenes |
+|---|---|
+| 7.5 to 8.4 | 23 |
+| 8.5 to 9.5 | 53 |
+| 9.6 to 10.2 | 10 |
+| elsewhere (the nearest cut found is another one, or the scene is meant to end differently) | 42 |
+
+- **Allowed by the authors:** 7.5 pictures, 313 ms, in the tightest scenes of the main group.
+- **Our core, PLAY to picture off, minus the scene's length:** 354 ms for 10565 and 401 ms for 19872, so 8.5 to 9.6 pictures. It varies from
+  jump to jump.
+- So the 23 tightest scenes should flash every time in our core and the next 53 some of the time. A real player like that would have been
+  noticed when the game was made.
+- **Where the time goes** (jump records of Dragon's Lair, MPEG-2 core): 114 to 138 ms from the end of the scene's length to the first
+  digit, then about 49 ms for each byte (54 bytes; 21 to 80 ms). The shortest regular step is 33 ms. At 33 ms a byte the
+  total would be about 80 ms shorter, enough for all scenes in the main group.
+
+Limits: cuts were found automatically (largest picture change within 12 pictures of the end), and the real byte time is not measured.
+
 ### Ruled out
 
 | Idea | Why not |
@@ -68,20 +93,20 @@ the transport (one of seven runs: 116 ms for both). The CHD core shows the head'
 
 ### Ideas still open, none proven
 
-1. **The disc starts too early after a still.** Our head moves on at once. The transport, 17 to 33 ms later, would already be late enough for the
-   19872 scene. Cheap to try in the CHD core.
-2. **The picture goes off too late.** 13 to 17 ms pass from F7 to picture off in the record. Check that delay in the firmware and the schematics.
-3. **The game's clock.** Compare our Dragon's Lair interrupt rate with the board's crystal. An error of 0.8 % is enough here.
-4. **Pulldown phase.** `FILM_PHASE = 2` is assumed. The raw disc captures hold the real position of every picture number, so this can be measured.
+1. **The byte exchange is too slow** (see the scene table). Best lead: it explains the size of the error and why only some scenes flash.
+2. **The disc starts too early after a still.** Possible in addition, but 17 ms alone does not cover the tightest scenes.
+3. **Pulldown phase.** `FILM_PHASE = 2` is assumed. The raw disc captures hold the real position of every picture number, so this can be measured.
+   At most one field.
+4. The game's clock is unlikely: 30.518 Hz is the 4 MHz CPU clock divided by 2^17, as in MAME.
 
 ### Next steps
 
-1. Read the scene lengths from the Dragon's Lair Enhanced program and compare all of them with the scene ends in the film. This shows
-   how much delay the authors counted on.
-2. Check ideas 3 and 4 against the schematics and the captures.
-3. Only then change the player model. Test every change against **all** jumps recorded so far, in Dragon's Lair, Super Don Quix-ote and
-   Badlands, not just the one that flashed.
-4. Look for footage of a real Dragon's Lair or Badlands cabinet that can be stepped picture by picture.
+1. Read the byte-sending routine in the Dragon's Lair program and follow READY and the strobes of the player, to see which side makes each byte
+   take 49 ms instead of 33.
+2. Compare with the timing drawings in Pioneer's interface manual.
+3. Test every change against **all** jumps recorded so far, in Dragon's Lair, Super Don Quix-ote and Badlands, and against the table above.
+4. Do the same table comparison for Badlands.
+5. Look for footage of a real Dragon's Lair or Badlands cabinet that can be stepped picture by picture.
 
 ## D: the picture during the search, MPEG-2 core
 
