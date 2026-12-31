@@ -21,6 +21,7 @@ static uint32_t g_total_pics  = 0;
 static uint32_t g_uses_fields = 0;
 static uint32_t g_hdr_len     = 0;
 static int32_t  g_disc_leader = 0;
+static uint32_t g_no_picture  = 0;   /* a film is loaded, but nothing has started the video stream yet */
 static uint32_t g_disc_2997   = 0;
 static uint32_t g_mpeg_fpks   = 0;   /* .m2v frame rate x1000 from its sequence header; 0 = unknown */
 
@@ -362,10 +363,12 @@ static void handle_video_mount(void)
     uint32_t sc0_size = SD_SIZE0_LO;
     g_cur_tar_seg = -1;
     g_stop_valid  = 0;
+    g_no_picture  = 0;
     if (sc0_size == 0U) {
         g_indexed = 0;
         return;
     }
+    g_no_picture  = 1;
 
     /* Check for uncompressed POSIX .tar with embedded Daphne .txt framefile */
     if (tar_try_mount(sc0_size)) {
@@ -664,9 +667,16 @@ static void service(void)
              * the pre-seek frame, so every in-game seek re-seeked to where the disc already was. */
             uint32_t target = LD_SEEK_FRAME & 0x1FFFFU;
             LD_CTRL = LD_CTRL_CLR_SEEK;
+            g_no_picture = 0;
             vldp_search(target, ld_st);
             ld_st      = LD_STAT;
             prev_frame = ld_st & 0x1FFFFU;   /* a seek's own jump is not a TR_JUMP */
+        } else if (g_no_picture && (ld_st & LD_STAT_PLAYING) && (ld_st >> 24) == 2U) {
+            /* Thayer's Quest (game_mod 2) opens with PLAY and no search. Only a search starts the video
+             * stream, so start it here, a few pictures on for the time that takes. Not for other games:
+             * Dragon's Lair would show the disc's test cards during its power-on spin-up. */
+            g_no_picture = 0;
+            vldp_search((ld_st & 0x1FFFFU) + 4U, ld_st);
         }
 
         /* Trace play-state edges and any frame jump the seek path did not make. */

@@ -1156,7 +1156,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
-    .ldv_fw_en(~status[27] & ~ldv_hle_mra & ~brd[BRD_IST]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_f2_mode(brd[BRD_BL]), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
+    .ldv_fw_en(~status[27] & ~ldv_hle_mra & ~brd[BRD_IST]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_spin_ms(is_thayers ? 16'd6500 : 16'd0), .ldv_f2_mode(brd[BRD_BL]), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
     .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),

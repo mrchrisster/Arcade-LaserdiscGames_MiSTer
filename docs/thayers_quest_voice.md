@@ -41,5 +41,27 @@ The game writes the pitch for each phoneme. The pitch is clock / (8 x (4096 - I)
 
 - `sim/run_sc02_sim.sh`: plays a row of test sounds and compares every output sample with `sim/sc02_model.cpp`.
 - Result on 2026-12-31: PASS, 4.6 % average difference; what remains is a pitch pulse about 0.1 sample off. The volume, sound codes, pitch and noise registers were compared one by one and agree.
-- Build of 2026-12-31 (seed 5): 41,337 ALMs, 536 M10K, timing gate passed.
-- Not yet heard on a MiSTer.
+- Build of 2026-12-31 (`releases/LaserdiscGames_20261231.rbf`, seed 5): 41,375 ALMs, timing gate passed.
+- Picture, film timing and Skip Name Entry checked on a MiSTer; the voice itself not yet heard on one.
+
+## "Disk spinning up, please wait"
+
+At power-on the game says "thank you", "initializing system", starts the disc, says "disk spinning up, please wait" and lets the disc play its opening. On the real cabinet (same video, 7:19) the picture comes about 7 to 8 s after that voice begins. Our player showed it after 0.6 s, so the opening music covered the voice.
+
+The core now gives this game's player a spin-up time of 6.5 s (`ldv_spin_ms`, the drive's SPDL LOCK signal comes late). Other games keep the immediate start. Check: `python sim/run_ldv_f2_sim.py --player <player ROM> --spin 3000`. The built-in player (HLE) has no spin-up.
+
+## The film was 16 pictures off
+
+Daphne's framefile for this film says `-16`, so every search landed 16 pictures late. The game's own fixed pictures show that the picture number is simply the position in the film:
+
+| Game asks for | With 0 | With -16 |
+|---|---|---|
+| 49103, waiting for the name | "Insert additional quarters", as on the cabinet | "Insert additional tokens" |
+| 48866, lowest rank | "You are a WANDERER. This is the lowest level." | "You are an ADVENTURER" |
+| 49203, end of the game | "Congratulations... You have mastered the first part" | an advert for bonus time |
+
+`fw/tar_vldp.c` reads `-16` as 0 for this film, so existing `.tar` files need no change.
+
+## The opening was black
+
+The game starts the disc with PLAY alone, no search. Only a search started the video stream (`fw/main.c`), so the first 11 s ran with sound and a black screen. For this game the firmware now also starts it at the first PLAY after the film is loaded. Other games keep the old behaviour: Dragon's Lair would flash its test cards at power-on.

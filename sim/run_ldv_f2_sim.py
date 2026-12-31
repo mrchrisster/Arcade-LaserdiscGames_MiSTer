@@ -24,6 +24,7 @@ def main():
     ap.add_argument("--player", required=True)
     ap.add_argument("--ms", type=int, default=9000)
     ap.add_argument("--seq", action="store_true")
+    ap.add_argument("--spin", type=int, help="run Thayer's Quest's start with this disc spin-up time in ms, and with none")
     ap.add_argument("--work", help="keep the logs in this folder")
     o = ap.parse_args()
     rom = Path(o.player).read_bytes()
@@ -40,6 +41,17 @@ def main():
     tool("vlib.exe", "work")
     tool("vcom.exe", "-quiet", "-93", *[str(ROOT / "rtl/cpu/T80" / (v + ".vhd")) for v in VHDL])
     tool("vlog.exe", "-quiet", "-sv", "-suppress", "2388", "+incdir+" + str(ROOT / "rtl/ldp"), *[str(ROOT / s) for s in SV])
+    if o.spin:                                      # Thayer's Quest's start: F9, FD, FD again, F7 (shortened)
+        t = "1fc f9 f9 ff ff ff ff fd fd" + " ff" * 60 + " fd fd ff 1e4 ff ff ff fb fb ff ff"
+        t += " bf ff ff 0f ff ff 6f ff ff 9f ff ff 6f ff ff f7 ff ff ff 1d0 ff ff"      # search 696
+        (tmp / "seq.hex").write_text(t.replace(" ", "\n"))
+        P = {n: subprocess.Popen([str(MS / "vsim.exe"), "-c", "-t", "1ns", "-wlf", f"s{n}.wlf", "-do", "run -all; quit -f", "+MS=25000",
+             f"+SPIN={n}", "+PLAYER=player.hex", "+SEQ=seq.hex", "ldv_f2_tb"], cwd=tmp, stdout=open(tmp / f"spin{n}.log", "w"), stderr=subprocess.STDOUT)
+             for n in (0, o.spin)}
+        for n, p in P.items():
+            p.wait(); print(f"---- spin-up {n} ms")
+            print("\n".join(l[2:] for l in (tmp / f"spin{n}.log").read_text().splitlines() if " ms " in l or "SEQ" in l))
+        return
     if o.seq:
         t = "1fc f9 f9 f9 ff cd cd ff 1fc fd fd fd 1e4 fb fb 1e5" + " ff" * 6
         t += " f2 f2 ff fd fd ff ff ff f2 f2 ff fd fd ff ff ff cd ff ff bf ff 3f ff fc ff 3f ff f4 ff"      # mode, audio off

@@ -93,6 +93,7 @@ module ldp_top
     input             ldv_fw_en,       // sampled while reset_n is low
     input             cmd_oe,          // host is driving the LD bus (else it floats: pull-ups -> FF)
     input             ldv_f2_ack,      // firmware player: answer F2 outside the firmware (Astron Belt)
+    input      [15:0] ldv_spin_ms,     // firmware player: spin-up time of the disc in ms, 0 = none (Thayer's Quest)
     input             ldv_f2_mode,     // built-in player: F2 mode as the firmware has it (Badlands)
     output            ldv_fw,
     output      [2:0] ldv_squelch,     // firmware player's {video, audio[1:0]} squelch (trace only, not applied yet)
@@ -226,7 +227,7 @@ module ldp_top
         .status_rd(status_rd), .curr_frame(curr_frame),
         .status(status_fw), .status_strobe(sstrobe_fw), .command_strobe(cstrobe_fw),
         .dbg_digits(digits_fw),
-        .t_mode(mode), .field_tick(fw_field_tick), .disc_last_frame(17'd0), .film(~disc_2997),
+        .t_mode(mode), .field_tick(fw_field_tick), .disc_last_frame(17'd0), .film(~disc_2997), .spin_ms(ldv_spin_ms),
         .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
         .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr), .cmd_oe(cmd_oe), .f2_ack_en(ldv_f2_ack),
         .z80_i(z80_i), .z80_o(z80_o), .z80_rst_n(z80_rst_n), .fw_ready(fw_ready),

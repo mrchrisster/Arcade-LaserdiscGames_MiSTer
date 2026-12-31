@@ -64,6 +64,7 @@ module ldv1000_fw
     input             field_tick,       // ldp_transport frame_tick (59.94 Hz field)
     input      [16:0] disc_last_frame,  // 0 = use LAST_FRAME
     input             film,             // 23.976 disc (.dlv header): 3:2 pulldown picture numbers
+    input      [15:0] spin_ms,          // spin-up time of the disc in ms, 0 = none
 
     // ---- firmware download ----
     input             ioctl_download,
@@ -255,7 +256,19 @@ module ldv1000_fw
                 ms_div <= ms_div + 32'd1;
         end
     end
-    wire [7:0] ppi1_pa_in = {2'b00, 1'b1, motor_stop, at_max, at_min, ppi1_pb[1], ppi1_pb[0]};
+    // Spin-up (spin_ms, 0 = none as in MAME): /SPDL LOCK comes this long after the spindle starts from rest.  The
+    // firmware waits for it and only then unblanks picture and sound.
+    reg  [31:0] spin_div;
+    reg  [15:0] spin_cnt;
+    always @(posedge clk) begin
+        if (!z80_rst_n || ppi1_pb[1]) begin spin_div <= 32'd0; spin_cnt <= 16'd0; end
+        else if (run && spin_cnt < spin_ms) begin
+            if (spin_div == MS_CLKS - 32'd1) begin spin_div <= 32'd0; spin_cnt <= spin_cnt + 16'd1; end
+            else                             spin_div <= spin_div + 32'd1;
+        end
+    end
+    wire       spdl_lock_n = ppi1_pb[1] | (spin_cnt < spin_ms);
+    wire [7:0] ppi1_pa_in = {2'b00, 1'b1, motor_stop, at_max, at_min, spdl_lock_n, ppi1_pb[0]};
     ldv_i8255 u_ppi0 (
         .clk(clk), .reset_n(z80_rst_n),
         .wr_stb(ppi0_we), .waddr(ba_q[1:0]), .wdata(bd_q), .raddr(A[1:0]), .dout(ppi0_do),

@@ -193,6 +193,9 @@ static void parse_framefile_txt(uint32_t txt_off, uint32_t txt_size)
         if (mi < 0 || g_num_segs >= TAR_MAX_SEGS) continue;
 
         tar_seg_t *seg = &g_segs[g_num_segs++];
+        /* Thayer's Quest: Daphne's framefile says -16, but in this film the picture number is the index
+         * (docs/thayers_quest_voice.md): with -16 every search lands 16 pictures late. */
+        if (frame_num == -16 && ((fname[0] | 32) == 't') && ((fname[1] | 32) == 'q' || (fname[1] | 32) == 'h')) frame_num = 0;   /* tq.m2v, thayers.m2v */
         seg->start_frame = frame_num;
         seg->m2v_off     = g_members[mi].data_off;
         seg->m2v_size    = g_members[mi].size;
