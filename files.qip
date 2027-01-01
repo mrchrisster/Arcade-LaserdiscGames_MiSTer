@@ -149,6 +149,7 @@ set_global_assignment -name VERILOG_FILE rtl/mpeg2/xilinx_fifo.v
 set_global_assignment -name VERILOG_FILE rtl/mpeg2/xilinx_fifo_sc.v
 set_global_assignment -name VERILOG_FILE rtl/mpeg2/xilinx_fifo144.v
 set_global_assignment -name VERILOG_FILE rtl/mpeg2/xilinx_fifo216.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/video/monitor_look.sv
 set_global_assignment -name VERILOG_FILE rtl/mpeg2/yuv2rgb.v
 
 # Streamer, Overlay CDC & Scoreboard LED Band

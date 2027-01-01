@@ -109,6 +109,7 @@ def main():
         "rtl/mpeg2/xilinx_fifo144.v",
         "rtl/mpeg2/xilinx_fifo216.v",
         "rtl/mpeg2/yuv2rgb.v",
+        "rtl/video/monitor_look.sv",
         "rtl/mpeg2/vidfeed_cdc.sv",
         "rtl/mpeg2/disp_vscale.sv",
         "rtl/mpeg2/disp_hstretch.sv",

@@ -97,6 +97,15 @@ wire [1:0] ar = status[14:13];
 // Game identity, declared here because band_off below depends on it.
 // Loaded from the MRA <rom index="1"> mod byte, in the always block further down.
 reg [7:0] game_mod = 8'd0;
+`ifdef BADLANDS_CORE
+// The Badlands core: the original Badlands board (Konami, 6809 + LD-V1000, rtl/boards/badlands/) and no other game.
+// Same source, built with the macro BADLANDS_CORE (docs/badlands_core.md). The other boards are constant 0 and drop out.
+wire is_badl     = 1'b1;
+wire is_spaceace = 1'b0,
+     is_thayers = 1'b0, is_cliff = 1'b0, is_dl2 = 1'b0, is_gtg = 1'b0, is_sdq = 1'b0, is_mach3 = 1'b0, is_cobram3 = 1'b0, is_usvs = 1'b0, is_gpw = 1'b0, is_astron = 1'b0, is_singe = 1'b0, is_bega = 1'b0, is_rblast = 1'b0, is_esh = 1'b0, is_zang = 1'b0, is_istel = 1'b0;
+`else
+// The main core. Badlands has its own since 2027-01: its board is the largest (1,700 ALMs) and made room for the monitor look.
+wire is_badl     = 1'b0;
 wire is_spaceace = (game_mod == 8'd1);
 wire is_thayers  = (game_mod == 8'd2);
 wire is_cliff    = (game_mod == 8'd3);   // Cliff Hanger: its own board, see rtl/cliff/
@@ -112,10 +121,10 @@ wire is_singe    = (game_mod == 8'd12);  // Singe (American Laser Games): no gam
                                          // game's Lua script and drives the disc directly (fw/singe/)
 wire is_bega     = (game_mod == 8'd16);  // Bega's Battle (Data East): Road Blaster's board
 wire is_rblast   = (game_mod == 8'd13) | is_bega;  // Road Blaster (Data East): see rtl/boards/roadblaster/
-wire is_badl     = (game_mod == 8'd14);  // Badlands (Konami): 6809 + LD-V1000, see rtl/boards/badlands/
 wire is_esh      = (game_mod == 8'd15);  // Esh's Aurunmilla (Funai): Z80 + LD-V1000, see rtl/boards/esh/
 wire is_zang     = (game_mod == 8'd18);  // Inter Stellar: Zangus (Funai): Interstellar's board, more disc ROM
 wire is_istel    = (game_mod == 8'd17) | is_zang;  // Interstellar (Funai): three Z80s + LD-V1000, see rtl/boards/interstellar/
+`endif
 // One Gottlieb/Mylstar rev-2 board runs all three; MAME's cobram3 config differs
 // from g2laser only in sound-board mods.  Us vs Them reads a third button.
 wire mach3_board = is_mach3 | is_cobram3 | is_usvs;
@@ -235,6 +244,8 @@ localparam CONF_STR = {
 	"H5P1O[49:46],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[53:50],CRT V offset,0,+1,+2,+3,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[45:43],CRT scale,100%,98%,97%,95%,93%,92%,90%,88%;",
+	"P1O[63:62],Monitor Look,Off,Electrohome,Wells-Gardner;",
+	"P1OA,Composite Effects,Off,On;",
 	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OK,LED Bar,On,Off;",
 	"P1OB,Flip Screen,Off,On;",
@@ -2662,6 +2673,7 @@ mpeg2video u_mpeg2video (
     .disp_hfill_en          (hfill_dec),
     .disp_vscale_mode       (vscale_dec),
     .disp_shrink            (shrink_dec),
+    .mon_sel                ({status[10], status[63:62]}),
 
     .error                  (),
     .interrupt              (),

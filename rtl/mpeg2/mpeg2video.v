@@ -89,6 +89,7 @@ module mpeg2video #(
     output      [31:0]dbg_seek,               // LD-FORK (flush-only seek): decoder state for a preroll timeout
     input            disp_hfill_en,           // 15 kHz CRT horizontal stretch (<720 -> 720)
     input       [1:0]disp_vscale_mode,        // 0 = 1:1, 2 = SIF 2x vertical line repeat, 3 = 240p decimate
+    input       [2:0]mon_sel,                 // LD-FORK (monitor look): [1:0] 1 = Electrohome, 2 = Wells-Gardner, else off; [2] composite; menu only, synced inside
     input       [3:0]disp_shrink,             // LD-FORK (CRT scale): k = 0..14, picture = (120-k)/120; 0 = off. Needs a 720-dot line
 
     /* Status & stream geometry taps (clk domain) */
@@ -1549,6 +1550,25 @@ module mpeg2video #(
     .strict_waits()
     );
 
+  /* Arcade monitor look: (LD-FORK, see docs/monitor_look.md) */
+  wire  [7:0] y_look, u_look, v_look;
+  wire        h_sync_look, v_sync_look, pixel_en_look;
+  wire [25:0] pos_look;
+  monitor_look monitor_look (
+    .clk(dot_clk),
+    .clk_en(dot_ce),
+    .sel(mon_sel[1:0]),
+    .comp(mon_sel[2]),
+    .rep(dot_pixel_repetition),
+    .phase(h_pos[0]),
+    .y_in(y_mixer), .u_in(u_mixer), .v_in(v_mixer),
+    .hs_in(h_sync_mixer), .vs_in(v_sync_mixer), .de_in(pixel_en_mixer),
+    .pos_in({h_pos, v_pos, h_blank_gen, v_blank_gen}),
+    .y_out(y_look), .u_out(u_look), .v_out(v_look),
+    .hs_out(h_sync_look), .vs_out(v_sync_look), .de_out(pixel_en_look),
+    .pos_out(pos_look)
+    );
+
   /* YUV -> RGB conversion (4 dot_clk pipeline stages; dead mpeg2_osd bypassed) */
   yuv2rgb yuv2rgb (
     .clk(dot_clk),
@@ -1556,12 +1576,12 @@ module mpeg2video #(
     .rst(dot_disp_rst),
     .hard_rst(dot_hard_rst),
     .matrix_coefficients(dot_matrix_coefficients),
-    .y(y_mixer),
-    .u(u_mixer),
-    .v(v_mixer),
-    .h_sync_in(h_sync_mixer),
-    .v_sync_in(v_sync_mixer),
-    .pixel_en_in(pixel_en_mixer),
+    .y(y_look),
+    .u(u_look),
+    .v(v_look),
+    .h_sync_in(h_sync_look),
+    .v_sync_in(v_sync_look),
+    .pixel_en_in(pixel_en_look),
     .r(r),
     .g(g),
     .b(b),
@@ -1574,37 +1594,8 @@ module mpeg2video #(
     .pixel_en_out(pixel_en)
     );
 
-  /* 8-stage dot_clk delay line matching mixer (4) + yuv2rgb (4) exactly */
-  reg [11:0] hp_d [0:7];
-  reg [11:0] vp_d [0:7];
-  reg        hb_d [0:7];
-  reg        vb_d [0:7];
-  integer    di;
-  always @(posedge dot_clk) begin
-    if (~dot_hard_rst) begin
-      for (di = 0; di < 8; di = di + 1) begin
-        hp_d[di] <= 12'd0;
-        vp_d[di] <= 12'd0;
-        hb_d[di] <= 1'b1;
-        vb_d[di] <= 1'b1;
-      end
-    end else if (dot_ce) begin
-      hp_d[0] <= h_pos;
-      vp_d[0] <= v_pos;
-      hb_d[0] <= h_blank_gen;
-      vb_d[0] <= v_blank_gen;
-      for (di = 1; di < 8; di = di + 1) begin
-        hp_d[di] <= hp_d[di-1];
-        vp_d[di] <= vp_d[di-1];
-        hb_d[di] <= hb_d[di-1];
-        vb_d[di] <= vb_d[di-1];
-      end
-    end
-  end
-  assign h_pos_aligned   = hp_d[7];
-  assign v_pos_aligned   = vp_d[7];
-  assign h_blank_aligned = hb_d[7];
-  assign v_blank_aligned = vb_d[7];
+  /* the raster position comes out of monitor_look, delayed to match r/g/b (mixer 4 + filter + yuv2rgb 4) */
+  assign {h_pos_aligned, v_pos_aligned, h_blank_aligned, v_blank_aligned} = pos_look;
 
   /* Register file */
   regfile regfile (
