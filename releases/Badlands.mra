@@ -15,7 +15,7 @@
     <setname same_dir="1">konblands</setname>
     <parent>konblands</parent>
     <mameversion>0270</mameversion>
-    <rbf>LaserdiscGames</rbf>
+    <rbf>LaserdiscGames2</rbf>
     <about></about>
 
     <resolution>15kHz</resolution>
@@ -60,5 +60,5 @@
     </rom>
 
     <remark>Badlands (Konami) - Pioneer LD-V1000 - 6809, SN76489</remark>
-    <mratimestamp>20261222000000</mratimestamp>
+    <mratimestamp>20270101000000</mratimestamp>
 </misterromdescription>

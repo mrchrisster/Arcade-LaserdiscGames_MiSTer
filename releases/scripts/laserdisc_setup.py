@@ -50,6 +50,8 @@ GAMES = [
     ("wsjr",     "Who Shot Johnny Rock?",        [r"johnny ?rock", r"^wsjr"]),
 ]
 TITLES = {g[0]: g[1] for g in GAMES}
+# launchers of ours: the main core, and the second core for boards that do not fit in it (original Badlands)
+OUR_RBF = re.compile(r"<rbf>LaserdiscGames2?</rbf>")
 SINGE = {"maddog", "maddog2", "crimepat", "crimep2", "lastbh", "spacepir", "wsjr"}
 
 # Hypseus Singe games (hypseus_game.py prepares them): setname -> (title, year, maker, note, patterns).
@@ -949,7 +951,7 @@ def load_generated(out_dir):
             except OSError:
                 continue
             m = re.search(r"<setname[^>]*>\s*([^<\s]+)\s*</setname>", txt)
-            if m and "<rbf>LaserdiscGames</rbf>" in txt:
+            if m and OUR_RBF.search(txt):
                 have.setdefault(m.group(1), os.path.join(d, f))
     return have
 
@@ -975,7 +977,7 @@ def load_templates(arcade, out_dir):
             txt = open(p, encoding="utf-8", errors="replace").read()
         except OSError:
             continue
-        if "<rbf>LaserdiscGames</rbf>" not in txt:
+        if not OUR_RBF.search(txt):
             continue
         m = re.search(r"<setname[^>]*>\s*([^<\s]+)\s*</setname>", txt)
         if not m:
