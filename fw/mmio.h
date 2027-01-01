@@ -54,6 +54,7 @@
 #define MPEG_DBG_SEEK       REG32(0x4000021CUL)  /* r: decoder state for a preroll timeout (mpeg2video dbg_seek) */
 #define MPEG_HDR_RAM_BASE   0x40000300UL
 
+#define MPEG_STAT_PCNT(s)        (((s) >> 8) & 0x3FU)   /* hidden pictures still to come */
 #define MPEG_STAT_PREROLL_DONE   (1U << 0)
 #define MPEG_STAT_PREROLL_ACT    (1U << 1)
 #define MPEG_STAT_BUSY           (1U << 2)
@@ -139,5 +140,6 @@
 #define IOCTL_BUSY          (1U << 0)
 #define IOCTL_HPS_DIP_VALID (1U << 1)
 #define IOCTL_HPS_DL        (1U << 2)
+#define IOCTL_MRA_PROG      (1U << 3)
 
 #endif /* MMIO_H */

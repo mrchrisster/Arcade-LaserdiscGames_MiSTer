@@ -27,7 +27,8 @@
     <num_buttons>1</num_buttons>
     <buttons names="Sword,-,-,-,Coin,Start 1P,Start 2P,Pause" default="A,Select,Start,R,L"/>
 
-    <switches default="23,C8">
+    <!-- LD Player on PR-7820: v2.1 then ends scenes 3 frames sooner, so the next scene does not flash. -->
+    <switches default="23,C0">
         <dip bits="15"   name="Game Mode"          ids="Prototype (LE Disc),Standard"/>
         <dip bits="12"   name="Attract Narrator"   ids="On,Off"/>
         <dip bits="8,9"  name="Attract Sound"      ids="Always On,Every 8th,Off,Off"/>
@@ -43,9 +44,9 @@
 
     <!-- GAME-ID byte 0: 00 = Dragon's Lair (LED band default). -->
     <!-- POST-SEEK-FRAMES byte 1: extra film ticks before seek commits. 0=instant, 5≈208ms. -->
-    <!-- PLAYER byte 2: bit 2 (0x04) = LD-V1000 HLE default. -->
+    <!-- PLAYER byte 2: bit 2 (0x04) = LD-V1000 HLE default; bit 3 (0x08) = use this MRA's program, not the one in the .tar. -->
     <rom index="1">
-        <part>00 01 04</part>
+        <part>00 01 0C</part>
     </rom>
 
     <!-- Index 0: DLE v2.1 Z80 program ROMs (3x 8KB = 24KB, padded to 32KB). -->

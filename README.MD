@@ -415,6 +415,7 @@ This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (
 - **CRT H offset / CRT V offset** (Video page, `CRT 480i` and `CRT 240p` only): move the picture, as in other arcade cores. + is right and down; down ends at +3.
 - **CRT scale** (same page, same modes): shrinks film and game graphics together, 100% to 88%, so that a TV set up for consoles does not cut off the edges. The launcher remembers all three with "Save settings".
 - **OSD Video Timing**: `Auto` (the default: `CRT 480i` for a CRT set up in `MiSTer.ini`, else `HDMI 480p`), `HDMI 480p` (59.94 Hz), `CRT 480i` (15.734 kHz interlaced) and `CRT 240p` (15.734 kHz progressive).
+- **A different game program with a packed film:** a `.tar` normally brings its own program. A launcher whose index 1, third byte has bit 3 set (for example `00 01 0C`) keeps its own ROMs and DIP switches instead, as long as the film is for the same game. Example: [Dragon's Lair (Enhanced v2.1)](releases/_alternatives/_Dragon's%20Lair/) with the Disc Capture film.
 - **Disc player:** with `ldv1000.zip` the Pioneer LD-V1000's own program runs on a model of its mechanics, including the time a long jump takes ([details](docs/ldv1000_multi_jump.md)). The other players are simulated without their own program. Not everything is fully accurate.
 - **Films made from raw disc captures:** [how it is done](docs/disc_captures.md).
 

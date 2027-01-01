@@ -806,6 +806,7 @@ wire        ovl_bus_opaque = d2_lit_g | cliff_op_g | sdq_op_g | m3_op_g | gpw_op
 // load or live game switch.
 reg [7:0] dip_sw[8] = '{8'h00,8'h00,8'h00,8'h00,8'h00,8'h00,8'h00,8'h00};
 reg       hps_dip_valid = 1'b0;
+reg       mra_prog      = 1'b0;
 always @(posedge CLK_CORE) begin
 	if (ioctl_wr && (ioctl_index == 8'd254) && !ioctl_addr[24:3])
 		dip_sw[ioctl_addr[2:0]] <= ioctl_dout;
@@ -813,6 +814,12 @@ always @(posedge CLK_CORE) begin
 		hps_dip_valid <= 1'b1;
 	else if (rv_ioctl_sel && rv_ioctl_wr && (rv_ioctl_index == 8'd1) && (rv_ioctl_addr == 25'd0) && (rv_ioctl_dout != game_mod))
 		hps_dip_valid <= 1'b0;
+	// Launcher's own program: MRA index 1, byte 2 bit 3 tells RV32 to keep the MRA's ROMs and skip the ones in the .tar.
+	// Cleared when a .tar of another game streams its own index 1.
+	if (ioctl_wr && (ioctl_index == 8'd1)) begin
+		if (ioctl_addr == 25'd0) mra_prog <= 1'b0;
+		if (ioctl_addr == 25'd2) mra_prog <= ioctl_dout[3] & ~rv_ioctl_sel;
+	end
 end
 wire [15:0] dsw = {dip_sw[1], dip_sw[0]};
 
@@ -2403,6 +2410,7 @@ rv32_subsys #(
     .rv_ioctl_wr              (rv_ioctl_wr),
     .ext_ioctl_wait           (ext_ioctl_wait),
     .hps_dip_valid            (hps_dip_valid),
+    .mra_prog                 (mra_prog),
     .hps_ioctl_download       (hps_ioctl_download),
     .rv_self_rst              (rv_self_rst)
 );
@@ -2772,6 +2780,7 @@ wire        fb_dly_done     = (fb_dly_cnt >= seek_dly_eff);
 wire [27:0] fb_seek_tmo     = SEEK_TMO + seek_dly_eff;
 wire        fb_seek_release = (fb_buffered && fb_dly_done) || (fb_seek_tmr >= fb_seek_tmo);
 
+reg         ldv_vsq_q = 1'b0;   // the player's video squelch, one clock late for timing
 reg         rr_vblank_q;
 wire        fb_vbl_rise = rr_vblank & ~rr_vblank_q;
 
@@ -2786,7 +2795,11 @@ always @(posedge CLK_CORE) begin
         fb_seek_tmr  <= 28'd0;
     end else begin
         fb_seek_q <= fb_seek_pulse;
-        if (fb_vbl_rise) seek_black <= seek_black_w;
+        ldv_vsq_q <= ldp_0_squelch[2] & brd[BRD_DL] & ~is_thayers;
+        // The LD-V1000 turns its picture off for a search and on again when it has landed.  Honour that as the CHD core does:
+        // black from the player's squelch until it is lifted and the target picture is on screen (fb_seek_hold released).
+        // Dragon's Lair and Space Ace only: the other games were tuned, and accepted by the user, with the picture held.
+        if (fb_vbl_rise) seek_black <= seek_black_w | ldv_vsq_q | (seek_black & fb_seek_hold & brd[BRD_DL]);
         if (fb_seek_hold) begin
             if (fb_seek_tmr < fb_seek_tmo)   fb_seek_tmr  <= fb_seek_tmr + 28'd1;
             if (fb_buffered && !fb_dly_done) fb_dly_cnt   <= fb_dly_cnt + 28'd1;

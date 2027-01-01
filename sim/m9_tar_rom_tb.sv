@@ -188,6 +188,7 @@ module m9_tar_rom_tb;
     reg       ldv_hle_mra = 1'b0;
     reg [7:0] dip_sw [0:7];
     reg       hps_dip_valid = 1'b0;
+    reg       mra_prog      = 1'b0;
 
     integer di;
     initial begin
@@ -225,6 +226,8 @@ module m9_tar_rom_tb;
                     ldv_hle_mra <= 1'b0;
                 end
                 if (ioctl_addr == 25'd1) post_seek_frames_r <= ioctl_dout[3:0];
+                if (ioctl_addr == 25'd0) mra_prog <= 1'b0;
+                if (ioctl_addr == 25'd2) mra_prog <= ioctl_dout[3] & ~rv_ioctl_sel;
                 if (ioctl_addr == 25'd2) begin
                     ld_player_r <= ioctl_dout[1:0];
                     ldv_hle_mra <= ioctl_dout[2];
@@ -377,6 +380,7 @@ module m9_tar_rom_tb;
         .rv_ioctl_wr              (rv_ioctl_wr),
         .ext_ioctl_wait           (ext_ioctl_wait),
         .hps_dip_valid            (hps_dip_valid),
+        .mra_prog                 (mra_prog),
         .hps_ioctl_download       (hps_ioctl_download),
         .rv_self_rst              (rv_self_rst)
     );
@@ -488,6 +492,26 @@ module m9_tar_rom_tb;
         if (cnt_idx0 !== 128)                            begin $display("FAIL: T2 cnt_idx0=%0d exp 128", cnt_idx0); fail_cnt = fail_cnt + 1; end
 
         // =====================================================================
+        // TEST 2b: a launcher with its own program (index 1 = 02 05 08), remount TAR1
+        // =====================================================================
+        @(posedge clk_core);
+        hps_ioctl_download <= 1'b1; hps_ioctl_index <= 8'd1;
+        hps_ioctl_addr <= 25'd0; hps_ioctl_dout <= 8'h02; hps_ioctl_wr <= 1'b1;
+        @(posedge clk_core); hps_ioctl_addr <= 25'd1; hps_ioctl_dout <= 8'h05;
+        @(posedge clk_core); hps_ioctl_addr <= 25'd2; hps_ioctl_dout <= 8'h08;
+        @(posedge clk_core); hps_ioctl_wr <= 1'b0;
+        repeat (4) @(posedge clk_core);
+        hps_ioctl_download <= 1'b0;
+        repeat (4) @(posedge clk_core);
+        cnt_idx0 = 0; cnt_idx1 = 0; cnt_idx2 = 0; cnt_idx5 = 0; cnt_dip = 0;
+        wait_mount_done();
+        $display("[M9-TB] Test 2b done in %0d cyc: mra_prog=%b ps=%0d cnts(1=%0d,dip=%0d,0=%0d,2=%0d,5=%0d)",
+                 wait_i, mra_prog, post_seek_frames_r, cnt_idx1, cnt_dip, cnt_idx0, cnt_idx2, cnt_idx5);
+        if (mra_prog !== 1'b1)           begin $display("FAIL: T2b mra_prog=%b exp 1", mra_prog); fail_cnt = fail_cnt + 1; end
+        if (post_seek_frames_r !== 4'd5) begin $display("FAIL: T2b launcher's index 1 overwritten"); fail_cnt = fail_cnt + 1; end
+        if (cnt_idx0 + cnt_idx1 + cnt_idx2 + cnt_idx5 + cnt_dip !== 0) begin $display("FAIL: T2b the .tar's ROMs were streamed"); fail_cnt = fail_cnt + 1; end
+
+        // =====================================================================
         // TEST 3: Live OSD switch to TAR2 (game_mod=0A, new DIPs, NO idx5)
         // =====================================================================
         cnt_idx0 = 0; cnt_idx1 = 0; cnt_idx2 = 0; cnt_idx5 = 0; cnt_dip = 0;
@@ -510,6 +534,7 @@ module m9_tar_rom_tb;
 
         if (game_mod !== 8'h0A)                          begin $display("FAIL: T3 game_mod=%02h exp 0A", game_mod); fail_cnt = fail_cnt + 1; end
         if (ldv_hle_mra !== 1'b1)                        begin $display("FAIL: T3 ldv_hle_mra=%b exp 1", ldv_hle_mra); fail_cnt = fail_cnt + 1; end
+        if (mra_prog !== 1'b0)                           begin $display("FAIL: T3 mra_prog=%b exp 0", mra_prog); fail_cnt = fail_cnt + 1; end
         if (hps_dip_valid !== 1'b0)                      begin $display("FAIL: T3 hps_dip_valid=%b exp 0", hps_dip_valid); fail_cnt = fail_cnt + 1; end
         if (dip_sw[0] !== 8'hFF || dip_sw[1] !== 8'hEF)  begin $display("FAIL: T3 dip=%02h,%02h exp FF,EF", dip_sw[0], dip_sw[1]); fail_cnt = fail_cnt + 1; end
         if (cnt_idx0 !== 96)                             begin $display("FAIL: T3 cnt_idx0=%0d exp 96", cnt_idx0); fail_cnt = fail_cnt + 1; end
@@ -524,7 +549,7 @@ module m9_tar_rom_tb;
             end
 
         if (fail_cnt == 0)
-            $display("PASS: M9 self-contained .tar ROM/DIP injection verified (3/3 scenarios)!");
+            $display("PASS: M9 self-contained .tar ROM/DIP injection verified (4/4 scenarios)!");
         else
             $display("FAIL: M9 finished with %0d errors!", fail_cnt);
         $finish;

@@ -19,7 +19,7 @@ no time to show the next picture either. Our own model of the player is not evid
 | A | Black flash at every jump | all games, MPEG-2 core | fixed 2026-12-15 (`2b02ecd`) |
 | B | Last picture of the **old** (failure) scene after a jump | Super Don Quix-ote | fixed for the recorded jumps (`0040667`, `fc1fd75`, `1b5682a`), by a fitted number |
 | C | First picture of the **next scene on the disc** at the end of a scene | Dragon's Lair Enhanced (CHD core), Badlands (MPEG-2 core) | **open** |
-| D | Picture runs on, or stays, while the player searches | MPEG-2 core with player firmware | fix being built, not tested |
+| D | Picture runs on, or stays, while the player searches | MPEG-2 core with player firmware | black since 20261231b (Dragon's Lair, Space Ace); user has not judged it yet |
 | E | A still that hops between two pictures | Super Don Quix-ote | changed in `1b5682a`; not confirmed by the user |
 
 ## C: the open one
@@ -153,8 +153,18 @@ Space Ace there is more: after a stop the picture runs on for up to **four** pic
 picture trailed the disc and death scenes froze half closed. It can carry the picture into the next scene, and would explain why the
 CHD core, which has no such run-on, looks cleaner. It has been marked "on hold, awaiting a decision" since December 15.
 
-Being built (2026-12-31): black from the firmware's picture-off until the new picture is ready. Not tested. It hides D, not C.
+In `LaserdiscGames_20261231b`: black from the firmware's picture-off until the new picture is ready, **only for Dragon's Lair and Space Ace**. The
+other games keep the last picture. Seen black between scenes on the office MiSTer. It hides D, not C. With LD-PR7820 the last picture stays.
 Open: is the run-on still needed now that seeks no longer reset the decoder?
+
+### Slow jumps with the Disc Capture films (fixed in 20261231b)
+
+To show a picture the decoder has to work through up to 12 pictures before it. At 14 Mbit that takes 300-430 ms. The firmware gave up after
+300 ms and started over, so 7 of 15 jumps took 0.92-1.02 s (v2.1, film `Dragon's Lair Enhanced (Disc Capture).tar`, office MiSTer). Now it waits as
+long as pictures keep coming (`wait_preroll` in `fw/main.c`): the same jumps take 0.51-0.63 s, no restart in 39 jumps of three games.
+
+Scene ends in the same test: v2.1 with LD-PR7820 0 of 13 into the next scene (2-4 pictures to spare); 1983 program with LD-V1000 3 of 18,
+up to 5 pictures. **C is still open for the 1983 program.**
 
 ## B: relative jumps in Super Don Quix-ote
 
@@ -175,6 +185,7 @@ were fitted to this game**, not taken from Pioneer. Details and all jumps: [ldv1
 | 12-29 | `36f6391` | CHD core: wait for the new picture before moving on (HLE player only) | not checked live |
 | 12-30 | - | Badlands on the office MiSTer: C found, nothing changed | "real machine" explanation, not proven |
 | 12-31 | - | Dragon's Lair Enhanced on the CHD core: C recorded and measured | this document |
+| 12-31 | 20261231b | Black during the search; no restart of slow jumps; launcher can bring its own program (v2.1 + Disc Capture film) | office test passed |
 
 ## How to record one
 

@@ -153,6 +153,7 @@ module rv32_subsys #(
     output reg         rv_ioctl_wr,
     input  wire        ext_ioctl_wait,
     input  wire        hps_dip_valid,
+    input  wire        mra_prog,            // the launcher's ROMs win over the .tar's
     input  wire        hps_ioctl_download,
     output reg         rv_self_rst
 );
@@ -1261,7 +1262,7 @@ module rv32_subsys #(
 
                 16'h0600: mmio_rdata = {16'd0, rv_ioctl_idx_r, 7'd0, rv_ioctl_dl_r};
                 16'h0604: mmio_rdata = {7'd0, rv_ioctl_addr};
-                16'h060C: mmio_rdata = {29'd0, hps_ioctl_download, hps_dip_valid,
+                16'h060C: mmio_rdata = {28'd0, mra_prog, hps_ioctl_download, hps_dip_valid,
                                         (rv_ioctl_wr_pend | (c_ioctl_hold != 2'd0) | ext_ioctl_wait)};
 
                 default:  mmio_rdata = 32'd0;

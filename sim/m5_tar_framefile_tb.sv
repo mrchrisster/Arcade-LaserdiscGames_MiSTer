@@ -321,6 +321,7 @@ module m5_tar_framefile_tb;
         .rv_ioctl_wr              (),
         .ext_ioctl_wait           (1'b0),
         .hps_dip_valid            (1'b0),
+        .mra_prog                 (1'b0),
         .hps_ioctl_download       (1'b0),
         .rv_self_rst              ()
     );

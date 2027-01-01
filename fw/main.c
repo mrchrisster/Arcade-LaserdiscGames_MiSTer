@@ -377,6 +377,13 @@ static void handle_video_mount(void)
         int has_roms = tar_find_member("idx1.bin", &idx1_off, &idx1_sz) && (idx1_sz > 0U);
         if (has_roms) {
             while (IOCTL_STAT & IOCTL_HPS_DL) { }
+            /* The launcher brings its own program (MRA index 1, byte 2 bit 3): keep it for every film of the same game. */
+            if (IOCTL_STAT & IOCTL_MRA_PROG) {
+                sd_read_blocks(0U, idx1_off >> 9, 1U);
+                if (SD_BUF_BASE[idx1_off & 511U] == ((LD_STAT >> 24) & 0xFFU)) has_roms = 0;
+            }
+        }
+        if (has_roms) {
             IOCTL_CTRL = IOCTL_DL | (1U << 8);        /* hold boards in reset */
             ioctl_stream_member("idx1.bin", 1U);      /* sets game_mod + brd (clears hps_dip_valid if mod changed) */
             if (!(IOCTL_STAT & IOCTL_HPS_DIP_VALID)) {
@@ -456,31 +463,27 @@ static void mpeg_dma_from(uint32_t pos)
     MPEG_CMD     = MPEG_CMD_DMA_START | MPEG_CMD_DMA_INJECT_HDR | MPEG_CMD_DMA_APPEND_END;
 }
 
-/* Diagnostic for Super Don Quix-ote. The 40 MHz timer starts after audio
- * priming. Compare the original 300 ms boundary with a bounded 150 ms
- * extension, leaving the existing cold retry and video-ready path intact. */
+/* Wait until the decoder has worked its way to the target picture (40 MHz timer, starts after
+ * audio priming). A 14 Mbit film needs 430-500 ms for 12 hidden pictures, so a fixed 300 ms
+ * limit threw away seeks that were one picture from done and started them over (~950 ms).
+ * Give up only when it is stuck: 450 ms gone and no picture counted for 200 ms (1 s at most).
+ * Waits over 300 ms are traced. */
 #define TR_SEEKWAIT 13U
-static uint32_t wait_preroll(uint32_t frame, uint32_t ld_stat)
+static uint32_t wait_preroll(uint32_t frame)
 {
     const uint32_t start = SYS_MTIME_LO;
-    while (!(MPEG_STAT & MPEG_STAT_PREROLL_DONE)) {
-        if ((uint32_t)(SYS_MTIME_LO - start) <= 12000000U) continue;
-        if ((ld_stat >> 24) != 6U)
-            return 0x80000000U | (SYS_MTIME_LO - start);
-
-        const uint32_t stat300 = MPEG_STAT, dbg300 = MPEG_DBG_SEEK;
-        uint32_t status;
-        do {
-            status = MPEG_STAT;
-        } while (!(status & MPEG_STAT_PREROLL_DONE) &&
-                 (uint32_t)(SYS_MTIME_LO - start) < 18000000U);
-        const uint32_t ticks = SYS_MTIME_LO - start;
-        const uint32_t dbg_end = MPEG_DBG_SEEK;
+    uint32_t last = start, cnt = ~0U, stat300 = 0U, dbg300 = 0U, late = 0U, ticks, status;
+    for (;;) {
         status = MPEG_STAT;
-        trace_put(TR_SEEKWAIT, frame, stat300, dbg300, status, dbg_end, ticks);
-        return ticks | ((status & MPEG_STAT_PREROLL_DONE) ? 0U : 0x80000000U);
+        uint32_t now = SYS_MTIME_LO;
+        ticks = now - start;
+        if (status & MPEG_STAT_PREROLL_DONE) break;
+        if (MPEG_STAT_PCNT(status) != cnt) { cnt = MPEG_STAT_PCNT(status); last = now; }
+        if (!late && ticks > 12000000U) { late = 1U; stat300 = status; dbg300 = MPEG_DBG_SEEK; }
+        if (ticks > 40000000U || (ticks > 18000000U && (uint32_t)(now - last) > 8000000U)) break;
     }
-    return SYS_MTIME_LO - start;
+    if (late) trace_put(TR_SEEKWAIT, frame, stat300, dbg300, status, MPEG_DBG_SEEK, ticks);
+    return ticks | ((status & MPEG_STAT_PREROLL_DONE) ? 0U : 0x80000000U);
 }
 
 static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
@@ -589,7 +592,7 @@ static void vldp_search(uint32_t disc_frame, uint32_t ld_stat_in)
 
     /* 3. Wait for MPEG-2 preroll completion */
     if (g_indexed && g_total_pics > 0U) {
-        tr_preroll = wait_preroll(disc_frame, ld_stat_in);
+        tr_preroll = wait_preroll(disc_frame);
         /* A flush-only seek whose target never landed: trace why (MPEG_DBG_SEEK), then do the
          * seek again with a full decoder soft reset, which always restarts it cold (one blank
          * frame instead of a decoder that never shows another picture). */
