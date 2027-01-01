@@ -46,6 +46,10 @@ ld-decode --NTSC --noEFM --ntsc_audio_rate --ignoreleadout -t 3 capture.ldf part
   In the stripes the composite signal ends at about 110 IRE (99%: 110, highest 113); the FM frequency itself is not flat there.
   Why the ripple is on the disc is not known. MAME's disc shows it at the same phase in most scenes, but is credited to the
   ld-decode team too, so it proves less. The player and capture hardware were not ruled out by this test.
+- **The older Daphne film has no stripes** (`dls*.vob.m2v`, by its names and cuts a rip of the 2002 DVD; measured 2027-01-01): at picture 8546,
+  the same picture on both, 0.6 IRE against 6.7 on the 1983 disc; its logo is clean too. It is another transfer of the animation, so this
+  shows that the artwork has no stripes, not where the disc got them. No Dragon's Lair MPEG-2 film known to come from a disc
+  without ld-decode was found in our archive.
 - **`ntsc1d` is no way out for the logo** (test clip 2027-01-01, pictures 1240 to 1440): the vertical stripes go, but the yellow gets horizontal
   green/yellow lines, fine edges get coloured fringes, detail at 2 to 3 MHz drops to about 30%, and colour flicker doubles.
 - **MAME's `dlair.chd`** (SHA1 as in MAME's source) compared 2026-12-31: same logo stripes, weaker (10 against 25); about a third of our detail
