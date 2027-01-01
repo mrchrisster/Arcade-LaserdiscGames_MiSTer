@@ -37,7 +37,10 @@ ld-decode --NTSC --noEFM --ntsc_audio_rate --ignoreleadout -t 3 capture.ldf part
 
 - `--noEFM`: these discs have analog sound only. `--ntsc_audio_rate`: sound at 44056 Hz, exactly 735 samples a field.
   `--ignoreleadout`: go on after a misread code.
-- Cliff Hanger also needs `--V4300D_notch_filter`.
+- `--V4300D_notch_filter` is not needed: tested 2026-12-31 on Dragon's Lair Enhanced (ld-decode 7.4.0, four pieces), the result is
+  byte-identical with and without it. Cliff Hanger was decoded with it; not compared there.
+- **Vertical stripes in the yellow Dragon's Lair logo** (about picture 1321) are on the disc: 3.58 MHz, same phase on every line, already in
+  the undecoded signal (31 of 255 peak to peak, 27 in the CHD). Chroma settings and 2D/3D make no difference.
 - **In parts:** a whole side takes long, so it is cut into 12 parts with some overlap, four at a time. A piece cut out of the FLAC data
   needs the file's own header in front and must be packed again (level 0 is enough); cut without packing again it gives no pictures.
 - The drives are the limit, not the processor: put the pieces on an SSD and the results on another drive than the capture.
