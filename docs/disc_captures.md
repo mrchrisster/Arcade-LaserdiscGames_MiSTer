@@ -55,6 +55,17 @@ ld-decode --NTSC --noEFM --ntsc_audio_rate --ignoreleadout -t 3 capture.ldf part
 - **MAME's `dlair.chd`** (SHA1 as in MAME's source) compared 2026-12-31: same logo stripes, weaker (10 against 25); about a third of our detail
   at 2.5-3.3 MHz, 58% of the colour of our 1983 disc, less noise. Its scene changes always fall on whole frames, up to one field earlier than
   on our two discs, which agree with each other at all 61 changes checked.
+- **Other discs** (36 pictures each, 2027-01-01): stripes only on the Dragon's Lair discs (1983, Enhanced, MAME's), only where the picture is both
+  bright and strongly coloured. Clean in such areas: Space Ace, Marbella Vice, Cobra Command, Esh, Road Blaster, Inter Stellar (few such areas).
+  Too few such areas to tell: Super Don Quix-ote, Cube Quest, Time Traveler.
+- **Stripe filter** (`tools/disc_capture/stripe_filter.py`, 2027-01-01): one fixed rule for every field. It starts at 95 IRE brightness plus colour
+  amplitude and is fully on at 110. Ripple strength and phase are measured from those bright samples only (about 33 samples x 7 field lines) and
+  subtracted from them. Specks, and anything stronger than 11 to 14 IRE amplitude, stay: the first version also caught dropout lines and edges.
+  Flat areas at 110 to 125 IRE with more than 3 IRE of ripple: 43.84% before, 0.02% after; below 95 IRE practically nothing changes.
+  Used for "Dragon's Lair Enhanced (No Stripes).chd", made from the finished CHD: sound, colour, hidden lines and picture numbers byte-identical.
+- **`tbc-dropout-correct --input-json` can lose a field** (2027-01-01): with it, 2 of 12 parts came out of `ntsc3d` with a field slipped (part 0 near
+  the start, part 3 at the missing picture 14523), though the number of pictures was right in one of them. Without it, with the `.db` and `.json`
+  next to the `.tbc`, both were right. Always compare the halves of pictures from every part with a known good film before encoding.
 - **In parts:** a whole side takes long, so it is cut into 12 parts with some overlap, four at a time. A piece cut out of the FLAC data
   needs the file's own header in front and must be packed again (level 0 is enough); cut without packing again it gives no pictures.
 - The drives are the limit, not the processor: put the pieces on an SSD and the results on another drive than the capture.
