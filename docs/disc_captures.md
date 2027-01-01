@@ -41,6 +41,11 @@ ld-decode --NTSC --noEFM --ntsc_audio_rate --ignoreleadout -t 3 capture.ldf part
   byte-identical with and without it. Cliff Hanger was decoded with it; not compared there.
 - **Vertical stripes in the yellow Dragon's Lair logo** (about picture 1321) are on the disc: 3.58 MHz, same phase on every line, already in
   the undecoded signal (31 of 255 peak to peak, 27 in the CHD). Chroma settings and 2D/3D make no difference.
+- **The stripes do not come from ld-decode** (2027-01-01). Raw capture demodulated separately (band-pass, Hilbert, phase difference,
+  de-emphasis), pictures 1326 to 1350: the same ripple at the same places and the same size (10 to 11 IRE, agreement 0.996 to 0.998).
+  In the stripes the composite signal ends at about 110 IRE (99%: 110, highest 113); the FM frequency itself is not flat there.
+  Why the ripple is on the disc is not known. MAME's disc shows it at the same phase in most scenes, but is credited to the
+  ld-decode team too, so it proves less. The player and capture hardware were not ruled out by this test.
 - **`ntsc1d` is no way out for the logo** (test clip 2027-01-01, pictures 1240 to 1440): the vertical stripes go, but the yellow gets horizontal
   green/yellow lines, fine edges get coloured fringes, detail at 2 to 3 MHz drops to about 30%, and colour flicker doubles.
 - **MAME's `dlair.chd`** (SHA1 as in MAME's source) compared 2026-12-31: same logo stripes, weaker (10 against 25); about a third of our detail
