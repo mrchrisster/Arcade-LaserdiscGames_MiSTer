@@ -71,7 +71,8 @@ module tms9928a_render
     output reg [13:0] vram_addr,
     input      [7:0]  vram_data
 );
-    localparam [2:0] S_ISSUE_NAME = 3'd0,
+    localparam [2:0] S_PREP_NAME  = 3'd5,   // register name_addr before driving the shared 16-M10K VRAM bus
+                     S_ISSUE_NAME = 3'd0,
                      S_WAIT_NAME  = 3'd1,   // name byte on the bus; latch charcode
                      S_ISSUE_PAT  = 3'd2,   // pattern address, from the LATCHED charcode
                      S_WAIT_PAT   = 3'd3,   // graphics II only: colour-table read
@@ -96,15 +97,17 @@ module tms9928a_render
     // mixer's first sample. Do NOT gate this on py alone: px restarts on every
     // line, but py only moves on every other one at 480p.
     reg        catchup;
-    wire [8:0] px_fetch = catchup ? px : px_pf;
 
     // NO `/` or `%` anywhere. Quartus 17.0 does no CSE between them, so `px/6`
     // and `px%6` would infer TWO separate lpm_divide instances -- see the vault
     // note "Divide and modulo infer two separate dividers". (px*171)>>10 equals
     // px/6 exactly over the whole 9-bit range (verified 0..511), so one small
     // multiply replaces both; the remainder falls out as px - col*6.
-    wire [15:0] pf_col_mul = {7'd0, px_fetch} * 16'd171;
-    wire  [8:0] pf_col     = pf_col_mul[15:10];        // = px_fetch / 6
+    // Separate pf (px_pf) and cur (px) name addresses remove `catchup` from the
+    // *171 multiply cone and let catchup jump straight into S_ISSUE_NAME with zero
+    // extra latency on cell 0 of each line.
+    wire [15:0] pf_col_mul = {7'd0, px_pf} * 16'd171;
+    wire  [8:0] pf_col     = pf_col_mul[15:10];        // = px_pf / 6
 
     wire [15:0] cur_col_mul = {7'd0, px} * 16'd171;
     wire  [8:0] cur_col     = cur_col_mul[15:10];      // = px / 6
@@ -119,12 +122,16 @@ module tms9928a_render
     wire [5:0] cell_now    = mode_gfx2 ? px[8:3] : cur_col[5:0];
     wire [2:0] pix_in_cell = mode_gfx2 ? px[2:0] : cur_rem9[2:0];
 
-    // name_addr for the PREFETCH cell: upper 4 bits = table base, lower 10 bits
-    // = row*40+col (text) or row*32+col (graphics II, a concatenation).
-    wire [13:0] row_x40    = {9'd0, row_now} * 14'd40;
-    wire [13:0] name_off14 = row_x40 + {5'd0, pf_col};
-    wire  [9:0] name_off   = mode_gfx2 ? {row_now, px_fetch[7:3]} : name_off14[9:0];
-    wire [13:0] name_addr  = {reg2[3:0], name_off};
+    // name_addr for PREFETCH (px_pf) and CATCHUP (px): upper 4 bits = table base,
+    // lower 10 bits = row*40+col (text) or row*32+col (graphics II, a concatenation).
+    wire [13:0] row_x40        = {9'd0, row_now} * 14'd40;
+    wire [13:0] pf_name_off14  = row_x40 + {5'd0, pf_col};
+    wire  [9:0] pf_name_off    = mode_gfx2 ? {row_now, px_pf[7:3]} : pf_name_off14[9:0];
+    wire [13:0] pf_name_addr   = {reg2[3:0], pf_name_off};
+
+    wire [13:0] cur_name_off14 = row_x40 + {5'd0, cur_col};
+    wire  [9:0] cur_name_off   = mode_gfx2 ? {row_now, px[7:3]} : cur_name_off14[9:0];
+    wire [13:0] cur_name_addr  = {reg2[3:0], cur_name_off};
 
     // ---- Graphics II tables ------------------------------------------------
     // Bases and masks per MAME tms9928a.cpp (update_table_masks + the mode-2
@@ -135,13 +142,19 @@ module tms9928a_render
     wire  [9:0] patternmask = {reg4[1:0], 8'hFF};        // ((R4 & 3) << 8) | 0xFF
     wire  [9:0] colourmask  = {reg3[6:0], 3'b111};       // ((R3 & 0x7F) << 3) | 7
 
+    reg  [13:0] name_addr_q;   // registered name_addr keeps catchup -> *171 -> +row*40 off ram1's M10K address bus
+    reg  [2:0]  line_q;
+    reg         gfx2_q;
+    reg  [5:0]  fetch_cell_q;
+    reg  [7:0]  fetch_py_q;
+
     reg  [2:0] line_l;         // scanline-within-cell latched with the name read
     reg  [9:0] charcode_l;     // name byte + bank, needed for TWO further reads
     reg  [7:0] pattern_hold;   // gfx2: pattern byte held while colour is fetched
     reg        gfx2_l;         // mode latched with the rest, cannot change mid-pass
 
-    // charcode = name byte + ((y >> 6) << 8); py[7:6] IS the 0/1/2 bank index.
-    wire  [9:0] charcode_now = {py[7:6], vram_data};
+    // charcode = name byte + ((y >> 6) << 8); fetch_py[7:6] IS the 0/1/2 bank index.
+    wire  [9:0] charcode_now = {fetch_py[7:6], vram_data};
     // The pattern address is issued in its own state, S_ISSUE_PAT, from the
     // LATCHED charcode.  It used to be formed in S_WAIT_NAME from the live
     // vram_data to save a cycle, which put BRAM_q -> logic -> BRAM_addr in one
@@ -163,11 +176,9 @@ module tms9928a_render
     reg [2:0] state;
     always @* begin
         case (state)
-            S_ISSUE_NAME: vram_addr = name_addr;
-            S_WAIT_NAME:  vram_addr = name_addr;        // name byte lands this cycle
             S_ISSUE_PAT:  vram_addr = gfx2_l ? pattern_addr_g2 : pattern_addr_txt;
             S_WAIT_PAT:   vram_addr = colour_addr_g2;   // graphics II only
-            default:      vram_addr = name_addr;        // S_DECODE: next name early
+            default:      vram_addr = name_addr_q;      // S_PREP_NAME / S_ISSUE_NAME / S_WAIT_NAME / S_DECODE
         endcase
     end
 
@@ -194,7 +205,7 @@ module tms9928a_render
     // Displayed cell
     //---------------------------------------------------------------------
     // Which cell pf_* describes, latched through the pass alongside the data.
-    wire [5:0] fetch_cell_now = mode_gfx2 ? px_fetch[8:3] : pf_col[5:0];
+    wire [5:0] fetch_cell_pf = mode_gfx2 ? px_pf[8:3] : pf_col[5:0];
     reg  [5:0] fetch_cell, pf_cell;
     reg  [7:0] fetch_py,   pf_py;
     wire       pf_matches = (pf_cell == cell_now) && (pf_py == py);
@@ -240,7 +251,12 @@ module tms9928a_render
 
     always @(posedge clk) begin
         if (!reset_n) begin
-            state        <= S_ISSUE_NAME;
+            state        <= S_PREP_NAME;
+            name_addr_q  <= 14'd0;
+            line_q       <= 3'd0;
+            gfx2_q       <= 1'b0;
+            fetch_cell_q <= 6'd0;
+            fetch_py_q   <= 8'd0;
             line_l       <= 3'd0;
             charcode_l   <= 10'd0;
             pattern_hold <= 8'd0;
@@ -263,12 +279,22 @@ module tms9928a_render
         end else if (ce) begin
             // ---- free-running prefetch of the NEXT cell --------------------
             case (state)
+                S_PREP_NAME: begin
+                    // Register name_addr (and its tag) one cycle before presenting it to VRAM.
+                    // catchup can only be 1 here on the very first pass after reset (line 0, cell 0).
+                    name_addr_q  <= catchup ? cur_name_addr : pf_name_addr;
+                    line_q       <= line_now;
+                    gfx2_q       <= mode_gfx2;
+                    fetch_cell_q <= catchup ? cell_now : fetch_cell_pf;
+                    fetch_py_q   <= py;
+                    state        <= S_ISSUE_NAME;
+                end
                 S_ISSUE_NAME: begin
-                    // name_addr (built from px_fetch/py) is on the bus now.
-                    line_l     <= line_now;
-                    gfx2_l     <= mode_gfx2;
-                    fetch_cell <= fetch_cell_now;
-                    fetch_py   <= py;
+                    // name_addr_q is on the bus now.
+                    line_l     <= line_q;
+                    gfx2_l     <= gfx2_q;
+                    fetch_cell <= fetch_cell_q;
+                    fetch_py   <= fetch_py_q;
                     state      <= S_WAIT_NAME;
                 end
                 S_WAIT_NAME: begin
@@ -293,7 +319,7 @@ module tms9928a_render
                     pf_bg   <= dec_bg;
                     pf_cell <= fetch_cell;
                     pf_py   <= fetch_py;
-                    state   <= S_ISSUE_NAME;
+                    state   <= S_PREP_NAME;
                 end
             endcase
 
@@ -306,9 +332,16 @@ module tms9928a_render
                     cur_fg  <= pf_fg;
                     cur_bg  <= pf_bg;
                 end else begin
-                    // pf_* is for some other cell -- go fetch this one directly.
-                    catchup <= 1'b1;
-                    state   <= S_ISSUE_NAME;
+                    // pf_* is for some other cell -- latch cur_name_addr now and jump
+                    // straight into S_ISSUE_NAME so catchup completes in the exact same
+                    // number of cycles as before (lands before ovl_ce_pix on cell 0).
+                    name_addr_q  <= cur_name_addr;
+                    line_q       <= line_now;
+                    gfx2_q       <= mode_gfx2;
+                    fetch_cell_q <= cell_now;
+                    fetch_py_q   <= py;
+                    catchup      <= 1'b1;
+                    state        <= S_ISSUE_NAME;
                 end
             end else if (catchup && (state == S_DECODE)) begin
                 cur_pat <= dec_pat;

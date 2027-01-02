@@ -143,9 +143,9 @@ wire        cal_cpl  = sd_busy && sd_ready && !sd_rd && !sd_wr && sd_was_rd && s
 sdram_phase_cal #(.POS(7'd80), .LATCH_MASK(4'hF), .QUIET_BITS(22)) phase_cal
 (
     .clk(clk), .por_reset(por_reset),
-    .ref_clr(ioctl_wr2 && (ioctl_addr[19:0] == 20'd0)),
-    .ref_wd(ioctl_wr2 && ioctl_addr[0]),
-    .ref_w({ioctl_dout, dl_blk[7:0]}),
+    .ref_clr_i(ioctl_wr2 && (ioctl_addr[19:0] == 20'd0)),
+    .ref_wd_i(ioctl_wr2 && ioctl_addr[0]),
+    .ref_w_i({ioctl_dout, dl_blk[7:0]}),
     .ph_auto(ph_auto), .ld_busy(ioctl_download | ld_hold), .dl_active(ioctl_download),
     .blocked(probing),
     .ph_req_val(ph_req_val), .ph_req_tgl(ph_req_tgl), .ph_ack(recal),

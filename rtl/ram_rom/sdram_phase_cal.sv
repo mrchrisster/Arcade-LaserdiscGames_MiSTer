@@ -25,9 +25,9 @@ module sdram_phase_cal #(
     input             por_reset,
 
     // reference: the region's bytes as they download, in address order
-    input             ref_clr,            // region byte 0 arriving
-    input             ref_wd,             // odd byte arriving: a 16-bit word completes
-    input      [15:0] ref_w,              // {odd byte, even byte}
+    input             ref_clr_i,          // region byte 0 arriving
+    input             ref_wd_i,           // odd byte arriving: a 16-bit word completes
+    input      [15:0] ref_w_i,            // {odd byte, even byte}
 
     input             ph_auto,            // OSD phase = Auto
     input             ld_busy,            // ioctl_download | status[0] (Main holds it across the MRA)
@@ -65,6 +65,10 @@ module sdram_phase_cal #(
     endfunction
 
     // ---- reference checksum -------------------------------------------------
+    // one clock late on purpose: the download strobes come a long way; the sweep starts 2^QUIET_BITS clocks later
+    reg         ref_clr = 1'b0, ref_wd = 1'b0;
+    reg  [15:0] ref_w   = 16'd0;
+    always_ff @(posedge clk) begin ref_clr <= ref_clr_i; ref_wd <= ref_wd_i; ref_w <= ref_w_i; end
     reg  [31:0] ref_crc;
     reg  [14:0] ref_cnt;
     wire        ref_take = ref_wd && !ref_cnt[14];       // first 16K words

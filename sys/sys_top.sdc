@@ -10,14 +10,24 @@ derive_pll_clocks
 derive_clock_uncertainty
 
 # Decouple different clock groups (to simplify routing)
-# NOTE: emu|pll (80 MHz CLK_CORE + CLK_SDRAM) and emu|sys_pll (27 MHz dot_clk,
-# 90 MHz clk_mem, 81 MHz clk_dec) are asynchronous PLLs bridged solely via
-# dual-clock FIFOs (vidfeed_cdc, ovl_line_cdc) and 2-FF synchronizers; they MUST
-# be in separate exclusive groups so TimeQuest does not time impossible 154 ps
-# 80<->81 MHz beat edges while keeping intra-sys_pll crossings timed.
+# NOTE: emu|pll (80 MHz CLK_CORE + CLK_SDRAM) and the three emu|sys_pll outputs
+# (general[0] 27 MHz dot_clk, general[1] 90 MHz clk_mem, general[3] 81 MHz clk_dec)
+# cross via dual-clock Gray-pointer FIFOs (vidfeed_cdc, ovl_line_cdc,
+# mem_request_fifo, mem_response_fifo, pixel_fifo), 2-FF synchronizers (sync_reg,
+# dot_keep_s, dot_shr_voff_s, hsz/vsz_dot_s1), and 4-FF sync_reset chains (reset.v).
+# One remaining 81 -> 90 MHz crossing is reset|sync_reset:clk_sreset_2|syncrst into
+# framestore's mem_request_fifo / mem_response_fifo / mem_req_prefetch (used as
+# active-low async reset and M10K write-enable gate on the 90 MHz side). This is
+# harmless: reset.v holds global_rst low for >=3 cycles of all three clocks (>=10
+# cycles of 90 MHz), and on release mem_shim_burst is held in reset (mem_rst_n)
+# while framestore_request clears frame RAM for 491,519 cycles before traffic starts.
+# Keeping general[1] (90 MHz) and general[3] (81 MHz) in one group forced TimeQuest
+# and the Fitter to time impossible 1.234 ns 10:9 beat edges (-1,640 ns fake TNS).
 set_clock_groups -exclusive \
    -group [get_clocks { *|pll|pll_inst|altera_pll_i|*[*].*|divclk}] \
-   -group [get_clocks { *|sys_pll|altera_pll_i|*[*].*|divclk}] \
+   -group [get_clocks { *|sys_pll|altera_pll_i|general[0].*|divclk}] \
+   -group [get_clocks -nowarn { *|sys_pll|altera_pll_i|general[1].*|divclk}] \
+   -group [get_clocks { *|sys_pll|altera_pll_i|general[3].*|divclk}] \
    -group [get_clocks { pll_hdmi|pll_hdmi_inst|altera_pll_i|*[0].*|divclk}] \
    -group [get_clocks { pll_audio|pll_audio_inst|altera_pll_i|*[0].*|divclk}] \
    -group [get_clocks { spi_sck}] \
@@ -83,8 +93,8 @@ set_false_path -from {mcp23009|flg_*}
 set_false_path -to   {sysmem|fpga_interfaces|clocks_resets|f2h*}
 
 # Pooled Z80s (z80w_0 <= 5 MHz = 1-in-16 CEN, z80_1 = 2.5 MHz = 1-in-32 CEN on 80 MHz CLK_CORE)
-set_multicycle_path -from [get_keepers {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers {emu:emu|T80s:*|T80:u0|*}] -setup 2
-set_multicycle_path -from [get_keepers {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers {emu:emu|T80s:*|T80:u0|*}] -hold 1
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers -nowarn {emu:emu|T80s:*|T80:u0|*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers -nowarn {emu:emu|T80s:*|T80:u0|*}] -hold 1
 
 # Overlay pixel coordinates (core_hraw advances on 10 MHz core_ce_pix = every 8 CLK_CORE cycles)
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|ovl_line_cdc:u_ovl_cdc|core_hraw*}] -setup 2
@@ -111,6 +121,10 @@ set_multicycle_path -from [get_keepers -nowarn {emu:emu|brd[*]*}] -setup 2
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|brd[*]*}] -hold 1
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|game_mod[*]*}] -setup 2
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|game_mod[*]*}] -hold 1
+
+# Dragon's Lair II text position (written when the game places its text, still while the picture is drawn)
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|d2_org_x[*]* emu:emu|d2_org_y[*]*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|d2_org_x[*]* emu:emu|d2_org_y[*]*}] -hold 1
 
 # Badlands 6809 (E = 1-in-44 CEN): its registers step on E, its outputs are taken 8 clocks later, its data input
 # is written 13 clocks after E and used at Q (33) and E (44)
