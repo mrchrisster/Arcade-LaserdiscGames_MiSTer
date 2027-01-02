@@ -44,6 +44,7 @@ def main():
     ]
 
     h3_dir = os.path.join(ROOT, "rtl", "rv32", "hazard3")
+    mpeg2_srcs += [os.path.join(ROOT, "rtl", "video", "monitor_look.sv")]
     h3_srcs = [
         os.path.join(h3_dir, "hazard3_cpu_2port.v"),
         os.path.join(h3_dir, "hazard3_core.v"),

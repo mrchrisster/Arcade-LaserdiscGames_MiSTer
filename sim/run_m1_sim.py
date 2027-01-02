@@ -2,7 +2,7 @@ import os
 import subprocess
 import sys
 
-ROOT = r"C:\code\Arcade-LaserdiscGames_MiSTer"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FFMPEG = r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"
 IVERILOG = r"C:\iverilog\bin\iverilog.exe"
 VVP = r"C:\iverilog\bin\vvp.exe"
