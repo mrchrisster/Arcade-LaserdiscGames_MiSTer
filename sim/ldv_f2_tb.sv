@@ -81,7 +81,7 @@ module ldv_f2_tb;
     wire [31:0] dop; reg [7:0] opn = 0; integer hit = 0;
     ldp_top #(.CLK_HZ(HZ), .LDV_FILM_PHASE(4'd2), .LDV_VSYNC_GATE(1'b1), .LDV_LIVE_CMD(1'b1),
               .LDV_SEEK_FAST(10'd340)) ldp (
-        .clk(clk), .reset_n(reset_n), .player_sel(4'd0), .dir_act(1'b0), .dir_op(4'd0), .dir_arg(17'd0),
+        .avld_en(1'b0), .avld_valid(1'b0), .avld_line1718(24'd0), .avld_pic_bin(17'd0), .ext_field_tick(1'b0), .chd_pal_mode(1'b0), .fast_search(1'b0), .clk(clk), .reset_n(reset_n), .player_sel(4'd0), .dir_act(1'b0), .dir_op(4'd0), .dir_arg(17'd0),
         .pr8210_555(1'b0), .cmd_stb(cmd_stb), .cmd_byte(latch), .blip(1'b0),
         .status(status), .status_strobe(), .command_strobe(cstb), .ready_n(), .frame_valid(), .tx_valid(), .tx_byte(),
         .tx_pop(1'b0), .search_cmd_o(srch), .seek_target_o(tgt), .play_end_o(), .curr_frame(frame),

@@ -40,7 +40,7 @@ module road_blaster_tb;
         .ovl_hraw(hraw), .ovl_vpos(vpos), .ovl_vnext(vnext), .ovl_rgb(rgb), .ovl_opaque(op), .dbg_led(),
         .ldp_0_i(li), .ldp_0_o(lo), .cpu_0_i(c0i), .cpu_0_o(c0o), .cpu_1_i(c1i), .cpu_1_o(c1o), .ay_0_i(ai), .ay_0_o(ao), .jt49_0_i(ji), .jt49_0_o(jo),
         .nv_download(1'b0), .nv_wr(1'b0), .nv_addr(10'd0), .nv_din(8'd0), .nv_q(), .nv_request(), .ram0_i(r0i), .ram0_o(r0o), .ram1_i(r1i), .ram1_o(r1o), .ram2_i(r2i), .ram2_o(r2o));
-    ldp_top #(.CLK_HZ(HZ)) ldp (.clk(clk), .reset_n(reset), .player_sel(li.player_sel), .dir_act(1'b0), .dir_op(4'd0), .dir_arg(17'd0),
+    ldp_top #(.CLK_HZ(HZ)) ldp (.avld_en(1'b0), .avld_valid(1'b0), .avld_line1718(24'd0), .avld_pic_bin(17'd0), .ext_field_tick(1'b0), .chd_pal_mode(1'b0), .fast_search(1'b0), .clk(clk), .reset_n(reset), .player_sel(li.player_sel), .dir_act(1'b0), .dir_op(4'd0), .dir_arg(17'd0),
         .pr8210_555(1'b0), .cmd_stb(li.cmd_stb), .cmd_byte(li.cmd_byte), .blip(1'b0), .tx_valid(lo.tx_valid), .tx_byte(lo.tx_byte),
         .tx_pop(li.tx_pop), .search_cmd_o(lo.search_cmd), .play_end_o(lo.play_end), .curr_frame(lo.curr_frame), .pause(pause),
         .disc_hold(1'b0), .playing(lo.playing), .post_seek_frames(4'd0), .stop_tail_frames(4'd0), .clip_end_frame(17'd0),

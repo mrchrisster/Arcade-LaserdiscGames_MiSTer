@@ -34,7 +34,7 @@ module badlands_tb;
     jt89 u_sn (.rst(si.rst), .clk(clk), .clk_en(si.ce), .wr_n(si.wr_n), .cs_n(si.cs_n), .din(si.din), .sound(so.sound), .ready(so.ready));
     z80_i_t pi; z80_o_t po; wire prst;
     ldp_top #(.CLK_HZ(HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LDV_VSYNC_GATE(1'b1), .LDV_LIVE_CMD(1'b1), .LDV_SEEK_FAST(10'd340)) ldp (
-        .clk(clk), .reset_n(reset), .player_sel(li.player_sel), .dir_act(1'b0), .dir_op(4'd0), .dir_arg(17'd0),
+        .avld_en(1'b0), .avld_valid(1'b0), .avld_line1718(24'd0), .avld_pic_bin(17'd0), .ext_field_tick(1'b0), .chd_pal_mode(1'b0), .fast_search(1'b0), .clk(clk), .reset_n(reset), .player_sel(li.player_sel), .dir_act(1'b0), .dir_op(4'd0), .dir_arg(17'd0),
         .pr8210_555(1'b0), .cmd_stb(li.cmd_stb), .cmd_byte(li.cmd_byte), .blip(1'b0),
         .status(lo.status), .status_strobe(lo.status_strobe), .command_strobe(lo.command_strobe), .ready_n(), .frame_valid(), .tx_valid(), .tx_byte(),
         .tx_pop(1'b0), .search_cmd_o(lo.search_cmd), .seek_target_o(), .play_end_o(lo.play_end), .curr_frame(lo.curr_frame),

@@ -11,7 +11,7 @@ reg [7:0] pc=2, pa=0;
 wire fetch,valid,vbi_ready;
 wire [16:0] frame,track;
 ldv_mech #(.CLK_HZ(MHZ*1000000),.LEADIN(0)) mech(
- .clk(clk),.reset_n(rst),.run(run),.film(1'b0),.field_tick(tick),
+ .avld_en(1'b0), .avld_valid(1'b0), .avld_line1718(24'd0), .avld_pic_bin(17'd0), .clk(clk),.reset_n(rst),.run(run),.film(1'b0),.field_tick(tick),
  .last_frame(17'd54000),.ppi0_pa(pa),.ppi0_pc(pc),.ppi1_pb(8'h6c),
  .vbiready(vbi_ready),.vbi_consume(vbi_ready),.fetch_done(fetch),.frame_valid(valid),.frame(frame),.track(track));
 wire action;
