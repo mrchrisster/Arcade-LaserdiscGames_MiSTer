@@ -633,8 +633,8 @@ always_ff @(posedge clk_sys) begin
                                 if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
                                 else trf_slot <= trf_slot + 4'd1;
                             end else trf_k <= trf_k + 2'd1;
-                        end else if (tr_rom_data[4] || tr_rom_data[5]) begin
-                            // Target segment has iy0 bit 4 (death) or bit 5 (skull) -> DEAD!
+                        end else if (tr_rom_data[4]) begin
+                            // Target segment has iy0 bit 4 (death) -> DEAD! Bit 5 alone is decided with iy1: skull or the won last fight
                             tr_s_ok[trf_slot][trf_k] <= 1'b0;
                             trf_st <= TRF_PICK;
                             if (trf_k == 2'd3) begin
@@ -663,7 +663,7 @@ always_ff @(posedge clk_sys) begin
                                 if (trf_slot == 4'd15) begin trf_ready <= 1'b1; trf_st <= TRF_DONE; end
                                 else trf_slot <= trf_slot + 4'd1;
                             end else trf_k <= trf_k + 2'd1;
-                        end else if (trf_hop < 3'd3) begin
+                        end else if (trf_hop < 3'd3 && !trf_b0[5]) begin
                             // Follow 1-hop cutscene chain (up to 4 total hops)
                             trf_hop   <= trf_hop + 3'd1;
                             trf_cur   <= tr_rom_data[6:0];
@@ -671,7 +671,7 @@ always_ff @(posedge clk_sys) begin
                             trf_wait  <= 1'b1;
                             trf_st    <= TRF_SEG_LO;
                         end else begin
-                            // Hop limit exceeded -> treat as non-winning
+                            // Skull (iy0 bit 5, no next room) or hop limit exceeded -> treat as non-winning
                             tr_s_ok[trf_slot][trf_k] <= 1'b0;
                             trf_st <= TRF_PICK;
                             if (trf_k == 2'd3) begin

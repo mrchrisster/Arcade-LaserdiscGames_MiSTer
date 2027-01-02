@@ -142,6 +142,10 @@ md5 `a3b01c6800f8bd28f512b6e69bf71412`, on the MacBook, 57 different jumps. The 
 - Black during searches should hide the long hold. A single picture can still show when F7 is already late, or through byte 1 of the launcher (one picture of run-on).
   To be tested: run-on 0 for v2.1 with LD-PR7820 (menu: Segment Tail 0).
 
+**Prototype mode only on a film that has the scenes.** With the Blu-ray film (ends at 31606) the game searched 31715, 32759 and 32911; all opened the last clip, a
+death scene (mister van, core 20270101d). The launcher decides now: "Enhanced v2.1" has no Game Mode and stays Standard, "Enhanced v2.1, Prototype Scenes" has it.
+Switches saved under an old launcher stay in force even when the menu no longer shows them.
+
 ### Ruled out
 
 | Idea | Why not |
