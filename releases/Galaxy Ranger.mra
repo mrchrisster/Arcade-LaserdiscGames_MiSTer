@@ -35,7 +35,7 @@
         <dip bits="4,7"   name="Coin A" ids="1C/2C+,3C/1C,2C/1C 4C/3C,1C/4C,1C/1C+ 4C/5C,1C/6C,2C/3C,1C/2C,1C/1C 2C/3C,2C/1C,2C/1C+ 6C/4C,1C/3C,1C/1C+ 5C/6C,1C/5C,4C/1C,1C/1C"/>
         <!-- DSW B (byte 1) -->
         <dip bits="9"     name="Allow Continue"      ids="Off,On"/>
-        <dip bits="10,11" name="Reserve Ships Score" ids="10K 20K 40K,5K 20K 40K,10K 20K 30K,5K 10K 20K"/>
+        <dip bits="10,11" name="Reserve Ships" ids="10K 20K 40K,5K 20K 40K,10K 20K 30K,5K 10K 20K"/>
         <dip bits="12"    name="Difficulty"          ids="Hard,Normal"/>
         <dip bits="13,14" name="Play Timer"          ids="Infinite,50 sec,40 sec,60 sec"/>
         <dip bits="15"    name="Demo Sounds"         ids="Off,On"/>

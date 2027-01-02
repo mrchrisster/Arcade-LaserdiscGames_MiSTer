@@ -372,7 +372,7 @@ The D-Pad or joystick moves. On a keyboard, Road Blaster uses the arrow keys, Ct
 
 ## Quick start
 
-On the real machine, Dragon's Lair and Space Ace wait about 16 seconds in their own program before they start the disc, and about 30 seconds in all before the attract mode plays. The core does the same. To cut nearly all of that waiting, set **Hacks > Quick Start** in the OSD to On and reset the game. It also works the other way round: a film packed with the former "quick boot" starts like the original again while the option is off.
+On the real machine, Dragon's Lair and Space Ace wait about 16 seconds in their own program before they start the disc, and about 30 seconds in all before the attract mode plays. The core skips nearly all of that waiting. For a start like the original cabinet, set **Hacks > Quick Start** in the OSD to Off and reset the game; this also works with a film packed with the former "quick boot".
 
 ---
 

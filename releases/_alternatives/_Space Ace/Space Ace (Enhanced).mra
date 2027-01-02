@@ -40,9 +40,9 @@
         <dip bits="3"  name="Playtest" ids="Off,On"/>
         <dip bits="7"  name="Diagnostics" ids="Off,On"/>
         <dip bits="9"  name="Attract Sound" ids="On,Off"/>
-        <dip bits="8"  name="- Attract Sound Reps" ids="All,Every 8"/>
-        <dip bits="15" name="Difficulty" ids="Hard (Replay Scene),Normal"/>
-        <dip bits="13,14" name="Skill Level" ids="Normal (Panel Buttons),Always Captain,Always Space Ace,Always Cadet"/>
+        <dip bits="8"  name="- Attract Reps" ids="All,Every 8"/>
+        <dip bits="15" name="Difficulty" ids="Hard (Replay),Normal"/>
+        <dip bits="13,14" name="Skill Level" ids="Panel Buttons,Always Captain,Always Ace,Always Cadet"/>
         <dip bits="11" name="LD Player" ids="LD-PR7820,LD-V1000"/>
     </switches>
 

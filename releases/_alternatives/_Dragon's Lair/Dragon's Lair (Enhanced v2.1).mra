@@ -29,7 +29,7 @@
 
     <!-- LD Player on PR-7820: v2.1 then ends scenes 3 frames sooner, so the next scene does not flash. -->
     <switches default="23,C0">
-        <dip bits="15"   name="Game Mode"          ids="Prototype (LE Disc),Standard"/>
+        <dip bits="15"   name="Game Mode"          ids="Prototype (LE),Standard"/>
         <dip bits="12"   name="Attract Narrator"   ids="On,Off"/>
         <dip bits="8,9"  name="Attract Sound"      ids="Always On,Every 8th,Off,Off"/>
         <dip bits="0,1"  name="Coinage"            ids="2C/1C,4C/1C,3C/1C,1C/1C"/>

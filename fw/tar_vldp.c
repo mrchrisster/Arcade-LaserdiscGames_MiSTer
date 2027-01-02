@@ -13,6 +13,7 @@
 
 /* Place tar directory & segment tables in DDR3 ram2 (0x2030_0000+, 256 KB) */
 #define DDR2_TAR_MEMBERS  0x20300000UL
+#define DDR2_TAR_HASH     0x20318000UL
 #define DDR2_TAR_SEGS     0x20320000UL
 
 typedef struct {
@@ -23,6 +24,10 @@ typedef struct {
 
 static tar_member_t *const g_members = (tar_member_t *)DDR2_TAR_MEMBERS;
 static tar_seg_t    *const g_segs    = (tar_seg_t *)DDR2_TAR_SEGS;
+
+/* One hash of the lower-case base name per member: Dragon's Lair looks up some 200 clips four times each among
+ * 589 members, and comparing the names themselves in DDR3 took over 2 s at every start. */
+static uint32_t     *const g_hash    = (uint32_t *)DDR2_TAR_HASH;
 
 static uint32_t g_num_members = 0;
 static uint32_t g_num_segs    = 0;
@@ -88,10 +93,18 @@ static int eq_ci(const char *a, const char *b)
     return (*a == '\0' && *b == '\0');
 }
 
+static uint32_t name_hash(const char *s)
+{
+    uint32_t h = 5381U;
+    while (*s) h = h * 33U + (uint8_t)to_lower(*s++);
+    return h;
+}
+
 static int find_member_by_base(const char *base)
 {
+    uint32_t h = name_hash(base);
     for (uint32_t i = 0; i < g_num_members; i++) {
-        if (eq_ci(basename_of(g_members[i].name), base)) {
+        if (g_hash[i] == h && eq_ci(basename_of(g_members[i].name), base)) {
             return (int)i;
         }
     }
@@ -301,6 +314,8 @@ int tar_try_mount(uint32_t sc0_size)
         uint32_t padded = (fsize + 511U) & ~511U;
         off += 512U + padded;
     }
+
+    for (uint32_t i = 0; i < g_num_members; i++) g_hash[i] = name_hash(basename_of(g_members[i].name));
 
     for (uint32_t i = 0; i < g_num_members && txt_idx < 0; i++) {
         if (ends_with_ci(g_members[i].name, ".txt")) txt_idx = (int)i;

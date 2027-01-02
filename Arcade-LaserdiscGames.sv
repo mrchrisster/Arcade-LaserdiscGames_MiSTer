@@ -237,6 +237,7 @@ localparam CONF_STR = {
 	"SC0,TAR,Load Game (.tar);",
 	"H1O9,Disc Side,Side 1,Side 2;",
 	"H4O[42],Autosave Scores,On,Off;",
+	"H6O[60:59],Training (Arrows),Off,On,Active Only;",
 	"-;",
 	"DIP;",   // what the arcade operator could set: the board's own switches
 	"P1,Video;",
@@ -262,8 +263,7 @@ localparam CONF_STR = {
 	"P3OR,LD-V1000 Player,Firmware,HLE;",
 	"P3O13,Seek Delay,0,1,2,3,4,5;",
 	"P3O57,Scene Run-On,Launcher,0,1,2,3,4,5;",
-	"H6P3O[60:59],Training (Arrows),Off,On,Active Only;",
-	"H6P3OT,Quick Start,Off,On;",
+	"H6P3OM,Quick Start,On,Off;",   // on by default
 	"H7P3O[61],Skip Name Entry,Off,On;",
 	"H2P3O[40:39],Steering,Normal,Soft,Softer;",
 	"H3P3O[41],Up/Down,Normal,Swapped;",
@@ -1293,7 +1293,7 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 	// dsw[7:0] = DSW1 (AY port A), dsw[15:8] = DSW2 (AY port B)
 	.dsw(dsw),
 	.is_thayers(is_thayers),
-	.quick_start(status[29]),
+	.quick_start(~status[22]),
 	.tq_skip_name(status[61]),
 	.is_spaceace(is_spaceace),
 	.ld_player(ld_player_r),

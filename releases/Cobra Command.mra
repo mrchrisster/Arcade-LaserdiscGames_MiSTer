@@ -36,7 +36,7 @@
                                       04=20000/40000 14=30000/50000
          Default 03 = 1 Coin/1 Credit, demo sounds on, 3 lives. -->
     <switches default="03">
-        <dip bits="0" name="SW2 Coinage"          ids="2 Coins/1 Credit,1 Coin/1 Credit"/>
+        <dip bits="0" name="SW2 Coins"          ids="2 Coins/1 Credit,1 Coin/1 Credit"/>
         <dip bits="1" name="SW6 Demo Sounds"      ids="Off,On"/>
         <dip bits="2" name="SW3 Bonus (low)"      ids="Off,On"/>
         <dip bits="3" name="SW1 Lives"            ids="3,5"/>

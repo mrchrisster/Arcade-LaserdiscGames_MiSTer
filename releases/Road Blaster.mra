@@ -32,11 +32,11 @@
     <switches default="FF,FF">
         <dip bits="0,1"   name="Coinage"       ids="2C/1C,1C/2C,3C/1C,1C/1C"/>
         <dip bits="8"     name="Cars"          ids="4,2"/>
-        <dip bits="9,10"  name="Bonus Car"     ids="30000 + every 50000,15000 + every 30000,20000 + every 40000,20000"/>
+        <dip bits="9,10"  name="Bonus Car"     ids="30000 then 50000,15000 then 30000,20000 then 40000,20000"/>
         <dip bits="12"    name="Difficulty"    ids="Hard,Normal"/>
         <dip bits="13"    name="Attract Sound" ids="Off,On"/>
         <dip bits="14"    name="Random Scenes" ids="On,Off"/>
-        <dip bits="15"    name="Test Mode (plays itself)" ids="On,Off"/>
+        <dip bits="15"    name="Test Mode (self play)" ids="On,Off"/>
     </switches>
 
     <!-- GAME-ID byte 0: 0D = Road Blaster. Byte 1: post-seek film ticks. Byte 2: player from the board.

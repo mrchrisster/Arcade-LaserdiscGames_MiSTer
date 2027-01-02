@@ -1,6 +1,6 @@
 # The OSD menu: defaults and why
 
-Rule (2027-01-01): **every default is what the cabinet did.** Operator settings are under DIP Switches. Our own additions that change the game or the player are on
+Rule (2027-01-01): **every default is what the cabinet did**, with one exception: Quick Start is on, because most people do not want to wait (decided 2027-01-01). Operator settings are under DIP Switches. Our own additions that change the game or the player are on
 the page "Hacks (not original)". When we do not know what the original did, this page says so.
 
 ## Hacks (not original)
@@ -12,8 +12,8 @@ the page "Hacks (not original)". When we do not know what the original did, this
 | LD-V1000 Player | Firmware | The player's original program. HLE is our imitation | yes |
 | Seek Delay | 0 | Adds nothing to the modelled search time. That time itself is partly estimated | medium |
 | Scene Run-On | Launcher (0 to 3) | Pictures the disc runs on after the game asked for the next search (only if it was still playing). Came in as a tunable number (`f5d6052`); **no measurement behind it**. Our picture trails the disc, so 0 may cut a scene short, more may show the next scene | **no** |
-| Quick Start | Off | Dragon's Lair Rev F and F2, Enhanced 1.1 and 2.1, Space Ace A to A3: two waits of 7.9 s in the program, and 3.5 s of self test before them. On = 0 and 0.13 s, self test 0.1 s. Off also undoes the patch in films packed by older setup scripts (`rtl/dl_quick_start.sv`) | yes |
-| Training (Arrows) | Off | Dragon's Lair, Space Ace; ours | yes |
+| Quick Start | **On** | The exception to the rule above; Off = like the cabinet. Dragon's Lair Rev F and F2, Enhanced 1.1 and 2.1, Space Ace A to A3: two waits of 7.9 s in the program, and 3.5 s of self test before them. On = 0 and 0.13 s, self test 0.1 s. Off also undoes the patch in films packed by older setup scripts (`rtl/dl_quick_start.sv`) | yes |
+| Training (Arrows) | Off | Dragon's Lair, Space Ace; ours. On the main page of the menu, not under Hacks (user's choice) | yes |
 | Skip Name Entry | Off | Thayer's Quest; ours | yes |
 | Steering | Normal | GP World; the other values widen the dead zone | yes |
 | Up/Down | Normal | Cobra Command; the program steers like an aircraft | yes |
@@ -70,17 +70,17 @@ Autosave Scores is on for the boards listed in [high_scores.md](high_scores.md).
 
 Measured on a MiSTer on 2027-01-01 (Rev F2, packed film of 589 members on a USB drive), from "load core" to the attract mode:
 
-| Part | Original | Quick Start until now | Core 20270101c, measured |
+| Part | Original | Quick Start until now | Core 20270101d, measured |
 |---|---|---|---|
 | Loading the core | 0.7 s | 0.7 s | 0.7 s |
 | MiSTer hands over the film: `delay="1"` in the launcher | about 1 s | about 1 s | 0 (`delay="0"`; without `delay` MiSTer ignores the line) |
-| The core looks up every clip in the film | 2.5 s | 2.5 s | 2.5 s. Still open: the list at the end of the film (`tar_add_index`) saves the reads but almost no time, so most of it is probably the search for each clip's names in the table |
+| The core looks up every clip in the film | 2.5 s | 2.5 s | under 1 s: a hash per clip name instead of comparing the names |
 | The program's self test: an empty loop 1.9 s, 50 timer ticks 1.6 s | 3.5 s | 3.5 s | 0.1 s |
 | The player's firmware starts the disc | 1.2 s | 1.2 s | 1.2 s |
 | The program's two waits | 15.8 s | 1.6 s | 0.13 s |
 | Commands, first search, first picture | about 1.3 s | about 1.3 s | about 1.3 s |
 
-These rows are not every step: the original start took 42 to 43 s in all, the former Quick Start about 14 s. Core 20270101c: picture after about 5 s.
+These rows are not every step: the original start took 42 to 43 s in all, the former Quick Start about 14 s. Core 20270101c: picture after about 5 s, 20270101d: about 3.5 s.
 
 A launcher that lists ROM zips which are not in `games/mame` costs 8 s more: MiSTer shows an error and waits. Launchers made by
 `laserdisc_setup.sh` do not list them when the ROMs are in the film.
