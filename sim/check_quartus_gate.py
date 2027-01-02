@@ -3,7 +3,8 @@ import re
 import subprocess
 import sys
 
-ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+ROOT = ARGS[0] if ARGS else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QUARTUS_BIN = r"C:\intelFPGA_lite\17.0\quartus\bin64"
 REV = "Arcade-LaserdiscGames-CHD" if os.path.exists(os.path.join(ROOT, "output_files", "Arcade-LaserdiscGames-CHD.sta.rpt")) else "Arcade-LaserdiscGames"
 STA_RPT = os.path.join(ROOT, "output_files", f"{REV}.sta.rpt")

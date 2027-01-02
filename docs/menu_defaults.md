@@ -82,5 +82,7 @@ Measured on a MiSTer on 2027-01-01 (Rev F2, packed film of 589 members on a USB 
 
 These rows are not every step: the original start took 42 to 43 s in all, the former Quick Start about 14 s. Core 20270101c: picture after about 5 s, 20270101d: about 3.5 s.
 
+Fault in 20270101c to e: the shortened self test sometimes measured the timer wrongly, and Enhanced 2.1 then stood still in its first scene. Fixed in 20270102; the test takes one tick (0.03 s) longer.
+
 A launcher that lists ROM zips which are not in `games/mame` costs 8 s more: MiSTer shows an error and waits. Launchers made by
 `laserdisc_setup.sh` do not list them when the ROMs are in the film.

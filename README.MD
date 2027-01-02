@@ -421,7 +421,7 @@ This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (
 
 ### Building from Source
 
-Run `python build_release.py` to rebuild the RV32IMC firmware (`fw/build_fw.py` -> `rtl/rv32/fw_rom.hex`), compile the Quartus 17.0 project with all boards, verify the two-corner (`100C` / `-40C`) TimeQuest Fmax gate (`sim/check_quartus_gate.py`), and generate the compressed `.rbf` and release zip under `releases/`.
+The CHD core and the Badlands core are built from the same source: [one source, three cores](docs/one_source.md). Run `python build_release.py` to rebuild the RV32IMC firmware (`fw/build_fw.py` -> `rtl/rv32/fw_rom.hex`), compile the Quartus 17.0 project with all boards, verify the two-corner (`100C` / `-40C`) TimeQuest Fmax gate (`sim/check_quartus_gate.py`), and generate the compressed `.rbf` and release zip under `releases/`.
 
 ---
 
