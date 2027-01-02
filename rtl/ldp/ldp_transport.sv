@@ -83,6 +83,9 @@ module ldp_transport
     wire [3:0]  stop_tail_now =
         (clip_end_frame == 17'd0 || tail_room > {13'd0, stop_tail_frames} + 17'd2) ? 4'd0 :
         (tail_room < {13'd0, stop_tail_frames}) ? tail_room[3:0] : stop_tail_frames;
+    // Registered 1 clock late: clip_end_frame crosses from rv32_subsys and curr_frame only moves
+    // once per ~33-42 ms (film tick), so stop_tail_now_q is exact at every STOP/autostop.
+    reg  [3:0]  stop_tail_now_q;
     reg  [16:0] skip_frame;
     reg         skip_land;     // SKIP target lands next cycle, after its search_cmd_o pulse
 
@@ -183,9 +186,11 @@ module ldp_transport
             adv_cnt_o <= 8'd0;
             seek_tail_cnt <= 4'd0;
             stop_tail_cnt <= 4'd0;
+            stop_tail_now_q <= 4'd0;
             skip_frame <= 17'd0; skip_land <= 1'b0;
             seek_target_o <= 17'd0;
         end else if (!pause) begin     // paused -> hold all state (disc frozen, in sync)
+            stop_tail_now_q <= stop_tail_now;
 
             // Field phase. Deliberately NOT frozen by disc_hold: freezing fcnt gates frame_tick,
             // which gates the atomic land, which releases the hold -- that is a deadlock.
@@ -208,7 +213,7 @@ module ldp_transport
                     mode <= M_STOP;
                     stop_valid <= 1'b0;
                     autostop_done <= 1'b1;
-                    stop_tail_cnt <= stop_tail_now;
+                    stop_tail_cnt <= stop_tail_now_q;
                 end
             end
             if (film_tick && stop_tail_cnt != 4'd0 && mode != M_PLAY)
@@ -304,7 +309,7 @@ module ldp_transport
                         play_speed_q4 <= cmd_arg[4:0]; speed_acc <= 2'd0;
                     end
                     OP_STOP: begin
-                        if (mode == M_PLAY && play_speed_q4 != 5'd0) stop_tail_cnt <= stop_tail_now;
+                        if (mode == M_PLAY && play_speed_q4 != 5'd0) stop_tail_cnt <= stop_tail_now_q;
                         mode <= M_STOP;
                     end
                     OP_PARK: begin

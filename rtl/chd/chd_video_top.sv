@@ -516,20 +516,24 @@ module chd_video_top
     wire [10:0] aud_prime_thr = chd_pal_mode
         ? ((aud_rate_core >= 16'd46000) ? 11'd460 : 11'd420)
         : ((aud_rate_core >= 16'd46000) ? 11'd390 : 11'd360);
+    reg  [26:0] aud_step_q;
+    reg  [9:0]  aud_raddr_q;           // 1-cycle lagged read address: keeps aud_rptr next-state logic off the 8-M10K address bus
     reg  [26:0] aud_nco;
     reg         aud_primed;            // holds off drain until 1 field (~16 ms) is buffered after seek!
-    wire        aud_tick = (aud_nco + aud_step >= 27'd80_000_000);
+    wire        aud_tick = (aud_nco + aud_step_q >= 27'd80_000_000);
     wire [31:0] aud_samp = aud_rptr[0] ? aud_rdata[63:32] : aud_rdata[31:0];
 
     integer gi;
     always @(posedge clk_core) begin
-        aud_rdata <= aud_fifo[aud_rptr[10:1]];
-        aud_rhalf <= aud_half[aud_rptr[10:1]];
+        aud_raddr_q <= aud_rptr[10:1];
+        aud_rdata   <= aud_fifo[aud_raddr_q];
+        aud_rhalf   <= aud_half[aud_raddr_q];
         if (reset_core) begin
             core_vbl_sync  <= 3'b000;
             chd_vsync_tick <= 1'b0;
             aud_rate_s1    <= 16'd44056;
             aud_rate_core  <= 16'd44056;
+            aud_step_q     <= 27'd44056;
             aud_wg_s1      <= 11'd0;
             aud_wg_s2      <= 11'd0;
             aud_wptr_core  <= 11'd0;
@@ -543,6 +547,7 @@ module chd_video_top
             chd_vsync_tick <= core_vbl_sync[2] ^ core_vbl_sync[1];
             aud_rate_s1    <= mem_aud_rate;
             aud_rate_core  <= aud_rate_s1;
+            aud_step_q     <= aud_step;
 
             aud_wg_s1 <= aud_wptr_gray;
             aud_wg_s2 <= aud_wg_s1;
@@ -551,9 +556,9 @@ module chd_video_top
                 aud_wptr_core[gi] <= aud_wptr_core[gi + 1] ^ aud_wg_s2[gi];
 
             if (aud_tick)
-                aud_nco <= aud_nco + aud_step - 27'd80_000_000;
+                aud_nco <= aud_nco + aud_step_q - 27'd80_000_000;
             else
-                aud_nco <= aud_nco + aud_step;
+                aud_nco <= aud_nco + aud_step_q;
 
             // Flush stale audio when stopped/squelched, then prime 1 field (~360 words = 16 ms) before playing!
             if (!ldp_playing || ldv_squelch[2]) begin

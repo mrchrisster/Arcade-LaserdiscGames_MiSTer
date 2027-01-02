@@ -49,7 +49,7 @@ module pause #(
 	input	[(GW-1):0]				g,							// Green channel
 	input	[(BW-1):0]				b,							// Blue channel
 
-	output							pause_cpu,				// Pause signal to CPU (active-high)
+	output reg						pause_cpu = 1'b0,	// Pause signal to CPU (active-high), one clock late: it reaches the whole core
 `ifdef PAUSE_OUTPUT_DIM
 	output							dim_video,				// Dim video requested (active-high)
 `endif
@@ -68,7 +68,7 @@ reg [31:0]		dim_timeout		= (CLKSPD*10000000);	// Time until video output dim (10
 wire 			dim_video;				 				// Dim video requested (active-high)
 `endif
 
-assign pause_cpu = (pause_request | pause_toggle  | (OSD_STATUS & options[pause_in_osd])) & !reset;
+always @(posedge clk_sys) pause_cpu <= (pause_request | pause_toggle  | (OSD_STATUS & options[pause_in_osd])) & !reset;
 assign dim_video = (pause_timer >= dim_timeout);
 
 always @(posedge clk_sys) begin

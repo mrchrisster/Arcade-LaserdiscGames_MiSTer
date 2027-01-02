@@ -550,6 +550,7 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_vpe : std_logic;
 	SIGNAL o_div : arr_div(0 TO 2); --uint12;
 	SIGNAL o_dir : arr_frac(0 TO 2);
+	SIGNAL o_hsize3 : unsigned(13 DOWNTO 0); -- 3 * o_hsize for carry-select radix-4 divider
 	ATTRIBUTE ramstyle OF o_div, o_dir : SIGNAL IS "logic"; -- avoid blockram shift register
 	SIGNAL o_vdivi : unsigned(12 DOWNTO 0);
 	SIGNAL o_vdivr : unsigned(24 DOWNTO 0);
@@ -2544,85 +2545,112 @@ BEGIN
 	-----------------------------------------------------------------------------
 	-- Horizontal Scaler
 	HSCAL:PROCESS(o_clk) IS
-		VARIABLE div_v : unsigned(20 DOWNTO 0);
+		VARIABLE div_v, div1_v, div2p_v, div2n_v : unsigned(20 DOWNTO 0);
+		VARIABLE s1_v, s2_v, s3_v : unsigned(20 DOWNTO 0);
+		VARIABLE hs_u : unsigned(11 DOWNTO 0);
 		VARIABLE dir_v : unsigned(11 DOWNTO 0);
 	BEGIN
 		IF rising_edge(o_clk) THEN
 			-- Pipeline signals
 			-----------------------------------
-			-- Pipelined 8 bits non-restoring divider. Cycle 1
-			dir_v:=x"000";
-			div_v:=to_unsigned(o_hacc * 256,21);
+			-- Pipelined 8 bits non-restoring divider (parallel carry-select:
+			-- 1 adder + 2:1 mux per 2-bit stage instead of 2 cascaded 21-bit adders).
+			hs_u := to_unsigned(o_hsize, 12);
+			o_hsize3 <= ("00" & hs_u) + ('0' & hs_u & '0');
 
-			div_v:=div_v-to_unsigned(o_hsize*256,21);
-			dir_v(11):=NOT div_v(20);
-			IF div_v(20)='0' THEN
-				div_v:=div_v-to_unsigned(o_hsize*128,21);
+			-- Cycle 1 (bits 11..10)
+			dir_v := x"000";
+			div_v := to_unsigned(o_hacc * 256, 21);
+			div1_v  := div_v - ('0'  & hs_u     & "00000000"); -- -hsize*256
+			div2p_v := div_v - (       o_hsize3 & "0000000");  -- -3*hsize*128
+			div2n_v := div_v - ("00" & hs_u     & "0000000");  -- -hsize*128
+			dir_v(11) := NOT div1_v(20);
+			IF div1_v(20)='0' THEN
+				div_v := div2p_v;
 			ELSE
-				div_v:=div_v+to_unsigned(o_hsize*128,21);
+				div_v := div2n_v;
 			END IF;
-			dir_v(10):=NOT div_v(20);
+			dir_v(10) := NOT div_v(20);
 
 			o_div(0)<=div_v;
 			o_dir(0)<=dir_v;
 
-			-- Cycle 2
-			div_v:=o_div(0);
-			dir_v:=o_dir(0);
+			-- Cycle 2 (bits 9..8)
+			div_v := o_div(0);
+			dir_v := o_dir(0);
+			s2_v  := "000"  & hs_u     & "000000"; -- hsize*64
+			s1_v  := "0000" & hs_u     & "00000";  -- hsize*32
+			s3_v  := "00"   & o_hsize3 & "00000";  -- 3*hsize*32
 			IF div_v(20)='0' THEN
-				div_v:=div_v-to_unsigned(o_hsize*64,21);
+				div1_v  := div_v - s2_v;
+				div2p_v := div_v - s3_v;
+				div2n_v := div_v - s1_v;
 			ELSE
-				div_v:=div_v+to_unsigned(o_hsize*64,21);
+				div1_v  := div_v + s2_v;
+				div2p_v := div_v + s1_v;
+				div2n_v := div_v + s3_v;
 			END IF;
-			dir_v( 9):=NOT div_v(20);
-
-			IF div_v(20)='0' THEN
-				div_v:=div_v-to_unsigned(o_hsize*32,21);
+			dir_v(9) := NOT div1_v(20);
+			IF div1_v(20)='0' THEN
+				div_v := div2p_v;
 			ELSE
-				div_v:=div_v+to_unsigned(o_hsize*32,21);
+				div_v := div2n_v;
 			END IF;
-			dir_v( 8):=NOT div_v(20);
+			dir_v(8) := NOT div_v(20);
 
 			o_div(1)<=div_v;
 			o_dir(1)<=dir_v;
 
-			-- Cycle 3
-			div_v:=o_div(1);
-			dir_v:=o_dir(1);
+			-- Cycle 3 (bits 7..6)
+			div_v := o_div(1);
+			dir_v := o_dir(1);
 			IF FRAC>4 THEN
+				s2_v := "00000"  & hs_u     & "0000"; -- hsize*16
+				s1_v := "000000" & hs_u     & "000";  -- hsize*8
+				s3_v := "0000"   & o_hsize3 & "000";  -- 3*hsize*8
 				IF div_v(20)='0' THEN
-					div_v:=div_v-to_unsigned(o_hsize*16,21);
+					div1_v  := div_v - s2_v;
+					div2p_v := div_v - s3_v;
+					div2n_v := div_v - s1_v;
 				ELSE
-					div_v:=div_v+to_unsigned(o_hsize*16,21);
+					div1_v  := div_v + s2_v;
+					div2p_v := div_v + s1_v;
+					div2n_v := div_v + s3_v;
 				END IF;
-				dir_v(7):=NOT div_v(20);
-
-				IF div_v(20)='0' THEN
-					div_v:=div_v-to_unsigned(o_hsize*8,21);
+				dir_v(7) := NOT div1_v(20);
+				IF div1_v(20)='0' THEN
+					div_v := div2p_v;
 				ELSE
-					div_v:=div_v+to_unsigned(o_hsize*8,21);
+					div_v := div2n_v;
 				END IF;
-				dir_v(6):=NOT div_v(20);
+				dir_v(6) := NOT div_v(20);
 			END IF;
 			o_div(2)<=div_v;
 			o_dir(2)<=dir_v;
 
-			div_v:=o_div(2);
-			dir_v:=o_dir(2);
+			-- Cycle 4 (bits 5..4)
+			div_v := o_div(2);
+			dir_v := o_dir(2);
 			IF FRAC>6 THEN
+				s2_v := "0000000"  & hs_u     & "00"; -- hsize*4
+				s1_v := "00000000" & hs_u     & "0";  -- hsize*2
+				s3_v := "000000"   & o_hsize3 & "0";  -- 3*hsize*2
 				IF div_v(20)='0' THEN
-					div_v:=div_v-to_unsigned(o_hsize*4,21);
+					div1_v  := div_v - s2_v;
+					div2p_v := div_v - s3_v;
+					div2n_v := div_v - s1_v;
 				ELSE
-					div_v:=div_v+to_unsigned(o_hsize*4,21);
+					div1_v  := div_v + s2_v;
+					div2p_v := div_v + s1_v;
+					div2n_v := div_v + s3_v;
 				END IF;
-				dir_v(5):=NOT div_v(20);
-
-				IF div_v(20)='0' THEN
-					div_v:=div_v-to_unsigned(o_hsize*2,21);
+				dir_v(5) := NOT div1_v(20);
+				IF div1_v(20)='0' THEN
+					div_v := div2p_v;
 				ELSE
-					div_v:=div_v+to_unsigned(o_hsize*2,21);
+					div_v := div2n_v;
 				END IF;
-				dir_v(4):=NOT div_v(20);
+				dir_v(4) := NOT div_v(20);
 			END IF;
 
 			-----------------------------------

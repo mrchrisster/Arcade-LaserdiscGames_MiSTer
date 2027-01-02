@@ -83,8 +83,8 @@ set_false_path -from {mcp23009|flg_*}
 set_false_path -to   {sysmem|fpga_interfaces|clocks_resets|f2h*}
 
 # Pooled Z80s (z80w_0 <= 5 MHz = 1-in-16 CEN, z80_1 = 2.5 MHz = 1-in-32 CEN on 80 MHz CLK_CORE)
-set_multicycle_path -from [get_keepers {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers {emu:emu|T80s:*|T80:u0|*}] -setup 2
-set_multicycle_path -from [get_keepers {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers {emu:emu|T80s:*|T80:u0|*}] -hold 1
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers -nowarn {emu:emu|T80s:*|T80:u0|*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|T80s:*|T80:u0|*}] -to [get_keepers -nowarn {emu:emu|T80s:*|T80:u0|*}] -hold 1
 
 # Overlay pixel coordinates (core_hraw advances on 10 MHz core_ce_pix = every 8 CLK_CORE cycles)
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|ovl_line_cdc:u_ovl_cdc|core_hraw*}] -setup 2
@@ -120,3 +120,7 @@ set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|d
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|di[*]}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -hold 3
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|a[*] emu:emu|Badlands:badlands_inst|dq[*] emu:emu|Badlands:badlands_inst|rw emu:emu|Badlands:badlands_inst|rom_addr[*]}] -setup 4
 set_multicycle_path -from [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|mc6809is:u_cpu|*}] -to [get_keepers -nowarn {emu:emu|Badlands:badlands_inst|a[*] emu:emu|Badlands:badlands_inst|dq[*] emu:emu|Badlands:badlands_inst|rw emu:emu|Badlands:badlands_inst|rom_addr[*]}] -hold 3
+
+# Dragon's Lair II text position (written when the game places its text, still while the picture is drawn)
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|d2_org_x[*]* emu:emu|d2_org_y[*]*}] -setup 2
+set_multicycle_path -from [get_keepers -nowarn {emu:emu|d2_org_x[*]* emu:emu|d2_org_y[*]*}] -hold 1

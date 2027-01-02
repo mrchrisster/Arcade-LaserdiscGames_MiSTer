@@ -318,7 +318,9 @@ wire        ioctl_upload_req;
 wire  [7:0] ioctl_din;
 
 wire [15:0] joystick_0, joystick_1;
-wire [15:0] joy_analog_0;     // left stick / lightgun as analog: Y [15:8], X [7:0], -127..127
+wire [15:0] joy_analog_0_hps;
+reg  [15:0] joy_analog_0 = 16'd0;   // one clock late: it crosses the whole chip
+                              // left stick / lightgun as analog: Y [15:8], X [7:0], -127..127
 wire [15:0] joy_analog_r0;    // right stick, same format (GP World pedals)
 wire [24:0] ps2_mouse;        // [24] toggles per packet, [7:0] status, [15:8] dX, [23:16] dY
 wire [15:0] joy = joystick_0 | joystick_1;
@@ -378,7 +380,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
-	.joystick_l_analog_0(joy_analog_0),
+	.joystick_l_analog_0(joy_analog_0_hps),
 	.joystick_r_analog_0(joy_analog_r0),
 	.ps2_mouse(ps2_mouse),
 	.ps2_key(ps2_key),
@@ -415,6 +417,7 @@ localparam [31:0] CORE_CLK_HZ = 32'd80_000_000;   // single source of truth for 
 
 // Deliberately frequency-agnostic: CORE_CLK_HZ is the one place the number appears.
 wire CLK_CORE;                  // the core clock: CORE_CLK_HZ (80 MHz), = DDRAM_CLK = CLK_VIDEO
+always @(posedge CLK_CORE) joy_analog_0 <= joy_analog_0_hps;
 always @(posedge CLK_CORE) brd <= brd_c;   // board select, registered (see brd above)
 wire CLK_100M;                  // PLL outclk_1, 100 MHz. Was an unused 10 MHz Kangaroo leftover;
                                 // retargeted for MCL86's CORE_CLK_INT, which the MCL86 datasheet

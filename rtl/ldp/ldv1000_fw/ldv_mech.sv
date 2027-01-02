@@ -176,6 +176,7 @@ module ldv_mech
     // ---- field position ----
     reg [31:0] fpos;
     reg        fpos_run;
+    reg        fpos_at_fetch;      // fpos == FETCH_AT, worked out one clock ahead (timing: it decides track)
 
     // ---- multi-jump / scan state ----
     reg        mj_active;
@@ -189,6 +190,7 @@ module ldv_mech
     reg  [5:0] mj_spiral;          // tracks jumped since the last gained revolution
     reg        mj_f0_pend;         // multi-jump started on field 0 (no adv_now on next fetch): +1 on first gain
     reg [31:0] scan_acc;
+    reg        scan_ge;            // scan_acc >= FIELD_CLKS, pre-registered (keeps 32-bit add+cmp off track)
 
     // ---- VBI latch ----
     reg  [1:0] code_kind;      // 0 none, 1 picture, 2 lead-in, 3 lead-out (latched at fetch)
@@ -217,12 +219,15 @@ module ldv_mech
     reg signed [3:0] delta;
     reg signed [18:0] nt;
 
+    wire [31:0] scan_acc_next = (scan_step ? (scan_acc - FIELD_CLKS) : scan_acc) + {22'd0, scan_spd};
+    wire [31:0] scan_acc_peek = scan_acc_next + {22'd0, scan_spd};
+
     always @(*) begin
-        fetch_now = run && fpos_run && (fpos == FETCH_AT);
+        fetch_now = run && fpos_at_fetch;
         adv_now   = fetch_now && fieldnum;
         mj_step   = run && mj_active && mj_last;
         mj_gain   = mj_step && (MJ_SPIRAL != 6'd0) && (mj_spiral == MJ_SPIRAL - 6'd1);
-        scan_step = run && scanning && (scan_acc + {22'd0, scan_spd} >= FIELD_CLKS);
+        scan_step = run && scanning && scan_ge;
         delta = 4'sd0;
         if (adv_now)                 delta = delta + 4'sd1;
         if (run && jump_trig)        delta = dir_out ? delta + 4'sd1 : delta - 4'sd1;
@@ -245,9 +250,9 @@ module ldv_mech
         if (!reset_n) begin
             fd_q <= 3'd0; follow_pending <= 1'b0; mj_settle <= 2'b00;
             track <= 17'd1; fieldnum <= 1'b0;
-            fpos <= 32'd0; fpos_run <= 1'b0;
+            fpos <= 32'd0; fpos_run <= 1'b0; fpos_at_fetch <= 1'b0;
             vsync <= 1'b0; vbiready <= 1'b0;
-            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_last <= 1'b0; mj_spiral <= 6'd0; mj_f0_pend <= 1'b0; scan_acc <= 32'd0;
+            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_last <= 1'b0; mj_spiral <= 6'd0; mj_f0_pend <= 1'b0; scan_acc <= 32'd0; scan_ge <= 1'b0;
             pb1_q2 <= 1'b1; pc0_q <= 2'b11;
             trg_min <= 1'b0; trg_max <= 1'b0;
             code_kind <= 2'd2; vbi_valid <= 1'b0; vbi_kind <= 2'd0; vbi_dig <= 20'd0;
@@ -263,10 +268,11 @@ module ldv_mech
                 trg_max <= at_max;
             end
             if (field_tick && (!VSYNC_GATE || !ppi1_pb[1])) begin
-                fpos <= 32'd0; fpos_run <= 1'b1;
+                fpos <= 32'd0; fpos_run <= 1'b1; fpos_at_fetch <= 1'b0;
                 vsync <= 1'b1;
             end else if (fpos_run) begin
                 fpos <= fpos + 32'd1;
+                fpos_at_fetch <= (fpos == FETCH_AT - 32'd1);
                 if (fpos == VSYNC_END) vsync <= 1'b0;
             end
 
@@ -357,9 +363,15 @@ module ldv_mech
             end
 
             // scan accumulator: one step per FIELD_CLKS/scan_spd clocks
-            if (!scanning)      scan_acc <= 32'd0;
-            else if (scan_step) scan_acc <= scan_acc + {22'd0, scan_spd} - FIELD_CLKS;
-            else                scan_acc <= scan_acc + {22'd0, scan_spd};
+            // scan_ge is evaluated one clock ahead (scan_acc_next + scan_spd >= FIELD_CLKS) so
+            // scan_step fires on the exact same cycle as the original combinational check.
+            if (!scanning) begin
+                scan_acc <= 32'd0;
+                scan_ge  <= 1'b0;
+            end else begin
+                scan_acc <= scan_acc_next;
+                scan_ge  <= (scan_acc_peek >= FIELD_CLKS);
+            end
         end
 
         // VBI read consumes regardless of run (bus side effect of a CPU that is running)

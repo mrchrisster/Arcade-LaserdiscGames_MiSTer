@@ -175,9 +175,26 @@ module ldp_top
         end
     end
 
+    // Register the muxed front-end command bus before u_transport: breaks the
+    // cmd_byte_q -> front-end decode -> 5-way mux -> curr_frame + cmd_arg path.
+    reg        cmd_action_q;
+    reg  [3:0] cmd_op_q;
+    reg [16:0] cmd_arg_q;
+    always @(posedge clk) begin
+        if (!reset_n) begin
+            cmd_action_q <= 1'b0;
+            cmd_op_q     <= 4'd0;
+            cmd_arg_q    <= 17'd0;
+        end else if (!pause) begin
+            cmd_action_q <= cmd_action;
+            cmd_op_q     <= cmd_op;
+            cmd_arg_q    <= cmd_arg;
+        end
+    end
+
     ldp_transport #(.CLK_HZ(CLK_HZ)) u_transport (
         .clk(clk), .reset_n(reset_n),
-        .cmd_action(cmd_action), .cmd_op(cmd_op), .cmd_arg(cmd_arg),
+        .cmd_action(cmd_action_q), .cmd_op(cmd_op_q), .cmd_arg(cmd_arg_q),
         .mode(mode), .curr_frame(curr_frame),
         .fast_search(fast_search),
         .search_busy(search_busy), .search_done(search_done), .autostop_done(autostop_done),
