@@ -73,7 +73,11 @@ module ovl_line_cdc (
     // 1. dot_clk Horizontal Bresenham Mapper (0..dot_act_w-1 -> 0..511)
     // ========================================================================
     wire [11:0] safe_h      = (dot_act_h == 12'd0) ? (dot_p240 ? 12'd240 : 12'd480) : dot_act_h;
+`ifdef CHD_VIDEO
     wire        dot_pal     = (safe_h > 12'd480);
+`else
+    wire        dot_pal     = 1'b0;          // only CHDs can be PAL; constant, so the PAL scaling drops out
+`endif
     wire        shr_il_ntsc = dot_interlaced & ~dot_pal;
     // CRT scale: the same box mpeg2video.v / chd_video_top.sv shrinks the film into (3k dots left, k lines per 240 on top).
     // Disabled on PAL 576i (safe_h > 480) where active height is 576, not 480.
