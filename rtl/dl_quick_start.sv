@@ -10,9 +10,12 @@
 //
 //  Before that its self test takes 3.5 s, the same bytes in all of these programs:
 //      11AF  LD DE,FFFF   step of an empty loop, 1.9 s     Quick Start reads FF00
-//      11C7  LD A,30      48 timer ticks before the timer  00
-//      11D1  LD A,32      is measured over two ticks       02
-//  The measurement itself is unchanged.
+//      11C7  LD A,30      48 timer ticks before the timer  01
+//      11D1  LD A,32      is measured over two ticks       03
+//  The first tick comes at any moment (the loop before is short now), so the count has to start at the
+//  second one: 01 and 03 measure two whole ticks, as the original does (always 15xx hex).  With 00 and 02
+//  (cores 20270101c to e) it came out as 0A to 15, and at 0A the program runs its timers 8 times slower:
+//  Enhanced 2.1 then stood still in its first scene.
 //
 //  Older setup scripts wrote the short values into the packed programs.  With
 //  the option off these read as F0 again, so a packed game starts like the
@@ -82,7 +85,7 @@ wire short_now = option & ~m1_fetch & (last_op == addr - 16'd1);
 always_ff @(posedge clk) begin
     hit <= enable & (w_at | (t_at & short_now & (dl | sa) & (&okt)));   // the self test holds its own bytes, only the short value is put in
     if (m1_fetch) last_op <= addr;
-    patch <= t_at ? ((addr == T_TO) ? 8'h02 : 8'h00) : !short_now ? 8'hF0 : (addr == W1) ? 8'h00 : 8'h04;
+    patch <= t_at ? ((addr == T_TO) ? 8'h03 : (addr == T_FROM) ? 8'h01 : 8'h00) : !short_now ? 8'hF0 : (addr == W1) ? 8'h00 : 8'h04;
 end
 
 assign q = hit ? patch : rom_q;

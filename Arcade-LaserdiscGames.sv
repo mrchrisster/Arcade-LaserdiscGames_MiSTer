@@ -235,6 +235,7 @@ localparam CONF_STR = {
 `endif
 	"H1O9,Disc Side,Side 1,Side 2;",
 	"H4O[42],Autosave Scores,On,Off;",
+	"H6O[57:56],Training (Arrows),Off,On,Active Only;",
 	"-;",
 	"DIP;",   // what the arcade operator could set: the board's own switches
 	"P1,Video;",
@@ -261,8 +262,7 @@ localparam CONF_STR = {
 `ifndef CHD_VIDEO
 	"P3O57,Scene Run-On,Launcher,0,1,2,3,4,5;",
 `endif
-	"H6P3O[57:56],Training (Arrows),Off,On,Active Only;",
-	"H6P3OT,Quick Start,Off,On;",
+	"H6P3OM,Quick Start,On,Off;",   // on by default
 	"H7P3O[61],Skip Name Entry,Off,On;",
 	"H2P3O[40:39],Steering,Normal,Soft,Softer;",
 	"H3P3O[41],Up/Down,Normal,Swapped;",
@@ -1297,7 +1297,7 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 (
 	.rom_addr(dl_rom_a), .rom_data(prog_q),
 	.tr_rom_addr(dl_tr_rom_a), .tr_rom_data(prog_qb),
-	.quick_start(status[29]),
+	.quick_start(~status[22]),
 	.tq_skip_name(status[61]),
 	.tq_keys(tq_keys | tq_pad),
 	.dbg_ld_status(dbg_ld_status_dl),

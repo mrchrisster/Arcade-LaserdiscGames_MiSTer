@@ -25,7 +25,7 @@ begin
     @(negedge clk);a=op?i-1:16'h0200;m1=1;@(negedge clk);@(negedge clk);m1=0;a=i;@(posedge clk);#1;
     x=rom[i];
     if(e && kind<2) begin if(i=='h121B) x=(o&&op)?8'h00:8'hF0; if(i==(kind?'h123A:'h1235)) x=(o&&op)?8'h04:8'hF0;
-      if(o&&op) begin if(i=='h11B0||i=='h11C8) x=8'h00; if(i=='h11D2) x=8'h02; end end
+      if(o&&op) begin if(i=='h11B0) x=8'h00; if(i=='h11C8) x=8'h01; if(i=='h11D2) x=8'h03; end end
     if(q!==x) begin bad=bad+1;if(bad<9)$display("BAD kind %0d opt %0d en %0d addr %h got %h want %h",kind,o,e,i,q,x); end
     if(q!==rom[i]) diff=diff+1;
   end
