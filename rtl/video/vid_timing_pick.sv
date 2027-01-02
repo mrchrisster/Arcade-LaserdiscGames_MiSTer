@@ -1,4 +1,5 @@
-// Which picture timing runs. The menu entry is "Auto,HDMI 480p,CRT 480i,CRT 240p" (status[58:57]), so an untouched setting is Auto.
+// Which picture timing runs. The menu entry is "Auto,HDMI 480p,CRT 480i,CRT 240p" (status[58:57]; the CHD core has it at
+// status[59:58], both places are public), so an untouched setting is Auto.
 //
 // Auto goes by MiSTer.ini, as in the MiSTer DVD core: a CRT set up there (composite_sync, ypbpr or vga_sog, without vga_scaler
 // and forced_scandoubler; or direct_video) gets CRT 480i, everything else HDMI 480p. Until MiSTer has sent these settings
@@ -26,7 +27,11 @@ module vid_timing_pick #(parameter integer ASK_BITS = 26)   // 2^26 at 80 MHz = 
 	wire [1:0] moved = |status[55:54]         ? (status[55:54] == 2'd1 ? P480 : status[55:54] == 2'd2 ? P240 : AUTO)
 	                 : status[22:21] == 2'd1  ? I480
 	                 : status[22:21] == 2'd2  ? P240 : AUTO;
+`ifdef CHD_VIDEO
+	wire [1:0] sel = old ? moved : status[59:58];
+`else
 	wire [1:0] sel = old ? moved : status[58:57];
+`endif
 	wire       crt = ~ini_ok | direct_video | ((composite_sync | ypbpr | vga_sog) & ~vga_scaler & ~forced_scandoubler);
 
 	reg [ASK_BITS-1:0] cnt = 0;
@@ -43,7 +48,11 @@ module vid_timing_pick #(parameter integer ASK_BITS = 26)   // 2^26 at 80 MHz = 
 			cnt <= cnt + 1'd1;
 			if (&cnt) begin
 				migrate    <= 1'b1;
+`ifdef CHD_VIDEO
+				status_new <= {status[63:60], moved, status[57:56], 2'b00, status[53:23], 2'b00, status[20:0]};
+`else
 				status_new <= {status[63:59], moved, status[56], 2'b00, status[53:23], 2'b00, status[20:0]};
+`endif
 			end
 		end
 	end

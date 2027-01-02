@@ -26,6 +26,7 @@ module ldp_transport
     // ---- mechanism state (to the front-ends) ----
     output reg [2:0]  mode,
     output reg [16:0] curr_frame,
+    input             fast_search,      // OSD: short search, quasi static
     output            search_busy,      // mode == M_SEARCH; PR-7820 drives /READY from this
     output reg        search_done,      // 1-cyc: a search completed successfully
     output reg        autostop_done,    // 1-cyc: the autostop frame compare fired
@@ -88,9 +89,9 @@ module ldp_transport
     reg  [16:0] skip_frame;
     reg         skip_land;     // SKIP target lands next cycle, after its search_cmd_o pulse
 
-    // Busy-report countdown in field ticks (59.94 Hz), holding Daphne's 0.5 s search fiction.
-    // Times the STATUS report only -- the disc POSITION lands atomically.
-    localparam [5:0] SEARCH_TICKS = 6'd30;
+    // Busy-report countdown in field ticks (59.94 Hz).
+    // 0.5 s as in Daphne; the OSD hack Fast Search makes it 67 ms (4 fields, enough to fetch the landing picture).
+    wire [5:0] SEARCH_TICKS = (fast_search === 1'b1) ? 6'd4 : 6'd30;
     reg  [5:0]  search_delay;
 
     assign search_busy = (mode == M_SEARCH);

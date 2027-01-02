@@ -4,6 +4,9 @@ set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008
 # Game Logic
 set_global_assignment -name SYSTEMVERILOG_FILE Arcade-LaserdiscGames.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/DragonsLair.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/dl_quick_start.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/scoreboard_tx.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tq_name_skip.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/DragonsLair_CPU.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/Thayers_COP.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/tq_name_skip.sv

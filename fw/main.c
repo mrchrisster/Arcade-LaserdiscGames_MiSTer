@@ -368,6 +368,21 @@ static void handle_video_mount(void)
         g_indexed = 0;
         return;
     }
+
+    /* The CHD core announces its .chd here too, with its size. Picture and sound of a CHD do not pass
+     * through this processor, so there is nothing to index and no stream to start. */
+    sd_read_blocks(0U, 0U, 1U);
+    static const uint8_t k_chd[8] = { 'M', 'C', 'o', 'm', 'p', 'r', 'H', 'D' };
+    uint32_t m = 0U;
+    while (m < 8U && SD_BUF_BASE[m] == k_chd[m]) m++;
+    if (m == 8U) {
+        vorbis_close();
+        configure_game_defaults();
+        g_m2v_size   = 0U;
+        g_total_pics = 0U;
+        g_indexed    = 0U;
+        return;
+    }
     g_no_picture  = 1;
 
     /* Check for uncompressed POSIX .tar with embedded Daphne .txt framefile */

@@ -63,6 +63,8 @@ module DragonsLair_CPU
     input  [15:0] dsw,
 
     // Board select: 0 = Dragon's Lair / Space Ace (dlus_map), 1 = Thayer's Quest (RDI)
+    input         quick_start,     // OSD: short start-up waits (Dragon's Lair, Space Ace)
+    input         tq_skip_name,    // OSD: start Thayer's without the name entry
     input         is_thayers,
     input         quick_start,     // OSD: short start-up waits (Dragon's Lair, Space Ace)
     input         tq_skip_name,    // OSD: start Thayer's without the name entry

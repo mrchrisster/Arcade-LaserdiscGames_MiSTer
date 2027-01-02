@@ -141,6 +141,8 @@ module rv32_subsys #(
     output wire        aud_primed,
     output wire signed [15:0] pcm_l,
     output wire signed [15:0] pcm_r,
+    output wire signed [15:0] sfx_pcm_l,
+    output wire signed [15:0] sfx_pcm_r,
 
     // Debug scratch register (for simulation & bring-up)
     output reg  [31:0] dbg_scratch,
@@ -727,6 +729,9 @@ module rv32_subsys #(
         .pcm_l   (sfx_l),
         .pcm_r   (sfx_r)
     );
+
+    assign sfx_pcm_l = sfx_l;
+    assign sfx_pcm_r = sfx_r;
 
     wire signed [16:0] mix_l = disc_pcm_l + sfx_l;
     wire signed [16:0] mix_r = disc_pcm_r + sfx_r;

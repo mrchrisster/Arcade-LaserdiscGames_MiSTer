@@ -95,10 +95,17 @@ module ldv_mech
     output reg [16:0] track,
     output reg        fieldnum,
     output reg        fetch_done,     // 1-clk once the fetch's track / frame are settled
+    output reg        avld_fetch,     // 1-clk at every FETCH_AT (+ multi-jump landing) for CHD AVLD lookup
     output            frame_valid,    // track is inside program material
     output     [16:0] frame,          // program frame number under the head
     output reg [19:0] vbi_bcd,        // BCD digits of the picture code (dbg)
-    output reg [16:0] pic_code        // last CAV picture number the decoder delivered (focus && laser)
+    output reg [16:0] pic_code,       // last CAV picture number the decoder delivered (focus && laser)
+
+    // ---- Optional real disc AVLD VBI override (CHD mode; 0 = synthetic VBI) ----
+    input             avld_en,
+    input             avld_valid,
+    input      [23:0] avld_line1718,
+    input      [16:0] avld_pic_bin
 );
     // ---- timing constants (MAME NTSC laserdisc screen) ----
     localparam [63:0] PIX_HZ     = 64'd28_636_363;
@@ -240,6 +247,7 @@ module ldv_mech
 
     always @(posedge clk) begin
         fetch_done <= 1'b0;
+        avld_fetch <= 1'b0;
         if (!reset_n) begin
             fd_q <= 3'd0; follow_pending <= 1'b0; mj_settle <= 2'b00;
             track <= 17'd1; fieldnum <= 1'b0;
@@ -279,11 +287,14 @@ module ldv_mech
             // The last step updates track on this edge. Wait for trk_q
             // and ff*_r before publishing the frame to ldv_follow.
             mj_settle <= {mj_settle[0], mj_active};
+            if (fd_q[2])
+                avld_fetch <= 1'b1;
             if (fd_q[2] || follow_pending) begin
                 if (mj_start || mj_active || (|mj_settle)) begin
                     follow_pending <= 1'b1;
                 end else begin
                     fetch_done <= 1'b1;
+                    avld_fetch <= 1'b1;
                     follow_pending <= 1'b0;
                 end
             end
@@ -305,10 +316,33 @@ module ldv_mech
             // VBI ready (process_vbi_data)
             if (fpos_run && fpos == VBI_AT) begin
                 vbi_valid <= focus_on && laser_on;
-                vbi_kind  <= code_kind;
-                vbi_dig   <= vbi_bcd;
+                if (avld_en) begin
+                    if (in_leadin) begin
+                        vbi_kind <= 2'd2;
+                        vbi_dig  <= 20'd0;
+                    end else if (!avld_valid) begin
+                        vbi_kind <= 2'd3;
+                        vbi_dig  <= 20'd0;
+                    end else if (avld_line1718[23:20] == 4'hF) begin
+                        vbi_kind <= 2'd1;
+                        vbi_dig  <= {1'b0, avld_line1718[18:0]};
+                        if (focus_on && laser_on) pic_code <= avld_pic_bin;
+                    end else if (avld_line1718 == 24'h88FFFF) begin
+                        vbi_kind <= 2'd2;
+                        vbi_dig  <= 20'd0;
+                    end else if (avld_line1718 == 24'h80EEEE) begin
+                        vbi_kind <= 2'd3;
+                        vbi_dig  <= 20'd0;
+                    end else begin
+                        vbi_kind <= 2'd0;
+                        vbi_dig  <= 20'd0;
+                    end
+                end else begin
+                    vbi_kind  <= code_kind;
+                    vbi_dig   <= vbi_bcd;
+                    if (focus_on && laser_on && code_kind == 2'd1) pic_code <= pend_pic;
+                end
                 vbiready  <= 1'b1;
-                if (focus_on && laser_on && code_kind == 2'd1) pic_code <= pend_pic;
                 vbi_idx   <= 5'd0;
             end
 

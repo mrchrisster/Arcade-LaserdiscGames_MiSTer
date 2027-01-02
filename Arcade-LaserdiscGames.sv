@@ -97,6 +97,14 @@ assign BUTTONS = 0;
 
 
 wire [1:0] ar = status[14:13];
+// Menu settings whose places differ: both cores are public, so each keeps its own (see CONF_STR).
+`ifdef CHD_VIDEO
+wire [1:0] trainer_sel  = status[57:56];
+wire       ld_fast_srch = status[30];
+`else
+wire [1:0] trainer_sel  = status[60:59];
+wire       ld_fast_srch = 1'b0;
+`endif
 // Game identity, declared here because band_off below depends on it.
 // Loaded from the MRA <rom index="1"> mod byte, in the always block further down.
 reg [7:0] game_mod = 8'd0;
@@ -107,8 +115,12 @@ wire is_badl     = 1'b1;
 wire is_spaceace = 1'b0,
      is_thayers = 1'b0, is_cliff = 1'b0, is_dl2 = 1'b0, is_gtg = 1'b0, is_sdq = 1'b0, is_mach3 = 1'b0, is_cobram3 = 1'b0, is_usvs = 1'b0, is_gpw = 1'b0, is_astron = 1'b0, is_singe = 1'b0, is_bega = 1'b0, is_rblast = 1'b0, is_esh = 1'b0, is_zang = 1'b0, is_istel = 1'b0;
 `else
+`ifdef CHD_VIDEO
+wire is_badl     = (game_mod == 8'd14);  // Badlands (Konami): 6809 + LD-V1000, see rtl/boards/badlands/. The CHD core has room for it.
+`else
 // The main core. Badlands has its own since 2027-01: its board is the largest (1,700 ALMs) and made room for the monitor look.
 wire is_badl     = 1'b0;
+`endif
 wire is_spaceace = (game_mod == 8'd1);
 wire is_thayers  = (game_mod == 8'd2);
 wire is_cliff    = (game_mod == 8'd3);   // Cliff Hanger: its own board, see rtl/cliff/
@@ -233,20 +245,35 @@ assign VIDEO_ARY = (!ar) ? 13'd3 : 13'd0;
 
 `include "build_id.v"
 localparam CONF_STR = {
+`ifdef CHD_VIDEO
+	"LaserdiscCHD;;",
+	"SC0,CHD,Load Disc (.chd);",
+`else
 	"LaserdiscGames;;",
 	"SC0,TAR,Load Game (.tar);",
+`endif
 	"H1O9,Disc Side,Side 1,Side 2;",
 	"H4O[42],Autosave Scores,On,Off;",
+`ifdef CHD_VIDEO
+	"H6O[57:56],Training (Arrows),Off,On,Active Only;",
+	"-;",
+	"DIP;",   // what the arcade operator could set: the board's own switches
+	"P1,Video;",
+	"P1O[59:58],Video Timing,Auto,HDMI 480p,CRT 480i,CRT 240p;",
+`else
 	"H6O[60:59],Training (Arrows),Off,On,Active Only;",
 	"-;",
 	"DIP;",   // what the arcade operator could set: the board's own switches
 	"P1,Video;",
 	"P1O[58:57],Video Timing,Auto,HDMI 480p,CRT 480i,CRT 240p;",
+`endif
 	"H5P1O[49:46],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[53:50],CRT V offset,0,+1,+2,+3,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"H5P1O[45:43],CRT scale,100%,98%,97%,95%,93%,92%,90%,88%;",
+`ifndef CHD_VIDEO
 	"P1O[63:62],Monitor Look,Off,Electrohome,Wells-Gardner;",
 	"P1OA,Composite Effects,Off,On;",
+`endif
 	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OK,LED Bar,On,Off;",
 	"H6P1OV,External Scoreboard,Off,On;",   // operator hardware, docs/external_scoreboard.md
@@ -259,10 +286,19 @@ localparam CONF_STR = {
 	"P2OQ,Dim video after 10s,On,Off;",
 	// Everything that changes how game or player behave and that no cabinet had.  Defaults and their reasons: docs/menu_defaults.md
 	"P3,Hacks (not original);",
+`ifdef CHD_VIDEO
+	"H8P3OS,Picture in Search,Black,Hold Last;",   // hidden while the LD-V1000 firmware itself switches the picture
+`else
 	"P3OS,Picture in Search,Black,Hold Last;",
+`endif
 	"P3OR,LD-V1000 Player,Firmware,HLE;",
+`ifdef CHD_VIDEO
+	"H8P3OU,Fast Search,Off,On;",   // only for players without their own program
+`endif
 	"P3O13,Seek Delay,0,1,2,3,4,5;",
+`ifndef CHD_VIDEO
 	"P3O57,Scene Run-On,Launcher,0,1,2,3,4,5;",
+`endif
 	"H6P3OM,Quick Start,On,Off;",   // on by default
 	"H7P3O[61],Skip Name Entry,Off,On;",
 	"H2P3O[40:39],Steering,Normal,Soft,Softer;",
@@ -363,7 +399,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.status(status),
 	.status_in({64'd0, status_new}),
 	.status_set(status_migrate),
-	.status_menumask({~is_thayers, ~(brd[BRD_DL] & ~is_thayers), ~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
+	.status_menumask({ldp_0_ldv_fw, ~is_thayers, ~(brd[BRD_DL] & ~is_thayers), ~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(hps_ioctl_download),
 	.ioctl_upload(ioctl_upload),
@@ -860,6 +896,11 @@ reg        leader_ovr_v = 1'b0;
 // and Space Ace only. Absent => 4. Cleared at byte 0 like the others.
 reg  [3:0] stop_tail_r  = 4'd0;
 reg        stop_tail_v  = 1'b0;
+`ifdef CHD_VIDEO
+wire [3:0] stop_tail_eff = 4'd0;
+wire [2:0] seg_tail_sel  = status[7:5];
+wire [3:0] post_seek_eff = 4'd0;
+`else
 wire [3:0] stop_tail_eff = (brd[BRD_DL] & (game_mod == 8'd0 | is_spaceace)) ?
                            (stop_tail_v ? stop_tail_r : 4'd4) : 4'd0;
 // Segment Tail (status[7:5]) lets the player override that per-config without editing the MRA.
@@ -869,6 +910,7 @@ wire [3:0] stop_tail_eff = (brd[BRD_DL] & (game_mod == 8'd0 | is_spaceace)) ?
 wire [2:0] seg_tail_sel  = status[7:5];
 wire [3:0] post_seek_eff = (seg_tail_sel == 3'd0) ? post_seek_frames_r
                                                   : {1'b0, seg_tail_sel - 3'd1};
+`endif
 always @(posedge CLK_CORE) begin
     if (ioctl_wr && (ioctl_index == 8'd1)) begin
         if (ioctl_addr == 25'd0) game_mod          <= ioctl_dout;
@@ -1161,8 +1203,14 @@ wire                   ldp_0_searching;
 wire             [2:0] ldp_0_squelch;    // LD-V1000 firmware {video, audio[1:0]} squelch, to the RV32 trace
 wire            [31:0] ldp_0_dbg_op, ldp_0_dbg_host;   // transport action / game command byte taps, to the RV32 trace
 
+`ifdef CHD_VIDEO
+localparam [16:0] LDV_MAXTRK_EFF = 17'd60000;
+`else
+localparam [16:0] LDV_MAXTRK_EFF = 17'd56100;
+`endif
+
 ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LDV_VSYNC_GATE(1'b1),
-          .LDV_LIVE_CMD(1'b1), .LDV_SEEK_FAST(10'd340)) ldp_0
+          .LDV_LIVE_CMD(1'b1), .LDV_SEEK_FAST(10'd340), .LDV_MAXTRACK(LDV_MAXTRK_EFF)) ldp_0
 (
     .clk(CLK_CORE), .reset_n(game_run),
     .player_sel(ldp_0_i.player_sel), .pr8210_555(ldp_0_i.pr8210_555),
@@ -1181,12 +1229,27 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
-    .ldv_fw_en(~status[27] & ~ldv_hle_mra & ~brd[BRD_IST]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_spin_ms(is_thayers ? 16'd6500 : 16'd0), .ldv_f2_mode(brd[BRD_BL]), .searching(ldp_0_searching), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
+    .ldv_fw_en(~status[27] & ~ldv_hle_mra & ~brd[BRD_IST]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_spin_ms(is_thayers ? 16'd6500 : 16'd0), .ldv_f2_mode(brd[BRD_BL]), .searching(ldp_0_searching), .fast_search(ld_fast_srch), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
     .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
-    .z80_i(z80_1_i), .z80_o(z80_1_o), .z80_rst_n(z80_1_rst_n)
+    .z80_i(z80_1_i), .z80_o(z80_1_o), .z80_rst_n(z80_1_rst_n),
+    .avld_en(chd_avld_en), .avld_valid(chd_avld_valid),
+    .avld_line1718(chd_avld_l1718), .avld_pic_bin(chd_avld_pic),
+    .ext_field_tick(chd_vsync_tick), .chd_pal_mode(chd_pal_mode),
+    .ldv_track_o(ldp_0_ldv_track), .ldv_fieldnum_o(ldp_0_ldv_fnum), .ldv_fetch_o(ldp_0_ldv_fetch),
+    .ldv_use_fw_o(ldp_0_ldv_use_fw), .ldv_sub_fld_o(ldp_0_ldv_sub_fld), .chd_vsq_o(ldp_0_chd_vsq)
 );
+
+wire        chd_avld_en, chd_avld_valid, chd_vsync_tick, chd_seek_ready;
+wire [23:0] chd_avld_l1718;
+wire [16:0] chd_avld_pic;
+wire [16:0] ldp_0_ldv_track;
+wire        ldp_0_ldv_fnum;
+wire        ldp_0_ldv_fetch;
+wire        ldp_0_ldv_use_fw;
+wire  [1:0] ldp_0_ldv_sub_fld;
+wire        ldp_0_chd_vsq;
 
 // z80_1: the LD-V1000's own Z80 (player firmware), driven by ldp_0. Interstellar takes it for its disc CPU and uses the
 // built-in player instead.
@@ -2206,10 +2269,25 @@ assign FB_STRIDE = 14'd640;
 // DDR3 ram1 (DDRAM_*) is 100% exclusively owned by mem_shim_burst for
 // mpeg2video reference & display framebuffers (zero read-arbitration contention).
 // DDR3 ram2 (DDRAM2_*) is dedicated to rv32_subsys (Hazard3 RV32IMC + D-cache).
+`ifdef CHD_VIDEO
+assign DDRAM_CLK = clk_dec_81;
+`else
 assign DDRAM_CLK = clk_mem_90;
+`endif
 
-wire signed [15:0] pcm_l;
-wire signed [15:0] pcm_r;
+wire signed [15:0] rv_pcm_l, rv_pcm_r;
+wire signed [15:0] rv_sfx_l, rv_sfx_r;
+wire signed [15:0] chd_aud_l, chd_aud_r;
+wire               chd_pal_mode;
+`ifdef CHD_VIDEO
+wire signed [16:0] chd_mix_l = chd_aud_l + rv_sfx_l;
+wire signed [16:0] chd_mix_r = chd_aud_r + rv_sfx_r;
+wire signed [15:0] pcm_l = (chd_mix_l > 17'sd32767) ? 16'sd32767 : (chd_mix_l < -17'sd32768) ? -16'sd32768 : chd_mix_l[15:0];
+wire signed [15:0] pcm_r = (chd_mix_r > 17'sd32767) ? 16'sd32767 : (chd_mix_r < -17'sd32768) ? -16'sd32768 : chd_mix_r[15:0];
+`else
+wire signed [15:0] pcm_l = rv_pcm_l;
+wire signed [15:0] pcm_r = rv_pcm_r;
+`endif
 // Astron Belt's sound board fades the disc's sound; every other game passes it unchanged.
 reg  signed [24:0] pcm_l_m, pcm_r_m;
 always @(posedge CLK_CORE) begin
@@ -2234,7 +2312,11 @@ assign fb_aud_primed = 1'b1;
 wire mpeg_rst_n = locked & mpeg_pll_locked & ~(RESET | status[0] | buttons[1]);
 
 reg [1:0] mem_rst_sync;
+`ifdef CHD_VIDEO
+always @(posedge clk_dec_81 or negedge mpeg_rst_n) begin
+`else
 always @(posedge clk_mem_90 or negedge mpeg_rst_n) begin
+`endif
     if (!mpeg_rst_n) mem_rst_sync <= 2'b00;
     else             mem_rst_sync <= {mem_rst_sync[0], 1'b1};
 end
@@ -2425,8 +2507,10 @@ rv32_subsys #(
     .disc_2997                (rv_disc_2997),
     .disc_leader              (rv_disc_leader),
     .aud_primed               (rv_aud_primed),
-    .pcm_l                    (pcm_l),
-    .pcm_r                    (pcm_r),
+    .pcm_l                    (rv_pcm_l),
+    .pcm_r                    (rv_pcm_r),
+    .sfx_pcm_l                (rv_sfx_l),
+    .sfx_pcm_r                (rv_sfx_r),
     .dbg_scratch              (),
 
     .rv_ioctl_download        (rv_ioctl_download),
@@ -2442,6 +2526,96 @@ rv32_subsys #(
 );
 
 // ---- Hardware SD -> ES-FIFO DMA Streamer (CLK_CORE 80 MHz) -> vidfeed_cdc -> mpeg2video ----
+`ifdef CHD_VIDEO
+wire [7:0]  mpeg_r, mpeg_g, mpeg_b;
+wire        mpeg_pixel_en;
+wire        mpeg_hsync, mpeg_vsync;
+wire [11:0] mpeg_h_pos_al, mpeg_v_pos_al;
+wire        mpeg_hb_al, mpeg_vb_al;
+wire        mpeg_video_live;
+wire [13:0] mpeg_hsz_dec;
+wire [13:0] mpeg_vsz_dec;
+wire        mpeg_busy = 1'b0;
+
+assign dma_sd_lba               = 32'd0;
+assign dma_sd_blk_cnt           = 6'd0;
+assign dma_sd_rd                = 1'b0;
+assign strm_busy                = 1'b0;
+assign strm_eof                 = 1'b0;
+assign mpeg_disp_quiesced_dec   = 1'b1;
+assign mpeg_preroll_done_dec    = 1'b1;
+assign mpeg_preroll_active_dec  = 1'b0;
+assign mpeg_dbg_preroll_cnt_dec = 16'd0;
+assign mpeg_dbg_seek_dec        = 32'd0;
+
+chd_video_top #(.LEADIN(17'd900)) u_chd_video (
+    .clk_core       (CLK_CORE),
+    .clk_mem        (clk_dec_81),
+    .dot_clk        (clk_vid_27),
+    .reset_core     (reset),
+    .rst_mem_n      (mem_rst_n),
+    .rst_dot_n      (dot_rst_n),
+
+    .ldv_track      (ldp_0_ldv_track),
+    .ldv_fieldnum   (ldp_0_ldv_fnum),
+    .ldv_fetch      (ldp_0_ldv_fetch),
+    .ldv_use_fw     (ldp_0_ldv_use_fw),
+    .ldv_sub_fld    (ldp_0_ldv_sub_fld),
+    .game_mod       (game_mod),
+    .ldp_playing    (ldp_0_playing),
+    .ldv_squelch    ({ldp_0_chd_vsq, ldp_0_squelch[1:0]}),
+    .ldp_aud_en     (ldp_0_aud_en),
+    .pause_cpu      (pause_cpu),
+    .seek_pulse     (fb_seek_edge),
+    .vid_timing     (vt_dot),
+    .disp_shrink    (shrink_dot),
+
+    .avld_en        (chd_avld_en),
+    .avld_valid     (chd_avld_valid),
+    .avld_line1718  (chd_avld_l1718),
+    .avld_pic_bin   (chd_avld_pic),
+    .chd_vsync_tick (chd_vsync_tick),
+    .chd_pal_mode   (chd_pal_mode),
+    .chd_seek_ready (chd_seek_ready),
+
+    .aud_l          (chd_aud_l),
+    .aud_r          (chd_aud_r),
+
+    .vid_r          (mpeg_r),
+    .vid_g          (mpeg_g),
+    .vid_b          (mpeg_b),
+    .vid_pixel_en   (mpeg_pixel_en),
+    .vid_hsync      (mpeg_hsync),
+    .vid_vsync      (mpeg_vsync),
+    .vid_h_pos_al   (mpeg_h_pos_al),
+    .vid_v_pos_al   (mpeg_v_pos_al),
+    .vid_hb_al      (mpeg_hb_al),
+    .vid_vb_al      (mpeg_vb_al),
+    .vid_live       (mpeg_video_live),
+    .vid_hsz        (mpeg_hsz_dec),
+    .vid_vsz        (mpeg_vsz_dec),
+
+    .ddr3_addr          (DDRAM_ADDR),
+    .ddr3_burstcnt      (DDRAM_BURSTCNT),
+    .ddr3_read          (DDRAM_RD),
+    .ddr3_write         (DDRAM_WE),
+    .ddr3_writedata     (DDRAM_DIN),
+    .ddr3_byteenable    (DDRAM_BE),
+    .ddr3_readdata      (DDRAM_DOUT),
+    .ddr3_readdatavalid (DDRAM_DOUT_READY),
+    .ddr3_waitrequest   (DDRAM_BUSY)
+);
+`else
+assign chd_avld_en    = 1'b0;
+assign chd_avld_valid = 1'b0;
+assign chd_avld_l1718 = 24'd0;
+assign chd_avld_pic   = 17'd0;
+assign chd_seek_ready = 1'b1;
+assign chd_vsync_tick = 1'b0;
+assign chd_pal_mode   = 1'b0;
+assign chd_aud_l      = 16'sd0;
+assign chd_aud_r      = 16'sd0;
+
 wire [7:0] es_wr_data;
 wire       es_wr_valid;
 wire       es_wr_ready;
@@ -2766,11 +2940,16 @@ mem_shim_burst #(.ADDR_ERR(22'h0BFFFF), .NSETS(64)) u_mem_shim_burst (
     .debug_read_pend_cycles (),
     .debug_cache_missrate   ()
 );
+`endif
 
 // ---- Seek-hold controller (CLK_CORE) ----
 // Preserves authentic LaserDisc seek pause & OSD Seek Delay / Seek Behaviour;
 // driven by RV32IMC preroll_done (M3) && aud_primed (M4).
+`ifdef CHD_VIDEO
+wire        video_ready_w = chd_seek_ready;
+`else
 wire        video_ready_w = rv_video_ready;
+`endif
 localparam [27:0] SEEK_TMO      = CORE_CLK_HZ;
 localparam [27:0] SEEK_DLY_STEP = (CORE_CLK_HZ / 32'd5) * 32'd2;
 wire  [2:0] seek_dly_sel = status[3:1];
@@ -2807,6 +2986,12 @@ wire        fb_dly_done     = (fb_dly_cnt >= seek_dly_eff);
 wire [27:0] fb_seek_tmo     = SEEK_TMO + seek_dly_eff;
 wire        fb_seek_release = (fb_buffered && fb_dly_done) || (fb_seek_tmr >= fb_seek_tmo);
 
+`ifdef CHD_VIDEO
+// Black while the disc searches, as the players did (Picture in Search, default).  Singe games hold the picture.
+// With the LD-V1000 firmware the firmware itself switches the picture (chd_vsq).
+wire        seek_auth    = ~status[28] & ~brd[BRD_SINGE];
+wire        seek_black_w = seek_auth & ~ldp_0_ldv_fw & fb_seek_hold & (seek_pause | (ldp_0_i.player_sel != 4'd0));
+`else
 // Players without their own program here (PR-7820, PR-8210, Sony, built-in LD-V1000): black while the new picture is fetched.
 // The built-in LD-V1000 also jumps a few pictures on while playing (SKIP); those stay visible, hence seek_pause.
 // Singe games hold their picture.
@@ -2817,6 +3002,7 @@ reg         ldv_vsq_q = 1'b0;   // the player's video squelch, one clock late fo
 // what an earlier game left in memory: keep it black.  Thayer's Quest starts its film without a search.
 reg         no_pic = 1'b1, vrdy_q = 1'b1;
 wire        no_pic_black = no_pic & ~brd[BRD_SINGE] & ~is_thayers;
+`endif
 reg         rr_vblank_q;
 wire        fb_vbl_rise = rr_vblank & ~rr_vblank_q;
 
@@ -2827,18 +3013,24 @@ always @(posedge CLK_CORE) begin
         fb_seek_q    <= 1'b0;
         fb_seek_hold <= 1'b0;
         seek_black   <= 1'b1;
+`ifndef CHD_VIDEO
         no_pic       <= 1'b1;
         vrdy_q       <= 1'b1;
+`endif
         fb_dly_cnt   <= 28'd0;
         fb_seek_tmr  <= 28'd0;
     end else begin
         fb_seek_q <= fb_seek_pulse;
+`ifdef CHD_VIDEO
+        if (fb_vbl_rise) seek_black <= seek_black_w | (seek_black & seek_auth & (fb_seek_hold | ldp_0_searching));
+`else
         ldv_vsq_q <= ldp_0_squelch[2];
         // The LD-V1000 turns its picture off for a search and on again when it has landed.  Honour that as the CHD core does:
         // black from the player's squelch until it is lifted and the target picture is on screen (fb_seek_hold released).
         if (fb_vbl_rise) seek_black <= no_pic_black | (seek_auth & (seek_black_w | ldv_vsq_q | (seek_black & (fb_seek_hold | ldp_0_searching))));
         vrdy_q    <= video_ready_w;
         if (video_ready_w & ~vrdy_q) no_pic <= 1'b0;
+`endif
         if (fb_seek_hold) begin
             if (fb_seek_tmr < fb_seek_tmo)   fb_seek_tmr  <= fb_seek_tmr + 28'd1;
             if (fb_buffered && !fb_dly_done) fb_dly_cnt   <= fb_dly_cnt + 28'd1;
@@ -2894,7 +3086,7 @@ always @(posedge clk_vid_27) begin
     led_dot_s1  <= led_digits_flat; led_dot  <= led_dot_s1;
     sl_dot_s1   <= status[16:15];   sl_dot   <= sl_dot_s1;
     ps_dot_s1   <= status[45:43];   ps_dot   <= ps_dot_s1;
-    trm_dot_s1  <= (brd[BRD_DL] & ~is_thayers) ? status[60:59] : 2'd0;
+    trm_dot_s1  <= (brd[BRD_DL] & ~is_thayers) ? trainer_sel : 2'd0;
     trm_dot     <= trm_dot_s1;
     tra_dot_s1  <= trainer_act_dl;  tra_dot  <= tra_dot_s1;
     trp_dot_s1  <= trainer_pre_dl;  trp_dot  <= trp_dot_s1;

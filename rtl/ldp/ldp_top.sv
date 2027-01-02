@@ -27,7 +27,8 @@ module ldp_top
     parameter [15:0] LDV_MOTOR_STOP_MS = 16'd0,  // ldv1000_fw MOTOR_STOP_MS (0 = MAME)
     parameter  [0:0] LDV_VSYNC_GATE = 1'b0,      // ldv1000_fw VSYNC_GATE (0 = MAME)
     parameter  [0:0] LDV_LIVE_CMD = 1'b0,        // ldv1000_fw LIVE_CMD (0 = MAME)
-    parameter  [9:0] LDV_SEEK_FAST = 10'd133     // ldv1000_fw SEEK_FAST (133 = MAME)
+    parameter  [9:0] LDV_SEEK_FAST = 10'd133,    // ldv1000_fw SEEK_FAST (133 = MAME)
+    parameter [16:0] LDV_MAXTRACK = 17'd56100    // ldv1000_fw MAXTRACK (60000 for DL Enhanced CHD)
 )
 (
     input             clk,
@@ -96,6 +97,7 @@ module ldp_top
     input      [15:0] ldv_spin_ms,     // firmware player: spin-up time of the disc in ms, 0 = none (Thayer's Quest)
     input             ldv_f2_mode,     // built-in player: F2 mode as the firmware has it (Badlands)
     output            searching,       // a player without its own program is searching (the whole search time)
+    input             fast_search,     // OSD hack: short search for these players
     output            ldv_fw,
     output      [2:0] ldv_squelch,     // firmware player's {video, audio[1:0]} squelch (trace only, not applied yet)
     output reg  [31:0] dbg_op,         // trace: {count[7:0], 3'b0, op[3:0], arg[16:0]} of the last transport action
@@ -107,7 +109,21 @@ module ldp_top
     input             ioctl_wr,
     output chip_pool_pkg::z80_i_t z80_i,
     input  chip_pool_pkg::z80_o_t z80_o,
-    output            z80_rst_n
+    output            z80_rst_n,
+
+    // ---- Optional CHD AVLD VBI override + VSYNC genlock + universal CHD head/frame taps ----
+    input             avld_en,
+    input             avld_valid,
+    input      [23:0] avld_line1718,
+    input      [16:0] avld_pic_bin,
+    input             ext_field_tick,
+    input             chd_pal_mode,
+    output     [16:0] ldv_track_o,
+    output            ldv_fieldnum_o,
+    output            ldv_fetch_o,
+    output            ldv_use_fw_o,
+    output      [1:0] ldv_sub_fld_o,
+    output            chd_vsq_o
 );
     // The board's command, one clock later: from its latch through the player into the transport was too long a path.
     reg        cmd_stb_q;
@@ -181,6 +197,7 @@ module ldp_top
         .clk(clk), .reset_n(reset_n),
         .cmd_action(cmd_action_q), .cmd_op(cmd_op_q), .cmd_arg(cmd_arg_q),
         .mode(mode), .curr_frame(curr_frame),
+        .fast_search(fast_search),
         .search_busy(search_busy), .search_done(search_done), .autostop_done(autostop_done),
         .field_phase(field_phase), .frame_tick(frame_tick), .film_tick(film_tick),
         .pause(pause), .disc_hold(disc_hold), .post_seek_frames(post_seek_frames), .stop_tail_frames(stop_tail_frames), .clip_end_frame(clip_end_frame),
@@ -236,9 +253,11 @@ module ldp_top
     end
 
     // frozen through the seek hold, like the transport (its head would run ahead otherwise)
+    wire [16:0] fw_track_w;
+    wire        fw_fieldnum_w, fw_fetch_w;
     ldv1000_fw #(.CLK_HZ(CLK_HZ), .ROM_INDEX(LDV_ROM_INDEX), .ROM_BASE(25'h0), .FILM_PHASE(LDV_FILM_PHASE),
                  .MOTOR_STOP_MS(LDV_MOTOR_STOP_MS), .VSYNC_GATE(LDV_VSYNC_GATE), .LIVE_CMD(LDV_LIVE_CMD),
-                 .SEEK_FAST(LDV_SEEK_FAST)) u_ldv1000_fw (
+                 .SEEK_FAST(LDV_SEEK_FAST), .MAXTRACK(LDV_MAXTRACK)) u_ldv1000_fw (
         .clk(clk), .reset_n(reset_n), .pause(pause | disc_hold), .sel(sel_ldv1000 & fw_req),
         .cmd_stb(cmd_stb_q), .cmd_byte(cmd_byte_q),
         .cmd_action(act_fw), .cmd_op(op_fw), .cmd_arg(arg_fw),
@@ -246,15 +265,82 @@ module ldp_top
         .status_rd(status_rd), .curr_frame(curr_frame),
         .status(status_fw), .status_strobe(sstrobe_fw), .command_strobe(cstrobe_fw),
         .dbg_digits(digits_fw),
-        .t_mode(mode), .field_tick(fw_field_tick), .disc_last_frame(17'd0), .film(~disc_2997), .spin_ms(ldv_spin_ms),
+        .t_mode(mode), .field_tick(avld_en ? ext_field_tick : fw_field_tick), .disc_last_frame(17'd0), .film(~disc_2997), .spin_ms(ldv_spin_ms),
         .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
         .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr), .cmd_oe(cmd_oe), .f2_ack_en(ldv_f2_ack),
         .z80_i(z80_i), .z80_o(z80_o), .z80_rst_n(z80_rst_n), .fw_ready(fw_ready),
         .video_squelch(vsq_fw), .audio_squelch(asq_fw),
-        .dbg_track(), .dbg_ctl_rd(), .dbg_ctl_val(), .dbg_disp_we(), .dbg_disp_sel(), .dbg_disp_dat(),
-        .dbg_fieldnum(), .dbg_class(), .dbg_irq(), .dbg_ppi0_pa(), .dbg_ppi0_pc(), .dbg_ppi1_pb(),
-        .dbg_ppi1_pc(), .dbg_counter(), .dbg_fetch()
+        .dbg_track(fw_track_w), .dbg_ctl_rd(), .dbg_ctl_val(), .dbg_disp_we(), .dbg_disp_sel(), .dbg_disp_dat(),
+        .dbg_fieldnum(fw_fieldnum_w), .dbg_class(), .dbg_irq(), .dbg_ppi0_pa(), .dbg_ppi0_pc(), .dbg_ppi1_pb(),
+        .dbg_ppi1_pc(), .dbg_counter(), .dbg_fetch(fw_fetch_w),
+        .avld_en(avld_en), .avld_valid(avld_valid), .avld_line1718(avld_line1718), .avld_pic_bin(avld_pic_bin)
     );
+
+    // Universal CHD player bridge for non-LD-V1000-firmware games (LD-V1000 HLE, PR-8210, LDP-1450, PR-7820, Singe):
+    //   - On search_cmd_o: immediately emit a fetch for seek_target_o so chd_video_top updates
+    //     mbx_tx within microseconds (zero waiting for the next 16.7 ms VSync!) and arms seek-hold.
+    //   - While disc_hold is active: pause ext_field_tick fetches so chd_video_top's 1 ms poll
+    //     waits cleanly for the exact landing slot without advancing sub_fld.
+    //   - NTSC (chd_pal_mode=0): samples curr_frame on 59.94 Hz ext_field_tick + sub-field offset (0/1/2).
+    //   - PAL  (chd_pal_mode=1): snaps to PIC2FLD on seek/jump (sub=3), advances +1 field/tick at exact 50 Hz (sub=1), holds pair when still (sub=0).
+    reg        tr_fnum, tr_fetch_q, tr_pal_snapped;
+    reg [16:0] tr_prev_frame, tr_frame_q;
+    reg  [1:0] tr_sub_fld;
+    wire [16:0] tr_delta = curr_frame - tr_prev_frame;
+    always @(posedge clk) begin
+        tr_fetch_q <= 1'b0;
+        if (!reset_n) begin
+            tr_fnum        <= 1'b0;
+            tr_prev_frame  <= 17'd0;
+            tr_frame_q     <= 17'd1;
+            tr_sub_fld     <= 2'd0;
+            tr_pal_snapped <= 1'b0;
+        end else begin
+            if (!chd_pal_mode)
+                tr_pal_snapped <= 1'b0;
+            if (search_cmd_o && !use_fw) begin
+                tr_fnum        <= 1'b0;
+                tr_frame_q     <= seek_target_o;
+                tr_prev_frame  <= seek_target_o;
+                tr_sub_fld     <= chd_pal_mode ? 2'd3 : 2'd0;
+                tr_pal_snapped <= chd_pal_mode;
+                tr_fetch_q     <= 1'b1;
+            end else if (ext_field_tick && !disc_hold) begin
+                tr_fnum    <= ~tr_fnum;
+                tr_frame_q <= curr_frame;
+                tr_fetch_q <= 1'b1;
+                if (chd_pal_mode) begin
+                    tr_prev_frame <= curr_frame;
+                    if (!tr_pal_snapped || (curr_frame < tr_prev_frame) || (tr_delta > 17'd2) ||
+                        (!disc_moving && curr_frame != tr_prev_frame)) begin
+                        tr_sub_fld     <= 2'd3; // snap via PIC2FLD
+                        tr_pal_snapped <= 1'b1;
+                    end else if (disc_moving) begin
+                        tr_sub_fld     <= 2'd1; // exact 50.00 Hz +1 field advance
+                    end else begin
+                        tr_sub_fld     <= 2'd0; // hold still pair
+                    end
+                end else if (!disc_moving) begin
+                    tr_prev_frame <= curr_frame;
+                    tr_sub_fld    <= {1'b0, ~tr_fnum};
+                end else if (curr_frame != tr_prev_frame) begin
+                    tr_prev_frame <= curr_frame;
+                    tr_sub_fld    <= 2'd0;
+                end else if (tr_sub_fld < 2'd2) begin
+                    tr_sub_fld    <= tr_sub_fld + 2'd1;
+                end
+            end
+        end
+    end
+
+    assign ldv_use_fw_o   = use_fw;
+    assign ldv_track_o    = use_fw ? fw_track_w    : tr_frame_q;
+    assign ldv_fieldnum_o = use_fw ? fw_fieldnum_w : tr_fnum;
+    assign ldv_fetch_o    = use_fw ? fw_fetch_w    : tr_fetch_q;
+    assign ldv_sub_fld_o  = use_fw ? {1'b0, fw_fieldnum_w} : tr_sub_fld;
+    // In LD-V1000 firmware mode, honor authentic hardware video squelch (vsq_fw).
+    // In HLE / non-firmware mode, never blank to black during seeks (hold-frame instant cut!).
+    assign chd_vsq_o      = use_fw ? vsq_fw : 1'b0;
 
     // ---- PR-7820 ----
     wire [7:0]  status_pr78;
