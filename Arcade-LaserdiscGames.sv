@@ -25,8 +25,11 @@ module emu
 );
 
 assign ADC_BUS  = 'Z;
-assign USER_OUT = '1;
-assign {UART_RTS, UART_TXD, UART_DTR} = 0;
+// External scoreboard (rtl/scoreboard_tx.sv): SNAC pin 1 and the MiSTer's serial port carry the same line.
+wire sb_on, sb_tx;
+assign USER_OUT = {5'b11111, sb_on ? sb_tx : 1'b1, 1'b1};
+assign {UART_RTS, UART_DTR} = 0;
+assign UART_TXD = sb_on & sb_tx;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 // DIAG-REVERT-2026-10-15: original below -- SDRAM now carries DL2's RAM (dl2_sdram)
 // assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
@@ -233,12 +236,9 @@ localparam CONF_STR = {
 	"LaserdiscGames;;",
 	"SC0,TAR,Load Game (.tar);",
 	"H1O9,Disc Side,Side 1,Side 2;",
-	"H2O[40:39],Steering,Normal,Soft,Softer;",
-	"H3O[41],Up/Down,Normal,Swapped;",
 	"H4O[42],Autosave Scores,On,Off;",
-	"H6O[60:59],Training (Arrows),Off,On,Active Only;",
-	"H7O[61],Skip Name Entry,Off,On;",
 	"-;",
+	"DIP;",   // what the arcade operator could set: the board's own switches
 	"P1,Video;",
 	"P1O[58:57],Video Timing,Auto,HDMI 480p,CRT 480i,CRT 240p;",
 	"H5P1O[49:46],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
@@ -248,25 +248,29 @@ localparam CONF_STR = {
 	"P1OA,Composite Effects,Off,On;",
 	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OK,LED Bar,On,Off;",
+	"H6P1OV,External Scoreboard,Off,On;",   // operator hardware, docs/external_scoreboard.md
 	"P1OB,Flip Screen,Off,On;",
 	"P1OFH,Scanlines,None,25%,50%,75%;",
-	"P2,Pause Options;",
+	"P2,Sound and Pause;",
+	"P2OIJ,Beep Volume,Normal,Loud,Max,Off;",
+	"P2ONO,Beep Speaker,Stereo,Left,Right;",
 	"P2OP,Pause when OSD is open,On,Off;",
 	"P2OQ,Dim video after 10s,On,Off;",
-	"P3,Behaviour Options;",
-	"P3OIJ,Beep Volume,Normal,Loud,Max,Off;",
-	"P3ONO,Beep Speaker,Stereo,Left,Right;",
-	"P3O4,Seek Behaviour,Hold Frame,Black;",
-	"P3O13,Seek Delay,0,1,2,3,4,5;",
-	"P3O8,Hold Frame Seek,Off,On;",
-	"P3O57,Segment Tail,MRA Default,0,1,2,3,4,5;",
+	// Everything that changes how game or player behave and that no cabinet had.  Defaults and their reasons: docs/menu_defaults.md
+	"P3,Hacks (not original);",
+	"P3OS,Picture in Search,Black,Hold Last;",
 	"P3OR,LD-V1000 Player,Firmware,HLE;",
+	"P3O13,Seek Delay,0,1,2,3,4,5;",
+	"P3O57,Scene Run-On,Launcher,0,1,2,3,4,5;",
+	"H6P3O[60:59],Training (Arrows),Off,On,Active Only;",
+	"H6P3OT,Quick Start,Off,On;",
+	"H7P3O[61],Skip Name Entry,Off,On;",
+	"H2P3O[40:39],Steering,Normal,Soft,Softer;",
+	"H3P3O[41],Up/Down,Normal,Swapped;",
 	// DIAG-REVERT-2026-10-15: new page, delete on revert. DPS step = 800 MHz VCO / 8 = 156 ps, 5 steps per entry.
 	"P4,SDRAM Options;",
 	"P4O[38:36],SDRAM Read Latch,Auto,Normal,Early,Late,Later;",
 	"P4O[35:32],SDRAM Clk Phase,Auto,0.0ns,0.8ns,1.6ns,2.3ns,3.1ns,3.9ns,4.7ns,5.5ns,6.3ns,7.0ns,7.8ns,8.6ns,9.4ns,10.2ns,10.9ns;",
-	"-;",
-	"DIP;",
 	"-;",
 	"R0,Reset;",
 	"J1,Button1,Button2,Button3,Button4,Coin,Start 1P,Start 2P,Pause;",
@@ -781,8 +785,7 @@ reg         fb_seek_hold;
 reg         seek_was_play;
 reg         seek_is_seg;
 reg         seek_black;
-wire        seek_pause   = seek_is_seg | status[8];
-wire        seek_black_w = status[4] & fb_seek_hold & seek_pause;
+wire        seek_pause   = seek_is_seg;
 
 // CLK_CORE virtual scanline coordinates driven by ovl_line_cdc
 wire [15:0] ovl_sx;
@@ -1151,6 +1154,7 @@ chip_pool_pkg::z80_i_t z80_1_i;
 chip_pool_pkg::z80_o_t z80_1_o;
 wire                   z80_1_rst_n;
 wire                   ldp_0_ldv_fw;
+wire                   ldp_0_searching;
 wire             [2:0] ldp_0_squelch;    // LD-V1000 firmware {video, audio[1:0]} squelch, to the RV32 trace
 wire            [31:0] ldp_0_dbg_op, ldp_0_dbg_host;   // transport action / game command byte taps, to the RV32 trace
 
@@ -1174,7 +1178,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
-    .ldv_fw_en(~status[27] & ~ldv_hle_mra & ~brd[BRD_IST]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_spin_ms(is_thayers ? 16'd6500 : 16'd0), .ldv_f2_mode(brd[BRD_BL]), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
+    .ldv_fw_en(~status[27] & ~ldv_hle_mra & ~brd[BRD_IST]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_spin_ms(is_thayers ? 16'd6500 : 16'd0), .ldv_f2_mode(brd[BRD_BL]), .searching(ldp_0_searching), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
     .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
@@ -1289,6 +1293,7 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 	// dsw[7:0] = DSW1 (AY port A), dsw[15:8] = DSW2 (AY port B)
 	.dsw(dsw),
 	.is_thayers(is_thayers),
+	.quick_start(status[29]),
 	.tq_skip_name(status[61]),
 	.is_spaceace(is_spaceace),
 	.ld_player(ld_player_r),
@@ -2151,6 +2156,13 @@ wire [19:0] dbg_seek_digits_dl;
 assign led_digits_flat   = brd[BRD_DL] ? led_digits_dl : 64'd0;
 assign skill_level       = brd[BRD_DL] ? skill_dl      : 2'd0;
 
+assign sb_on = status[31] & brd[BRD_DL] & ~is_thayers;
+scoreboard_tx #(.CLK_HZ(CORE_CLK_HZ)) scoreboard_inst
+(
+    .clk(CLK_CORE), .enable(sb_on), .ace(is_spaceace),
+    .digits(led_digits_flat), .skill(skill_level), .tx(sb_tx)
+);
+
 // MiSTer NVRAM index 4 is per-launcher: every board answers with its own file.
 wire [7:0] nv_ioctl_din;
 wire       nv_upload_req;
@@ -2792,7 +2804,16 @@ wire        fb_dly_done     = (fb_dly_cnt >= seek_dly_eff);
 wire [27:0] fb_seek_tmo     = SEEK_TMO + seek_dly_eff;
 wire        fb_seek_release = (fb_buffered && fb_dly_done) || (fb_seek_tmr >= fb_seek_tmo);
 
+// Players without their own program here (PR-7820, PR-8210, Sony, built-in LD-V1000): black while the new picture is fetched.
+// The built-in LD-V1000 also jumps a few pictures on while playing (SKIP); those stay visible, hence seek_pause.
+// Singe games hold their picture.
+wire        seek_auth    = ~status[28] & ~brd[BRD_SINGE];
+wire        seek_black_w = ~ldp_0_ldv_fw & fb_seek_hold & (seek_pause | (ldp_0_i.player_sel != 4'd0));
 reg         ldv_vsq_q = 1'b0;   // the player's video squelch, one clock late for timing
+// Nothing streams before the first search, or the first PLAY on the Dragon's Lair board (fw/main.c g_no_picture), so until then the decoder can only show
+// what an earlier game left in memory: keep it black.  Thayer's Quest starts its film without a search.
+reg         no_pic = 1'b1, vrdy_q = 1'b1;
+wire        no_pic_black = no_pic & ~brd[BRD_SINGE] & ~is_thayers;
 reg         rr_vblank_q;
 wire        fb_vbl_rise = rr_vblank & ~rr_vblank_q;
 
@@ -2802,16 +2823,19 @@ always @(posedge CLK_CORE) begin
         rr_vblank_q  <= 1'b0;
         fb_seek_q    <= 1'b0;
         fb_seek_hold <= 1'b0;
-        seek_black   <= 1'b0;
+        seek_black   <= 1'b1;
+        no_pic       <= 1'b1;
+        vrdy_q       <= 1'b1;
         fb_dly_cnt   <= 28'd0;
         fb_seek_tmr  <= 28'd0;
     end else begin
         fb_seek_q <= fb_seek_pulse;
-        ldv_vsq_q <= ldp_0_squelch[2] & brd[BRD_DL] & ~is_thayers;
+        ldv_vsq_q <= ldp_0_squelch[2];
         // The LD-V1000 turns its picture off for a search and on again when it has landed.  Honour that as the CHD core does:
         // black from the player's squelch until it is lifted and the target picture is on screen (fb_seek_hold released).
-        // Dragon's Lair and Space Ace only: the other games were tuned, and accepted by the user, with the picture held.
-        if (fb_vbl_rise) seek_black <= seek_black_w | ldv_vsq_q | (seek_black & fb_seek_hold & brd[BRD_DL]);
+        if (fb_vbl_rise) seek_black <= no_pic_black | (seek_auth & (seek_black_w | ldv_vsq_q | (seek_black & (fb_seek_hold | ldp_0_searching))));
+        vrdy_q    <= video_ready_w;
+        if (video_ready_w & ~vrdy_q) no_pic <= 1'b0;
         if (fb_seek_hold) begin
             if (fb_seek_tmr < fb_seek_tmo)   fb_seek_tmr  <= fb_seek_tmr + 28'd1;
             if (fb_buffered && !fb_dly_done) fb_dly_cnt   <= fb_dly_cnt + 28'd1;

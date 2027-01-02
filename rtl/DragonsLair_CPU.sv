@@ -64,6 +64,7 @@ module DragonsLair_CPU
 
     // Board select: 0 = Dragon's Lair / Space Ace (dlus_map), 1 = Thayer's Quest (RDI)
     input         is_thayers,
+    input         quick_start,     // OSD: short start-up waits (Dragon's Lair, Space Ace)
     input         tq_skip_name,    // OSD: start Thayer's without the name entry
     input         is_spaceace,
     // MRA LD player override (index 1, byte 2): 0 = DIP decides, 1 = LD-V1000, 2 = PR-7820
@@ -318,12 +319,19 @@ end
 // Dragon's Lair / Space Ace / Thayer's Quest: 40K at CPU 0000-9FFF.
 // Read side still gated by cs_rom in the data mux above.
 assign rom_addr = cpu_A[15:0];
+wire [7:0] rom_qs;
+dl_quick_start dl_quick_start
+(
+    .clk(clk_sys), .dl_wr(ioctl_wr & rom_cs_i), .dl_addr(ioctl_addr), .dl_data(ioctl_data),
+    .option(quick_start), .enable(~is_thayers), .addr(cpu_A),
+    .m1_fetch(~n_m1 & ~n_mreq & ~n_rd), .rom_q(rom_data), .q(rom_qs)
+);
 tq_name_skip tq_name_skip
 (
     .clk(clk_sys), .reset_n(reset),
     .option(tq_skip_name), .is_thayers(is_thayers),
     .addr(cpu_A), .m1_fetch(~n_m1 & ~n_mreq & ~n_rd),
-    .rom_q(rom_data), .q(rom_D)
+    .rom_q(rom_qs), .q(rom_D)
 );
 
 //---------------------------------------------------------- Work RAM ----------------------------------------------------------//

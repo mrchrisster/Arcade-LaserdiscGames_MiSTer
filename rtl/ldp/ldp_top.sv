@@ -95,6 +95,7 @@ module ldp_top
     input             ldv_f2_ack,      // firmware player: answer F2 outside the firmware (Astron Belt)
     input      [15:0] ldv_spin_ms,     // firmware player: spin-up time of the disc in ms, 0 = none (Thayer's Quest)
     input             ldv_f2_mode,     // built-in player: F2 mode as the firmware has it (Badlands)
+    output            searching,       // a player without its own program is searching (the whole search time)
     output            ldv_fw,
     output      [2:0] ldv_squelch,     // firmware player's {video, audio[1:0]} squelch (trace only, not applied yet)
     output reg  [31:0] dbg_op,         // trace: {count[7:0], 3'b0, op[3:0], arg[16:0]} of the last transport action
@@ -127,6 +128,7 @@ module ldp_top
     // ---- shared mechanism ----
     wire [2:0]  mode;
     wire        search_busy, search_done, autostop_done;
+    assign      searching = search_busy & ~ldv_fw;
     wire [21:0] field_phase;
     wire        frame_tick, film_tick;
 

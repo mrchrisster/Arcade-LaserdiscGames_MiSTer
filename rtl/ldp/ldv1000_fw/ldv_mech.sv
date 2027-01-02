@@ -179,6 +179,7 @@ module ldv_mech
     reg        follow_pending;
     reg  [1:0] mj_settle;
     reg [31:0] mj_cnt;
+    reg        mj_last;            // mj_cnt == MJ_CLKS - 1, worked out one clock ahead (timing: it decides track)
     reg  [5:0] mj_spiral;          // tracks jumped since the last gained revolution
     reg        mj_f0_pend;         // multi-jump started on field 0 (no adv_now on next fetch): +1 on first gain
     reg [31:0] scan_acc;
@@ -213,7 +214,7 @@ module ldv_mech
     always @(*) begin
         fetch_now = run && fpos_run && (fpos == FETCH_AT);
         adv_now   = fetch_now && fieldnum;
-        mj_step   = run && mj_active && (mj_cnt == MJ_CLKS - 32'd1);
+        mj_step   = run && mj_active && mj_last;
         mj_gain   = mj_step && (MJ_SPIRAL != 6'd0) && (mj_spiral == MJ_SPIRAL - 6'd1);
         scan_step = run && scanning && (scan_acc + {22'd0, scan_spd} >= FIELD_CLKS);
         delta = 4'sd0;
@@ -239,7 +240,7 @@ module ldv_mech
             track <= 17'd1; fieldnum <= 1'b0;
             fpos <= 32'd0; fpos_run <= 1'b0;
             vsync <= 1'b0; vbiready <= 1'b0;
-            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_spiral <= 6'd0; mj_f0_pend <= 1'b0; scan_acc <= 32'd0;
+            counter <= 8'd0; mj_active <= 1'b0; mj_cnt <= 32'd0; mj_last <= 1'b0; mj_spiral <= 6'd0; mj_f0_pend <= 1'b0; scan_acc <= 32'd0;
             pb1_q2 <= 1'b1; pc0_q <= 2'b11;
             trg_min <= 1'b0; trg_max <= 1'b0;
             code_kind <= 2'd2; vbi_valid <= 1'b0; vbi_kind <= 2'd0; vbi_dig <= 20'd0;
@@ -308,10 +309,11 @@ module ldv_mech
             // multi-jump
             if (preload) counter <= ppi0_pa;
             if (mj_start) begin
-                mj_active <= 1'b1; mj_cnt <= 32'd0; mj_spiral <= MJ_SETTLE;
+                mj_active <= 1'b1; mj_cnt <= 32'd0; mj_last <= 1'b0; mj_spiral <= MJ_SETTLE;
                 mj_f0_pend <= fpos_run && !fieldnum;
             end else if (mj_active) begin
-                if (mj_cnt == MJ_CLKS - 32'd1) begin
+                mj_last <= (mj_cnt == MJ_CLKS - 32'd2);
+                if (mj_last) begin
                     mj_cnt  <= 32'd0;
                     counter <= counter - 8'd1;
                     mj_spiral <= mj_gain ? 6'd0 : mj_spiral + 6'd1;

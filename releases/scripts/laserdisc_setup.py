@@ -631,6 +631,39 @@ def read_tar_framefile(path):
                 f.seek((size + 511) // 512 * 512, 1)
     return ff, entries, names
 
+INDEX_MIN = 64          # clips below this are found fast enough one by one
+
+def tar_add_index(path, dry_run=False):
+    """Add the list of all members at the end of a .tar with many clips, so the core does not have to look up
+    each one at every start (Dragon's Lair: 2.5 s). Read by load_member_table in fw/tar_vldp.c. -> True if added."""
+    total = os.path.getsize(path)
+    with open(path, "rb") as f:
+        f.seek(max(0, total - 1536))
+        foot = f.read(24)
+        if foot[:8] == b"LDTARIDX" and int.from_bytes(foot[16:20], "little") == total:
+            return False
+        rows, pos = [], 0
+        while True:
+            f.seek(pos)
+            h = f.read(512)
+            if len(h) < 512 or h == b"\0" * 512:
+                break
+            size = int(h[124:136].split(b"\0")[0].strip() or b"0", 8)
+            name = h[:100].split(b"\0")[0]
+            if h[156] in (0, 0x30) and os.path.basename(name) != b"tarindex.bin":
+                rows.append(name[:63].ljust(64, b"\0") + (pos + 512).to_bytes(4, "little") + size.to_bytes(4, "little"))
+            pos += 512 + (size + 511) // 512 * 512
+    table = b"".join(rows)
+    padded = table + b"\0" * ((-len(table)) % 512)
+    new_total = pos + 512 + len(padded) + 512 + 1024
+    if not INDEX_MIN <= len(rows) < MAX_MEMBERS or new_total > MAX_TAR:
+        return False
+    if not dry_run:
+        foot = b"LDTARIDX" + b"".join(v.to_bytes(4, "little") for v in
+                                      (len(rows), (pos + 512) // 512, new_total, sum(table) & 0xFFFFFFFF))
+        tar_append(path, "rom/tarindex.bin", padded + foot.ljust(512, b"\0"))
+    return True
+
 def tar_append(path, name, data):
     """Add one member to the end of an existing .tar (over its end-of-archive blocks)."""
     with open(path, "r+b") as f:
@@ -1028,7 +1061,7 @@ def make_mra(template, title, media_rel, setname, quick, mame_dirs, romless=Fals
                 qb = "off (ROM not the expected version)"
     if setname in LDV_HLE:
         txt = set_ldv_hle(txt)
-    line = '    <file type="s" index="0" delay="1" root="games" path="%s"/>\n' % media_rel.replace("&", "&amp;")
+    line = '    <file type="s" index="0" delay="0" root="games" path="%s"/>\n' % media_rel.replace("&", "&amp;")
     txt = txt.replace("</misterromdescription>", line + "</misterromdescription>")
     return txt, qb
 
@@ -1087,7 +1120,8 @@ def main():
     ap.add_argument("--delete-source", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="check and report only, write nothing")
     a = ap.parse_args()
-    quick = (env_yes("LD_QUICK_BOOT") or a.quick_boot or "LD_QUICK_BOOT" not in os.environ) and not a.no_quick_boot
+    # Off unless asked for: cores from 2027 have it in the OSD (Hacks > Quick Start) and ignore a patched program.
+    quick = (env_yes("LD_QUICK_BOOT") or a.quick_boot) and not a.no_quick_boot
     delete = env_yes("LD_DELETE_SOURCE") or a.delete_source
 
     sd = a.sd or ("/media/fat" if ON_MISTER else find_sd())
@@ -1541,6 +1575,12 @@ def _main_run2(a, found, templates, games_root, out_dir, mame_dirs, quick, delet
                 say("    added %s to %s" % (member, os.path.basename(r["tar"])))
             except OSError as e:
                 say("    FAILED to add %s: %s" % (member, e))
+        try:
+            if os.path.isfile(r["tar"]) and tar_add_index(r["tar"], a.dry_run):
+                say("    %s the list of clips to %s (the game starts faster)"
+                    % ("would add" if a.dry_run else "added", os.path.basename(r["tar"])))
+        except OSError as e:
+            say("    FAILED to add the list of clips: %s" % e)
         rel = media_path(r["tar"], games_root)
         if r["setname"] not in templates or (r["hyp"] and r["kind"] == "tar" and r["setname"] in generated):
             # packed earlier; its launcher is in _Laserdisc Games and there is no _Arcade .mra to rebuild it from

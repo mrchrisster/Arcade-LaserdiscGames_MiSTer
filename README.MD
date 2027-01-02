@@ -66,7 +66,7 @@ lair_HD/  ->  Dragon's Lair
     195 clips, 1.0 GB
     note: 1 clip(s) have no .ogg audio and play silent (normal for the title slates)
     packing lair_HD.tar ...
-    launcher: _Arcade/_Laserdisc Games/Dragon's Lair (1983).mra (quick boot on)
+    launcher: _Arcade/_Laserdisc Games/Dragon's Lair (1983).mra (quick boot off)
 ```
 
 - **Keeps your launcher names.** New launchers are named with the release year. If you rename one, or move it to a folder starting with `_` inside `_Laserdisc Games`, the script updates it there. Rename its `/config/nvram/<launcher name>.nvm` too, or the game starts with an empty high-score table.
@@ -74,7 +74,6 @@ lair_HD/  ->  Dragon's Lair
 - **Checks before it copies.** If a set will not play, for example a 1080p encode, it says so and why, instead of leaving you with a black screen.
 - **Packs each game** into one self-contained uncompressed `.tar` ([why](#why-a-tar)) containing the video, audio, index, ROMs, board config, and default DIP switches. Nothing is converted or re-encoded.
 - **Writes ROM-less launchers** into `/_Arcade/_Laserdisc Games/`, built from the official `.mra` files you installed — once packed, the `.tar` runs with no files needed in `/games/mame`. You can also launch `LaserdiscGames.rbf` directly and pick any self-contained `.tar` from the OSD (**Load Game (.tar)**) or switch games live without reloading the core.
-- **Speeds up Dragon's Lair and Space Ace** so the attract mode starts in about 5 seconds instead of about 30 ([quick boot](#quick-boot)).
 - **Leaves everything else alone.** Your ROMs, your Daphne folders and the core are never modified.
 
 ### Good to know
@@ -103,7 +102,7 @@ It is the same program as on the MiSTer, with the same options:
 |--------|--------------|
 | `--dry-run` | Check everything and report; write nothing. |
 | `--delete-source` | After a game is packed and verified, delete its folder (or `.zip`). Also settable as `DELETE_SOURCE=yes` at the top of the script. |
-| `--no-quick-boot` | Keep the original start-up wait. |
+| `--quick-boot` | Short start-up for cores before 2027. Newer cores have it in the OSD instead ([Quick Start](#quick-start)). |
 | `--games DIR` | Scan this folder instead of `games/LaserdiscGames` and `games/Laser`. |
 
 A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and gets a launcher too.
@@ -114,10 +113,10 @@ A `.tar` you made yourself can go straight into `/games/LaserdiscGames/` and get
 
 | Game | Year | Maker | Status |
 |------|------|-------|--------|
-| Dragon's Lair | 1983 | Cinematronics | tested on hardware, quick boot |
-| Space Ace | 1983 | Cinematronics | tested on hardware, quick boot |
+| Dragon's Lair | 1983 | Cinematronics | tested on hardware |
+| Space Ace | 1983 | Cinematronics | tested on hardware |
 | Dragon's Lair II: Time Warp | 1991 | Leland | tested on hardware |
-| Thayer's Quest | 1984 | RDI Video Systems | works; **needs a keyboard and sound**: the game speaks its prompts (press a key, type your name, answer Yes with F1) while the screen still shows "Insert additional quarters". To start without the name, set **Skip Name Entry** in the OSD to On: see [`docs/thayers_quest_name_skip.md`](docs/thayers_quest_name_skip.md) |
+| Thayer's Quest | 1984 | RDI Video Systems | works; **needs a keyboard and sound**: the game speaks its prompts (press a key, type your name, answer Yes with F1) while the screen still shows "Insert additional quarters". To start without the name, set **Hacks > Skip Name Entry** in the OSD to On: see [`docs/thayers_quest_name_skip.md`](docs/thayers_quest_name_skip.md) |
 | Cliff Hanger | 1983 | Stern | tested on hardware |
 | M.A.C.H. 3 | 1983 | Mylstar | original arcade program with its complete sound board (effects, music, speech); new; see [`docs/mach3_sound_board.md`](docs/mach3_sound_board.md) and [`docs/mach3_disc_error.md`](docs/mach3_disc_error.md) |
 | Astron Belt | 1983 | Sega | original arcade program with ship, shots and explosions, and its analog sound board rebuilt from the circuit diagram; new; see [`docs/astron_belt_sound_board.md`](docs/astron_belt_sound_board.md) and [`docs/astron_belt_sprites.md`](docs/astron_belt_sprites.md) |
@@ -158,11 +157,11 @@ The samples are Hypseus Singe's, by DirtBagXon, under the GPL-3 (see [`NOTICE.tx
 
 *Rebuilding it yourself:* if the ten `.wav` files (`gp_engine1.wav`, `gp_engine2.wav`, `gp_crash.wav`, `gp_count.wav`, `gp_signal.wav`, `gp_tires.wav`, `gp_roar.wav`, `dl_credit.wav`, `dl2_bad.wav`, `gr_alarm4.wav`) are in `games/LaserdiscGames/sound` or the GP World game folder, the script builds `gpwsound.bin` from them instead of using the bundled one.
 
-**Controls.** Steer with the D-pad or the left stick (the stick turns harder the further you push it; if it feels too twitchy, set **Steering** in the OSD to Soft or Softer, which widen the dead zone and save full lock for a stick pushed all the way; the D-pad is not affected). A is gas and B is brake, or use the right stick: up for gas, down for brake, both proportional. X shifts between LO and HI gear (shown at the bottom left).
+**Controls.** Steer with the D-pad or the left stick (the stick turns harder the further you push it; if it feels too twitchy, set **Hacks > Steering** in the OSD to Soft or Softer, which widen the dead zone and save full lock for a stick pushed all the way; the D-pad is not affected). A is gas and B is brake, or use the right stick: up for gas, down for brake, both proportional. X shifts between LO and HI gear (shown at the bottom left).
 
 ### Cobra Command
 
-The original program steers like an aircraft: pull down to go up. To make down go down, set **Up/Down** in the OSD to Swapped. It only affects Cobra Command.
+The original program steers like an aircraft: pull down to go up. To make down go down, set **Hacks > Up/Down** in the OSD to Swapped. It only affects Cobra Command.
 
 **Some targets can only be destroyed with a missile.** The first is the car on the cliff in mission 2: the gun would need 240 hits, and it shoots back in under a second. Put the sight inside the target box, then press Missile once. Missiles do not steer themselves, and only one can fly at a time, so firing too early usually costs the life.
 
@@ -371,11 +370,9 @@ The D-Pad or joystick moves. On a keyboard, Road Blaster uses the arrow keys, Ct
 
 ---
 
-## Quick boot
+## Quick start
 
-On the real machine, Dragon's Lair and Space Ace spend about 30 seconds starting up before the attract mode plays. The launchers the script writes shorten two waits in the game's own start-up code, so the attract starts after about **5 seconds**.
-
-The change is applied as the ROM loads. Your ROM files are never modified, and it is only applied when your ROM is the exact version the launcher expects. Use `--no-quick-boot` if you want the original behaviour.
+On the real machine, Dragon's Lair and Space Ace wait about 16 seconds in their own program before they start the disc, and about 30 seconds in all before the attract mode plays. The core does the same. To cut nearly all of that waiting, set **Hacks > Quick Start** in the OSD to On and reset the game. It also works the other way round: a film packed with the former "quick boot" starts like the original again while the option is off.
 
 ---
 
@@ -396,7 +393,7 @@ You do not need the script. Launch the core from the MiSTer Arcade menu and moun
 To make a launcher that loads a game on start, add a line like this to an `.mra`:
 
 ```xml
-<file type="s" index="0" delay="1" root="games" path="LaserdiscGames/Dragons Lair.tar"/>
+<file type="s" index="0" delay="0" root="games" path="LaserdiscGames/Dragons Lair.tar"/>
 ```
 
 ---
@@ -412,6 +409,8 @@ This core decodes standard Daphne `.m2v` (MPEG-2 elementary stream) and `.ogg` (
   - Uncompressed POSIX `.tar` (`ustar`) + Daphne `.txt` multi-file framefile parser
   - Hardware `m2v_es_streamer` DMA with Sequence Header replay (`hdr_ram`)
 - **All 11 Arcade Boards Enabled**: Dragon's Lair / Space Ace / Thayer's Quest, Cliff Hanger / Goal To Go (TMS9928A overlay), Super Don Quix-ote, Dragon's Lair II (8088 + SDRAM + LDP-1450 text overlay), M.A.C.H. 3 / Cobra Command / Us vs Them, GP World (sprite ROM arbitrated onto `ram2`), Astron Belt, Road Blaster (two 6502, two AY-3-8910, LDP-1000), Badlands (6809, SN76489, LD-V1000; in the second core, `LaserdiscGames2`), Esh's Aurunmilla (Z80, battery RAM, LD-V1000), Interstellar / Zangus (three Z80, two SN76489, LD-V1000). Galaxy Ranger uses Astron Belt's boards, Bega's Battle Road Blaster's.
+- **Original first:** every option starts at the behaviour of the cabinet. What an operator could set is under **DIP Switches**; what we added is on a page of its own, **Hacks (not original)**. [Why each default was chosen, and how sure we are](docs/menu_defaults.md).
+- **Black during a search**, as the players did; **Hacks > Picture in Search** holds the last picture instead.
 - **CRT H offset / CRT V offset** (Video page, `CRT 480i` and `CRT 240p` only): move the picture, as in other arcade cores. + is right and down; down ends at +3.
 - **CRT scale** (same page, same modes): shrinks film and game graphics together, 100% to 88%, so that a TV set up for consoles does not cut off the edges. The launcher remembers all three with "Save settings".
 - **Monitor Look** and **Composite Effects** (Video page): the picture of the two monitors Dragon's Lair shipped with, Electrohome or Wells-Gardner. Off by default; leave them off on a TV connected over composite ([details](docs/monitor_look.md)).

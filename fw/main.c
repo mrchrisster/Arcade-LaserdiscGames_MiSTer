@@ -674,10 +674,11 @@ static void service(void)
             vldp_search(target, ld_st);
             ld_st      = LD_STAT;
             prev_frame = ld_st & 0x1FFFFU;   /* a seek's own jump is not a TR_JUMP */
-        } else if (g_no_picture && (ld_st & LD_STAT_PLAYING) && (ld_st >> 24) == 2U) {
-            /* Thayer's Quest (game_mod 2) opens with PLAY and no search. Only a search starts the video
-             * stream, so start it here, a few pictures on for the time that takes. Not for other games:
-             * Dragon's Lair would show the disc's test cards during its power-on spin-up. */
+        } else if (g_no_picture && (ld_st & LD_STAT_PLAYING) && (ld_st >> 24) <= 2U) {
+            /* Dragon's Lair, Space Ace and Thayer's Quest (game_mod 0 to 2) open with PLAY and no search.
+             * Only a search starts the video stream, so start it here, a few pictures on for the time that
+             * takes. Dragon's Lair then shows the disc's test and coin cards until its first search, as
+             * original cabinets do (docs/menu_defaults.md). */
             g_no_picture = 0;
             vldp_search((ld_st & 0x1FFFFU) + 4U, ld_st);
         }

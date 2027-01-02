@@ -120,6 +120,28 @@ mister van, `LaserdiscGames_20261231`, v2.1 with LD-PR7820, film `lair_HD.tar`. 
   at 2049, the number the game searches for. So 4 pictures are to spare there, and the flash comes from that film, not from game or core.
 - Remedy: the Disc Capture film with the v2.1 program. The .tar carries the 1983 program, so the launcher has to override it (MRA index 1, byte 2 bit 3).
 
+### Timing-corrected Blu-ray film: wrong scene starts in our list (2027-01-01)
+
+mister van, core 20270101, v2.1 with LD-PR7820. Flash frames, and a death chime after which the game went on. Found by the MacBook session in the seek
+record: the game searches 18226, the list started that clip at 18227, so the core opened the clip before, which has no such picture.
+
+- Cause: the list had been made by matching whole clips against the disc, which leaves an error of one picture.
+- Fix: starts now come from the scene tables in the programs themselves (Rev F2, v1.1, v2.1; number in two bytes, low byte first). 49 starts changed, 48 by one picture,
+  one (dls31b) by two. File md5 `71f33b18ed2a8e162cc12997467ad464`. Not played yet.
+- Rule for every film: a clip must start on the number the game searches for, never one later.
+
+### v2.1 in prototype mode: clapperboards between scenes (2027-01-01)
+
+Measured by the MacBook session: mister van, core 20270101, LD-PR7820, Game Mode Prototype (DIPs 23,40), film `Dragon's Lair Enhanced.tar`. Record tr.bin,
+md5 `a3b01c6800f8bd28f512b6e69bf71412`, on the MacBook, 57 different jumps. The user saw "some slates and flash frames in between".
+
+- The film has clapperboards right before many scenes. At least 7 jumps end on or next to the wrong picture: F7 is already on the next take at 37120, 43040, 43093, 43843;
+  the cut comes one picture after F7 at 38410, 42998, 43791.
+- The search then takes 0.2 to 0.5 s, and the core held that wrong picture all the time, so it is seen as a slate and not as a flicker (from source and record, not captured).
+- The same scene ended on 38409 once and on 38410 the next time.
+- Black during searches should hide the long hold. A single picture can still show when F7 is already late, or through byte 1 of the launcher (one picture of run-on).
+  To be tested: run-on 0 for v2.1 with LD-PR7820 (menu: Segment Tail 0).
+
 ### Ruled out
 
 | Idea | Why not |
@@ -144,7 +166,8 @@ the transport (one of seven runs: 116 ms for both). The CHD core shows the head'
 1. v2.1 with "LD Player" on LD-PR7820 is on mister van. First tests by the user, 2026-12-31: no flash frames so far (relayed by the MacBook session).
    If it stays clean, make it the default in the v2.1 launcher.
 2. Find the missing one or two pictures in the LD-V1000 model; test a change against **all** recorded jumps (Dragon's Lair, Super Don Quix-ote, Badlands).
-3. Look for footage of a real cabinet that can be stepped picture by picture.
+3. Footage of a real cabinet: found for the PR-7820, 9 scene changes looked at, no flash of the next scene at 1/15 s steps
+   ([menu_defaults.md](menu_defaults.md)). Still to do: every picture (1/30 s), and a cabinet that surely has an LD-V1000.
 
 ## D: the picture during the search, MPEG-2 core
 

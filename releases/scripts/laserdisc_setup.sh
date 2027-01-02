@@ -4,7 +4,7 @@
 # computer run that file directly: python laserdisc_setup.py (see the README).
 #
 # Settings (or pass the matching option, see --help):
-QUICK_BOOT=yes        # yes = Dragon's Lair and Space Ace skip their 30 s start-up wait
+QUICK_BOOT=no         # short start-up of Dragon's Lair and Space Ace; only for cores before 2027 (now in the OSD: Hacks > Quick Start)
 DELETE_SOURCE=no      # yes = delete each game folder after its .tar is packed and checked
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

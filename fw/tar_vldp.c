@@ -222,6 +222,40 @@ static void parse_framefile_txt(uint32_t txt_off, uint32_t txt_size)
     }
 }
 
+/* The member table as laserdisc_setup.py writes it at the end of a film with many clips (tar_add_index there):
+ * last member, its last sector right before the two zero blocks = "LDTARIDX", count, first table sector, size of
+ * the .tar, sum of the table's bytes; the table = tar_member_t as it is here. Dragon's Lair has 589 members, and
+ * one SD read each took 2.5 s at every start. Anything that does not fit: 0, and the headers are walked. */
+static uint32_t rd32(const volatile uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t load_member_table(uint32_t sc0_size)
+{
+    static const char magic[8] = { 'L', 'D', 'T', 'A', 'R', 'I', 'D', 'X' };
+    if ((sc0_size & 511U) || sc0_size < 4096U) return 0U;
+    uint32_t foot = (sc0_size >> 9) - 3U;
+    tar_sd_read(foot, 1U);
+    for (uint32_t i = 0; i < 8U; i++) if (SD_BUF_BASE[i] != (uint8_t)magic[i]) return 0U;
+    uint32_t count = rd32(&SD_BUF_BASE[8]), lba = rd32(&SD_BUF_BASE[12]), sum = rd32(&SD_BUF_BASE[20]);
+    uint32_t bytes = count * sizeof(tar_member_t);
+    if (rd32(&SD_BUF_BASE[16]) != sc0_size || count == 0U || count > TAR_MAX_MEMBERS ||
+        lba + ((bytes + 511U) >> 9) != foot) return 0U;
+
+    volatile uint8_t *d = (volatile uint8_t *)g_members;
+    for (uint32_t done = 0; done < bytes; lba += 8U) {
+        uint32_t left = foot - lba;
+        tar_sd_read(lba, left);
+        for (uint32_t i = 0; i < 4096U && done < bytes; i++, done++) {
+            uint8_t b = SD_BUF_BASE[i];
+            d[done] = b;
+            sum -= b;
+        }
+    }
+    return sum ? 0U : count;
+}
+
 int tar_try_mount(uint32_t sc0_size)
 {
     g_tar_active  = 0;
@@ -242,7 +276,10 @@ int tar_try_mount(uint32_t sc0_size)
     uint32_t off = 0U;
     int txt_idx  = -1;
 
-    while (off + 512U <= sc0_size && g_num_members < TAR_MAX_MEMBERS) {
+    g_num_members = load_member_table(sc0_size);
+    int have_table = g_num_members != 0U;
+
+    while (!have_table && off + 512U <= sc0_size && g_num_members < TAR_MAX_MEMBERS) {
         tar_sd_read(off >> 9, 1U);
         if (SD_BUF_BASE[0] == 0) break; /* end-of-archive zero block */
 
@@ -258,10 +295,6 @@ int tar_try_mount(uint32_t sc0_size)
             m->name[k]  = '\0';
             m->data_off = off + 512U;
             m->size     = fsize;
-
-            if (txt_idx < 0 && ends_with_ci(m->name, ".txt")) {
-                txt_idx = (int)g_num_members;
-            }
             g_num_members++;
         }
 
@@ -269,6 +302,9 @@ int tar_try_mount(uint32_t sc0_size)
         off += 512U + padded;
     }
 
+    for (uint32_t i = 0; i < g_num_members && txt_idx < 0; i++) {
+        if (ends_with_ci(g_members[i].name, ".txt")) txt_idx = (int)i;
+    }
     if (txt_idx >= 0) {
         parse_framefile_txt(g_members[txt_idx].data_off, g_members[txt_idx].size);
     }
