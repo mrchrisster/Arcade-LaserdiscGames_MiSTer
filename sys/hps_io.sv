@@ -112,8 +112,6 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 	output reg        ini_ok = 0,                      // MiSTer.ini bits (cfg) have arrived
 	output            ini_csync, ini_ypbpr, ini_sog,   // composite_sync, ypbpr, vga_sog
 	output            direct_video,
-	output reg        ini_ok = 0,                      // MiSTer.ini bits (cfg) have arrived
-	output            ini_csync, ini_ypbpr, ini_sog,   // composite_sync, ypbpr, vga_sog
 	input             video_rotated,
 
 	//toggle to force notify of video mode change
