@@ -42,7 +42,7 @@
         <dip bits="11"    name="Regular Length Scenes" ids="On,Off"/>
         <dip bits="12"    name="Score/Lives Overlay" ids="On,Off"/>
         <dip bits="13"    name="Action/Stick Hints"  ids="On,Off"/>
-        <dip bits="14,15" name="Should Have Hint"    ids="After 3rd Mistake,After 2nd Mistake,After 1st Mistake,Never"/>
+        <dip bits="14,15" name="Show Hint"    ids="After 3rd Mistake,After 2nd Mistake,After 1st Mistake,Never"/>
         <!-- BANK2 (byte 2) -->
         <dip bits="16,17" name="Coin A"              ids="4 Coins/1 Credit,3 Coins/1 Credit,2 Coins/1 Credit,1 Coin/1 Credit"/>
         <dip bits="20,21" name="Coin B"              ids="4 Coins/1 Credit,3 Coins/1 Credit,2 Coins/1 Credit,1 Coin/1 Credit"/>
@@ -56,8 +56,8 @@
         <dip bits="30"    name="Short Scenes"        ids="Off,On"/>
         <dip bits="31"    name="Allow Continue"      ids="On,Off"/>
         <!-- BANK4 (byte 4) -->
-        <dip bits="32,35" name="Move Difficulty"     ids="15 (Hardest),14,13,12,11,10,9,8,7,6,5,4,3,2,1,0 (Easiest)"/>
-        <dip bits="36,39" name="Hint Difficulty"     ids="15 (Least Hints),14,13,12,11,10,9,8,7,6,5,4,3,2,1,0 (Most Hints)"/>
+        <dip bits="32,35" name="Move Difficulty"     ids="15 (Hard),14,13,12,11,10,9,8,7,6,5,4,3,2,1,0 (Easiest)"/>
+        <dip bits="36,39" name="Hint Difficulty"     ids="15 (Least),14,13,12,11,10,9,8,7,6,5,4,3,2,1,0 (Most)"/>
     </switches>
 
     <!-- GAME-ID byte 0: 03 = Cliff Hanger. -->

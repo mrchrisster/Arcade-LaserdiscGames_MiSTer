@@ -95,6 +95,8 @@ module ldp_top
     input             cmd_oe,          // host is driving the LD bus (else it floats: pull-ups -> FF)
     input             ldv_f2_ack,      // firmware player: answer F2 outside the firmware (Astron Belt)
     input             ldv_f2_mode,     // built-in player: F2 mode as the firmware has it (Badlands)
+    output            searching,       // a player without its own program is searching (the whole search time)
+    input             fast_search,     // OSD hack: short search for these players
     output            ldv_fw,
     output      [2:0] ldv_squelch,     // firmware player's {video, audio[1:0]} squelch (trace only, not applied yet)
     output reg  [31:0] dbg_op,         // trace: {count[7:0], 3'b0, op[3:0], arg[16:0]} of the last transport action
@@ -141,6 +143,7 @@ module ldp_top
     // ---- shared mechanism ----
     wire [2:0]  mode;
     wire        search_busy, search_done, autostop_done;
+    assign      searching = search_busy & ~ldv_fw;
     wire [21:0] field_phase;
     wire        frame_tick, film_tick;
 
@@ -176,6 +179,7 @@ module ldp_top
         .clk(clk), .reset_n(reset_n),
         .cmd_action(cmd_action), .cmd_op(cmd_op), .cmd_arg(cmd_arg),
         .mode(mode), .curr_frame(curr_frame),
+        .fast_search(fast_search),
         .search_busy(search_busy), .search_done(search_done), .autostop_done(autostop_done),
         .field_phase(field_phase), .frame_tick(frame_tick), .film_tick(film_tick),
         .pause(pause), .disc_hold(disc_hold), .post_seek_frames(post_seek_frames), .stop_tail_frames(stop_tail_frames), .clip_end_frame(clip_end_frame),

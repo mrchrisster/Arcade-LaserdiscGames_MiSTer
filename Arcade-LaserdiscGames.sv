@@ -25,8 +25,11 @@ module emu
 );
 
 assign ADC_BUS  = 'Z;
-assign USER_OUT = '1;
-assign {UART_RTS, UART_TXD, UART_DTR} = 0;
+// External scoreboard (rtl/scoreboard_tx.sv): SNAC pin 1 and the MiSTer's serial port carry the same line.
+wire sb_on, sb_tx;
+assign USER_OUT = {5'b11111, sb_on ? sb_tx : 1'b1, 1'b1};
+assign {UART_RTS, UART_DTR} = 0;
+assign UART_TXD = sb_on & sb_tx;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 // DIAG-REVERT-2026-10-15: original below -- SDRAM now carries DL2's RAM (dl2_sdram)
 // assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
@@ -231,11 +234,9 @@ localparam CONF_STR = {
 	"SC0,TAR,Load Game (.tar);",
 `endif
 	"H1O9,Disc Side,Side 1,Side 2;",
-	"H2O[40:39],Steering,Normal,Soft,Softer;",
-	"H3O[41],Up/Down,Normal,Swapped;",
 	"H4O[42],Autosave Scores,On,Off;",
-	"H6O[57:56],Training (Arrows),Off,On,Active Only;",
 	"-;",
+	"DIP;",   // what the arcade operator could set: the board's own switches
 	"P1,Video;",
 	"P1O[59:58],Video Timing,Auto,HDMI 480p,CRT 480i,CRT 240p;",
 	"H5P1O[49:46],CRT H offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
@@ -243,25 +244,32 @@ localparam CONF_STR = {
 	"H5P1O[45:43],CRT scale,100%,98%,97%,95%,93%,92%,90%,88%;",
 	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OK,LED Bar,On,Off;",
+	"H6P1OV,External Scoreboard,Off,On;",   // operator hardware, docs/external_scoreboard.md
 	"P1OB,Flip Screen,Off,On;",
 	"P1OFH,Scanlines,None,25%,50%,75%;",
-	"P2,Pause Options;",
+	"P2,Sound and Pause;",
+	"P2OIJ,Beep Volume,Normal,Loud,Max,Off;",
+	"P2ONO,Beep Speaker,Stereo,Left,Right;",
 	"P2OP,Pause when OSD is open,On,Off;",
 	"P2OQ,Dim video after 10s,On,Off;",
-	"P3,Behaviour Options;",
-	"P3OIJ,Beep Volume,Normal,Loud,Max,Off;",
-	"P3ONO,Beep Speaker,Stereo,Left,Right;",
-	"P3O4,Seek Behaviour,Hold Frame,Black;",
-	"P3O13,Seek Delay,0,1,2,3,4,5;",
-	"P3O8,Hold Frame Seek,Off,On;",
-	"P3O57,Segment Tail,MRA Default,0,1,2,3,4,5;",
+	// Everything that changes how game or player behave and that no cabinet had.
+	"P3,Hacks (not original);",
+	"H8P3OS,Picture in Search,Black,Hold Last;",   // hidden while the LD-V1000 firmware itself switches the picture
 	"P3OR,LD-V1000 Player,Firmware,HLE;",
+	"H8P3OU,Fast Search,Off,On;",   // the same: only for players without their own program
+	"P3O13,Seek Delay,0,1,2,3,4,5;",
+`ifndef CHD_VIDEO
+	"P3O57,Scene Run-On,Launcher,0,1,2,3,4,5;",
+`endif
+	"H6P3O[57:56],Training (Arrows),Off,On,Active Only;",
+	"H6P3OT,Quick Start,Off,On;",
+	"H7P3O[61],Skip Name Entry,Off,On;",
+	"H2P3O[40:39],Steering,Normal,Soft,Softer;",
+	"H3P3O[41],Up/Down,Normal,Swapped;",
 	// DIAG-REVERT-2026-10-15: new page, delete on revert. DPS step = 800 MHz VCO / 8 = 156 ps, 5 steps per entry.
 	"P4,SDRAM Options;",
 	"P4O[38:36],SDRAM Read Latch,Auto,Normal,Early,Late,Later;",
 	"P4O[35:32],SDRAM Clk Phase,Auto,0.0ns,0.8ns,1.6ns,2.3ns,3.1ns,3.9ns,4.7ns,5.5ns,6.3ns,7.0ns,7.8ns,8.6ns,9.4ns,10.2ns,10.9ns;",
-	"-;",
-	"DIP;",
 	"-;",
 	"R0,Reset;",
 	"J1,Button1,Button2,Button3,Button4,Coin,Start 1P,Start 2P,Pause;",
@@ -352,7 +360,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.status(status),
 	.status_in({64'd0, status_new}),
 	.status_set(status_migrate),
-	.status_menumask({~(brd[BRD_DL] & ~is_thayers), ~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
+	.status_menumask({ldp_0_ldv_fw, ~is_thayers, ~(brd[BRD_DL] & ~is_thayers), ~crt_15k_mode, ~has_save, ~is_cobram3, ~is_gpw, ~is_gtg, direct_video}),
 
 	.ioctl_download(hps_ioctl_download),
 	.ioctl_upload(ioctl_upload),
@@ -776,8 +784,7 @@ reg         fb_seek_hold;
 reg         seek_was_play;
 reg         seek_is_seg;
 reg         seek_black;
-wire        seek_pause   = seek_is_seg | status[8];
-wire        seek_black_w = status[4] & fb_seek_hold & seek_pause;
+wire        seek_pause   = seek_is_seg;
 
 // CLK_CORE virtual scanline coordinates driven by ovl_line_cdc
 wire [15:0] ovl_sx;
@@ -1145,6 +1152,7 @@ chip_pool_pkg::z80_i_t z80_1_i;
 chip_pool_pkg::z80_o_t z80_1_o;
 wire                   z80_1_rst_n;
 wire                   ldp_0_ldv_fw;
+wire                   ldp_0_searching;
 wire             [2:0] ldp_0_squelch;    // LD-V1000 firmware {video, audio[1:0]} squelch, to the RV32 trace
 wire            [31:0] ldp_0_dbg_op, ldp_0_dbg_host;   // transport action / game command byte taps, to the RV32 trace
 
@@ -1174,7 +1182,7 @@ ldp_top #(.CLK_HZ(CORE_CLK_HZ), .LDV_ROM_INDEX(8'd5), .LDV_FILM_PHASE(4'd2), .LD
     .park_frame(ldp_0_i.park_frame), .status_rd(ldp_0_i.status_rd),
     .txt_we(ldp_0_twe), .txt_line(ldp_0_line), .txt_col(ldp_0_col), .txt_glyph(ldp_0_glyph), .txt_on(ldp_0_ton),
     .txt_x(ldp_0_tx), .txt_y(ldp_0_ty),
-    .ldv_fw_en(~status[27] & ~ldv_hle_mra & ~brd[BRD_IST]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_f2_mode(brd[BRD_BL]), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
+    .ldv_fw_en(~status[27] & ~ldv_hle_mra & ~brd[BRD_IST]), .cmd_oe(ldp_0_i.cmd_oe), .ldv_f2_ack(brd[BRD_AST]), .ldv_f2_mode(brd[BRD_BL]), .searching(ldp_0_searching), .fast_search(status[30]), .ldv_fw(ldp_0_ldv_fw), .ldv_squelch(ldp_0_squelch),
     .dbg_op(ldp_0_dbg_op), .dbg_host(ldp_0_dbg_host),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_addr(ioctl_addr),
     .ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
@@ -1289,6 +1297,8 @@ DragonsLair #(.CLK_HZ(CORE_CLK_HZ)) dl_inst
 (
 	.rom_addr(dl_rom_a), .rom_data(prog_q),
 	.tr_rom_addr(dl_tr_rom_a), .tr_rom_data(prog_qb),
+	.quick_start(status[29]),
+	.tq_skip_name(status[61]),
 	.tq_keys(tq_keys | tq_pad),
 	.dbg_ld_status(dbg_ld_status_dl),
 	.dbg_d0_seen(dbg_d0_seen_dl),
@@ -2165,6 +2175,13 @@ wire [19:0] dbg_seek_digits_dl;
 assign led_digits_flat   = brd[BRD_DL] ? led_digits_dl : 64'd0;
 assign skill_level       = brd[BRD_DL] ? skill_dl      : 2'd0;
 
+assign sb_on = status[31] & brd[BRD_DL] & ~is_thayers;
+scoreboard_tx #(.CLK_HZ(CORE_CLK_HZ)) scoreboard_inst
+(
+    .clk(CLK_CORE), .enable(sb_on), .ace(is_spaceace),
+    .digits(led_digits_flat), .skill(skill_level), .tx(sb_tx)
+);
+
 // MiSTer NVRAM index 4 is per-launcher: every board answers with its own file.
 wire [7:0] nv_ioctl_din;
 wire       nv_upload_req;
@@ -2924,6 +2941,10 @@ wire        fb_dly_done     = (fb_dly_cnt >= seek_dly_eff);
 wire [27:0] fb_seek_tmo     = SEEK_TMO + seek_dly_eff;
 wire        fb_seek_release = (fb_buffered && fb_dly_done) || (fb_seek_tmr >= fb_seek_tmo);
 
+// Black while the disc searches, as the players did (Picture in Search, default).  Singe games hold the picture.
+// With the LD-V1000 firmware the firmware itself switches the picture (chd_vsq).
+wire        seek_auth    = ~status[28] & ~brd[BRD_SINGE];
+wire        seek_black_w = seek_auth & ~ldp_0_ldv_fw & fb_seek_hold & (seek_pause | (ldp_0_i.player_sel != 4'd0));
 reg         rr_vblank_q;
 wire        fb_vbl_rise = rr_vblank & ~rr_vblank_q;
 
@@ -2938,7 +2959,7 @@ always @(posedge CLK_CORE) begin
         fb_seek_tmr  <= 28'd0;
     end else begin
         fb_seek_q <= fb_seek_pulse;
-        if (fb_vbl_rise) seek_black <= seek_black_w;
+        if (fb_vbl_rise) seek_black <= seek_black_w | (seek_black & seek_auth & (fb_seek_hold | ldp_0_searching));
         if (fb_seek_hold) begin
             if (fb_seek_tmr < fb_seek_tmo)   fb_seek_tmr  <= fb_seek_tmr + 28'd1;
             if (fb_buffered && !fb_dly_done) fb_dly_cnt   <= fb_dly_cnt + 28'd1;

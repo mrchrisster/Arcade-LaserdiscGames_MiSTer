@@ -34,7 +34,7 @@
         <dip bits="0,1"   name="Coin 2"        ids="2C/1C,1C/2C,3C/1C,1C/1C"/>
         <dip bits="8,9"   name="Lives"         ids="6,4,5,3"/>
         <dip bits="10"    name="Continue"      ids="On,Off"/>
-        <dip bits="11,12" name="Extra Life"    ids="None (hold fire to repeat),Every 30000,Every 50000,Every 20000"/>
+        <dip bits="11,12" name="Extra Life"    ids="None (hold fire),Every 30000,Every 50000,Every 20000"/>
         <dip bits="13"    name="Difficulty"    ids="Hard,Normal"/>
         <dip bits="15"    name="Test Mode"     ids="On,Off"/>
     </switches>

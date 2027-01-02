@@ -545,6 +545,7 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_vpixq, o_vpixq_pre : arr_pix(0 TO 3);
 	SIGNAL o_vpix_outer : arr_pix(0 TO 2);
 	SIGNAL o_vpix_inner : arr_pix(0 TO 6);
+	ATTRIBUTE ramstyle OF o_vpix_inner : SIGNAL IS "logic";
 
 	SIGNAL o_vpe : std_logic;
 	SIGNAL o_div : arr_div(0 TO 2); --uint12;
@@ -1030,7 +1031,7 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_poly_phase_b,o_poly_phase_b2,o_poly_phase_b3 : poly_phase_t;
 	SIGNAL o_v_poly_phase, o_v_poly_phase2, o_h_poly_phase, o_poly_phase, o_poly_phase1 : poly_phase_interp_t;
 	SIGNAL o_v_poly_pix, o_h_poly_pix, o_h_lum_pix, o_v_lum_pix : type_pix;
-	SIGNAL o_poly_lum, o_poly_lum1 : unsigned(7 DOWNTO 0);
+	SIGNAL o_poly_lum, o_poly_lum_b, o_poly_lum1 : unsigned(7 DOWNTO 0);
 	SIGNAL o_poly_lerp_ta, o_poly_lerp_tb : signed(9 DOWNTO 0);
 	SIGNAL o_h_poly_t,o_h_poly_t2,o_v_poly_t   : type_poly_t;
 
@@ -1137,15 +1138,11 @@ ARCHITECTURE rtl OF ascal IS
 		-- Just OR them all together
 		--v := (p.r OR p.g OR p.b);
 
-		-- Maximum
+		-- Maximum of R and G. B follows one clock later (o_poly_lum_b): all three at once are too slow for 148.5 MHz
 		IF p.r > p.g THEN
 			v := p.r;
 		ELSE
 			v := p.g;
-		END IF;
-
-		IF p.b > v THEN
-			v := p.b;
 		END IF;
 
 		-- 100%
@@ -2412,9 +2409,11 @@ BEGIN
 
 			IF o_v_poly_use_adaptive='1' THEN
 				o_poly_lum<=poly_lum(o_v_lum_pix);
+				o_poly_lum_b<=o_v_lum_pix.b;
 				o_a_poly_addr<=o_v_poly_addr;
 			ELSIF o_h_poly_use_adaptive='1' THEN
 				o_poly_lum<=poly_lum(o_h_lum_pix);
+				o_poly_lum_b<=o_h_lum_pix.b;
 				o_a_poly_addr<=to_integer(hfrac3_v);
 			END IF;
 
@@ -2429,7 +2428,11 @@ BEGIN
 
 			o_h_poly_phase_a2<=o_h_poly_phase_a;
 			o_v_poly_phase_a2<=o_v_poly_phase_a;
-			o_poly_lum1<=o_poly_lum;
+			IF o_poly_lum_b > o_poly_lum THEN
+				o_poly_lum1<=o_poly_lum_b;
+			ELSE
+				o_poly_lum1<=o_poly_lum;
+			END IF;
 
 			-- C5 / HC5 / VC6
 			o_poly_lerp_ta<=signed(to_unsigned(256,10) - resize(o_poly_lum1,10));
