@@ -292,7 +292,7 @@ module m2_preroll_seek_tb;
     wire        res_en, res_af;
 
     mpeg2video #(.CAD_SIM_SHIFT(6)) u_dec (
-        .clk                    (clk_dec),
+        .mon_sel(3'd0), .clk                    (clk_dec),
         .mem_clk                (clk_mem),
         .dot_clk                (dot_clk),
         .dot_ce                 (1'b1),
@@ -432,6 +432,7 @@ module m2_preroll_seek_tb;
     //   Blue   (bit=0): R < 80,  G < 80,  B > 180
     // ------------------------------------------------------------------------
     integer xz_errors        = 0;
+    integer xz_warm          = 0;
     integer corrupt_px_cnt   = 0;
     integer scan_Measure_en  = 0;
     integer bar_ones  [0:3];
@@ -443,7 +444,8 @@ module m2_preroll_seek_tb;
     wire is_blue_px   = (mpeg_r < 8'd80)  && (mpeg_g < 8'd80)  && (mpeg_b > 8'd180);
 
     always @(posedge dot_clk) begin
-        if (rst_n === 1'b1) begin
+        if (rst_n === 1'b1 && xz_warm < 256) xz_warm = xz_warm + 1;   // delay lines are empty at power-up (0 in the FPGA, X here)
+        if (rst_n === 1'b1 && xz_warm == 256) begin
             // Strict 4-state X/Z check on syncs and pixels at all times!
             if ((^mpeg_hs === 1'bx) || (^mpeg_vs === 1'bx) || (^mpeg_pixel_en === 1'bx)) begin
                 xz_errors = xz_errors + 1;

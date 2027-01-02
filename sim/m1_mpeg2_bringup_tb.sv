@@ -242,7 +242,7 @@ module m1_mpeg2_bringup_tb;
     wire        res_en, res_af;
 
     mpeg2video #(.CAD_SIM_SHIFT(6)) u_dec (
-        .clk                    (clk_dec),
+        .mon_sel(3'd0), .clk                    (clk_dec),
         .mem_clk                (clk_mem),
         .dot_clk                (dot_clk),
         .dot_ce                 (1'b1),

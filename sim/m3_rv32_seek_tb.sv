@@ -436,7 +436,7 @@ module m3_rv32_seek_tb;
     wire [15:0] mpeg_dbg_pickups;
 
     mpeg2video u_mpeg2 (
-        .clk                    (clk_dec),
+        .mon_sel(3'd0), .clk                    (clk_dec),
         .mem_clk                (clk_mem),
         .dot_clk                (dot_clk),
         .dot_ce                 (1'b1),

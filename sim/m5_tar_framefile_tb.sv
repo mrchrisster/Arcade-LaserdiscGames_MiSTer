@@ -399,7 +399,7 @@ module m5_tar_framefile_tb;
     wire        mpeg_hb_al, mpeg_vb_al;
 
     mpeg2video u_mpeg2 (
-        .clk                    (clk_dec),
+        .mon_sel(3'd0), .clk                    (clk_dec),
         .mem_clk                (clk_mem),
         .dot_clk                (dot_clk),
         .dot_ce                 (1'b1),
